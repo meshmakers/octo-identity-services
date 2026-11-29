@@ -5,6 +5,17 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10121 Fix: an administrator can make new users join only groups whose membership they could change themselves. Setting the
+  default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role
+  change guard of a member added to that group (a built-in role the caller does not hold is `METHOD_FORBIDDEN` `role-not-held`,
+  REST 403) and needs write data permission on it; clearing it or deleting the provider needs write on the group it leaves.
+  Details: `docs/identity-methods.md`, "Automatic group assignments".
+- AB#9361 Fix: e-mail domain group rules respect the data permission of their target group. Create and update (`EmailDomainGroupRule.*` methods and
+  the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on
+  the group the rule leaves: unreadable group `METHOD_VALIDATION_FAILED` (REST 400), read-only `METHOD_FORBIDDEN` (REST 403).
+  Without an enforcing data policy nothing changes. Details: `docs/identity-methods.md`.
+- AB#9360 Docs: System.Identity 3.9.1 corrects the description of `allowSelfRegistration` of `IdentityProvider.UpdateIdentityProvider-1`
+  (an omitted value keeps the stored one).
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh
   adapter's cross-tenant guard took the 400 for a refusal of the target, so a consolidation with `onRefused: Report`

@@ -1,0 +1,129 @@
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
+using Meshmakers.Octo.Services.Methods;
+using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+
+namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
+
+/// <summary>
+///     The rules for a configuration that adds users to a group automatically at their first login: the default group of an
+///     identity provider and the target group of an e-mail domain rule (<c>LoginGroupAssignmentService</c>). Configuring one is
+///     a deferred <c>Group.AddMember</c>, so it needs what a direct member change needs (AB#9361, AB#10121).
+/// </summary>
+/// <remarks>
+///     <para>
+///         <b>Invariant.</b> A caller may make new users join group G automatically only when the caller could add a member to
+///         G directly: write data permission on G and the role change guard for a member added to G (no built-in role the
+///         caller does not hold, <see cref="RoleGraphChange.GroupAutoAssignment" />). Taking an assignment away from G (moving
+///         it to another group, clearing it, deleting the provider or rule) needs write on G.
+///     </para>
+///     <para>
+///         <b>Answers.</b> A new group the caller cannot read is <c>METHOD_VALIDATION_FAILED</c> on the parameter ("not
+///         found": its existence is not told), a read-only one <c>METHOD_FORBIDDEN</c> (<c>reason</c> =
+///         <c>data-permission</c>). The group an assignment leaves is visible through the provider or rule, so it is always
+///         <c>METHOD_FORBIDDEN</c>. A guard refusal is <c>METHOD_FORBIDDEN</c> with the guard's reason (<c>role-not-held</c>).
+///         Without an enforcing data policy every group is writable; the guard applies always.
+///     </para>
+///     <para>
+///         The guard runs only when the assignment changes (a new provider or rule, another group): an unchanged assignment
+///         grants nobody anything new, like an <c>AddMember</c> of an existing member. The write check runs on every write of
+///         an assignment to G. The assignment applies to first logins only, so the caller (an existing user) is never one of
+///         the members it adds: no self-grant case.
+///     </para>
+/// </remarks>
+internal static class AutoGroupAssignmentRules
+{
+    /// <summary>
+    ///     Checks a write that sets the automatic assignment to <paramref name="newGroupRtId" /> (empty: none) where
+    ///     <paramref name="storedGroupRtId" /> was stored before (<c>null</c> for a create). <c>null</c> when allowed.
+    /// </summary>
+    public static async Task<CkMethodFailure?> CheckAssignmentAsync(IdentityMethodCall call, string parameterName,
+        string? newGroupRtId, string? storedGroupRtId, CancellationToken cancellationToken)
+    {
+        var next = Normalize(newGroupRtId);
+        var stored = Normalize(storedGroupRtId);
+        var changed = !string.Equals(next, stored, StringComparison.OrdinalIgnoreCase);
+
+        if (stored != null && changed &&
+            await CheckLeftGroupWritableAsync(call, stored, cancellationToken).ConfigureAwait(false) is { } leaving)
+        {
+            return leaving;
+        }
+
+        if (next == null)
+        {
+            return null;
+        }
+
+        if (await CheckNewGroupWritableAsync(call, parameterName, next, cancellationToken).ConfigureAwait(false) is
+            { } denied)
+        {
+            return denied;
+        }
+
+        if (!changed)
+        {
+            return null;
+        }
+
+        var decision = await call.Services.GetRequiredService<IRoleChangeGuard>()
+            .EvaluateAsync(call.Caller, new RoleGraphChange.GroupAutoAssignment(CanonicalId(next)), cancellationToken)
+            .ConfigureAwait(false);
+        return decision.IsAllowed ? null : call.Refuse(decision).Failure;
+    }
+
+    /// <summary>
+    ///     Checks the removal of an automatic assignment to <paramref name="storedGroupRtId" /> (delete of the provider or rule).
+    ///     <c>null</c> when allowed or when nothing was assigned.
+    /// </summary>
+    public static async Task<CkMethodFailure?> CheckRemovalAsync(IdentityMethodCall call, string? storedGroupRtId,
+        CancellationToken cancellationToken)
+    {
+        var stored = Normalize(storedGroupRtId);
+        return stored == null
+            ? null
+            : await CheckLeftGroupWritableAsync(call, stored, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<CkMethodFailure?> CheckNewGroupWritableAsync(IdentityMethodCall call, string parameterName,
+        string groupRtId, CancellationToken cancellationToken)
+    {
+        var verdict = await EvaluateWriteAsync(call, groupRtId, cancellationToken).ConfigureAwait(false);
+        switch (verdict.Decision)
+        {
+            case RtDataPermissionDecision.Allowed:
+                return null;
+            case RtDataPermissionDecision.NotVisible:
+                call.Details["reason"] = "data-permission";
+                return CkMethodOutcome.ValidationFailed(parameterName, "not found").Failure;
+            default:
+                // Anything else, also a value a later engine adds, refuses.
+                return call.NotPermitted().Failure;
+        }
+    }
+
+    private static async Task<CkMethodFailure?> CheckLeftGroupWritableAsync(IdentityMethodCall call, string groupRtId,
+        CancellationToken cancellationToken)
+    {
+        var verdict = await EvaluateWriteAsync(call, groupRtId, cancellationToken).ConfigureAwait(false);
+        return verdict.Decision == RtDataPermissionDecision.Allowed ? null : call.NotPermitted().Failure;
+    }
+
+    /// <summary>A value that is no object id names no group; it is judged on the group type alone (an id that cannot exist).</summary>
+    private static Task<RtDataPermissionVerdict> EvaluateWriteAsync(IdentityMethodCall call, string groupRtId,
+        CancellationToken cancellationToken)
+    {
+        var groupId = OctoObjectId.TryParse(groupRtId, out var parsed) ? parsed : OctoObjectId.Empty;
+        return call.EvaluateAsync(new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), groupId), RtDataAction.Write,
+            cancellationToken);
+    }
+
+    /// <summary>The role graph keys groups by the canonical rtId string; an id in another spelling must not miss its group.</summary>
+    private static string CanonicalId(string groupRtId) =>
+        OctoObjectId.TryParse(groupRtId, out var parsed) ? parsed.ToString() : groupRtId;
+
+    private static string? Normalize(string? groupRtId) =>
+        string.IsNullOrWhiteSpace(groupRtId) ? null : groupRtId.Trim();
+}
