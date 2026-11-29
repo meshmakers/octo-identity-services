@@ -419,6 +419,66 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     }
 
     [Fact]
+    public async Task ASourceUserIdTheSourceTenantDoesNotHave_IsRefusedOnBothTransports_AndNothingIsWritten()
+    {
+        // AB#9903: a mapping for a user the source tenant does not have is refused with METHOD_VALIDATION_FAILED on
+        // sourceUserId (REST 400) on ProvisionAdmin and ProvisionAdminWithGroups alike; the target keeps no row.
+        var host = Host();
+        var ct = TestContext.Current.CancellationToken;
+        var target = await CreateChildTenantAsync();
+        var role = await RoleIdAsync(target, TenantManagement);
+        var group = await GroupIdAsync(target);
+        var unknownUserId = OctoObjectId.GenerateNewId().ToString();
+        const string malformedUserId = "no-object-id";
+        using var http = FacadeCaller.User(TenantManagement).Client(host);
+
+        foreach (var sourceUserId in new[] { unknownUserId, malformedUserId })
+        {
+            var provisionAdmin = await DispatchAsync(host, Admin(),
+                SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,
+                new ExternalTenantUserMappingProvisionAdminParameters
+                {
+                    TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId,
+                    SourceUserId = sourceUserId, SourceUserName = "ghost", RoleIds = [role]
+                });
+            provisionAdmin.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+            provisionAdmin.Error.Parameters.Should().Contain("field", "sourceUserId");
+
+            var withGroups = await DispatchAsync(host, Admin(),
+                SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminWithGroupsMethodId,
+                new ExternalTenantUserMappingProvisionAdminWithGroupsParameters
+                {
+                    TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId,
+                    SourceUserId = sourceUserId, SourceUserName = "ghost", GroupIds = [group]
+                });
+            withGroups.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+            withGroups.Error.Parameters.Should().Contain("field", "sourceUserId");
+
+            (await http.PostAsJsonAsync(ProvisioningUrl(target, ""), new
+            {
+                sourceTenantId = NormalizedSystemTenantId, sourceUserId, sourceUserName = "ghost",
+                roleIds = new[] { role }
+            }, ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await http.PostAsJsonAsync(ProvisioningUrl(target, "withGroups"), new
+            {
+                sourceTenantId = NormalizedSystemTenantId, sourceUserId, sourceUserName = "ghost",
+                groupIds = new[] { group }
+            }, ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+
+        (await MappingCountAsync(target)).Should().Be(0);
+
+        // the same calls for a user the source tenant has still create the mapping
+        var user = await CreateTestUserAsync(NewName("apu"));
+        (await http.PostAsJsonAsync(ProvisioningUrl(target, ""), new
+        {
+            sourceTenantId = NormalizedSystemTenantId, sourceUserId = user.RtId.ToString(),
+            sourceUserName = user.UserName, roleIds = new[] { role }
+        }, ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+        (await MappingAsync(target, user.RtId.ToString())).Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task CreateMapping_KeepsTheCrossTenantChecks_OfTheRestCreate()
     {
         var host = Host();

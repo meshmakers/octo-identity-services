@@ -543,7 +543,8 @@ Update and delete of `externalTenantUserMappings` stay REST (generic CRUD story 
   in its subtree (`AdminProvisioningTargetScope`, the rule of `AdminProvisioningTargetScopeFilter`; `RoleEnforcement=Warn` stages it only for REST
   calls, a bus or GraphQL call is refused in either mode) - before any lookup or
   write; refused = `METHOD_FORBIDDEN`, `reason = tenant-out-of-scope`. Then: the target exists (`TENANT_NOT_FOUND`), the source tenant is a registry
-  ancestor of the target (`SOURCE_TENANT_NOT_ANCESTOR`), no mapping exists for the source user (`MAPPING_ALREADY_EXISTS`, parameter `existingMappingId`).
+  ancestor of the target (`SOURCE_TENANT_NOT_ANCESTOR`), the source tenant has a user with `sourceUserId` (else `METHOD_VALIDATION_FAILED`,
+  `field` = `sourceUserId`, REST 400; AB#9903 - before, REST answered 201 and stored a mapping for nobody), no mapping exists for the source user (`MAPPING_ALREADY_EXISTS`, parameter `existingMappingId`).
   Data access beyond the call's tenant: the mapping, its `TenantOwners` / group membership and the `OctoTenantIdentityProvider` in the target tenant,
   written through the system context as before; the target-tenant rule is the access rule for them (no data permission of the target tenant is evaluated,
   as before).
@@ -564,6 +565,7 @@ Parity table (REST before -> facade):
 | Unknown target tenant | `404` "Tenant '…' not found." | unchanged (`TENANT_NOT_FOUND`) |
 | Source tenant not an ancestor | `403` problem `SourceTenantNotAncestor` | unchanged (`SOURCE_TENANT_NOT_ANCESTOR`) |
 | Mapping exists for the source user | `409` problem with `existingMappingId` | unchanged (`MAPPING_ALREADY_EXISTS`) |
+| Create (`ProvisionAdmin*`) for a `sourceUserId` the source tenant has no user for | `201`, a mapping for nobody stored | **intended REST change (AB#9903):** `400` (`METHOD_VALIDATION_FAILED`, `field` = `sourceUserId`), nothing written |
 | `provisionCurrentUser` without `sub` / `tenant_id` in the token | `400` "Cannot determine user identity / source tenant from token." | unchanged (`CALLER_NOT_A_USER`); now checked after the target-tenant rule and before the tenant lookup, so such a token on an unknown target gets the `400` instead of the `404` |
 | `provisionCurrentUser`: shadow user without a resolvable home identity | `409` problem | unchanged (`HOME_IDENTITY_UNRESOLVED`); the caller named in `detail` comes from the token's name claims (the stored name before) |
 | `provisionCurrentUser`: target still initializing | `503` after the retries | unchanged (`TENANT_INITIALIZING`, retries in the handler) |
@@ -715,7 +717,8 @@ Parity table (REST before -> facade):
 | Provider / rule replace of an unknown id | inserted as a new entity | **intended REST change:** `404`, nothing written (a replace never creates) |
 | Provider replace with a DTO of another provider type | the stored provider was replaced by one of the new type | **intended REST change:** `404` (the type of a provider never changes; delete and create instead) |
 | Provider / rule delete of an unknown id | `200`, nothing deleted | **intended REST change:** `404` |
-| Rule or provider duplicate (unique index violated) | unhandled `500` | **intended REST change:** `409` problem |
+| Rule or provider duplicate | accepted: no unique index exists, so a second rule with the same pattern or a second provider with the same name was stored (AB#9904; the `409` branch of the index never fired) | **intended REST change (AB#9904):** `409` problem. The handler compares the pattern / the name with every other rule / provider of the tenant, ignoring case (a provider over every provider type, enabled or not); the provider or rule itself may keep its value on an update |
+| Rule with a `targetGroupRtId` that names no group of the tenant | accepted and stored | **intended REST change (AB#9904):** `400` validation problem (`METHOD_VALIDATION_FAILED`, `field` = `targetGroupRtId`, the answer of an unreadable group), nothing written |
 | Data permission create with an existing id | unhandled `500` | **intended REST change:** `409` text `Data permission '…' already exists.` |
 | Data permission delete / policy create with an unknown permission id, policy delete with an unknown or malformed id | unhandled `500` | **intended REST change:** `404` `NotFoundErrorDto` |
 | Client create with an existing client id | `409` text | unchanged (`CLIENT_ALREADY_EXISTS`) |

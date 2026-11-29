@@ -327,12 +327,14 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         var callerUser = await InsertUserAsync(NormalizedSystemTenantId, "admin");
         var caller = callerUser.UserName;
         var client = AdminClient(caller, callerUser.Id);
-        var sourceUserName = $"prov{Guid.NewGuid():N}"[..20];
+        // The source user must exist in the source tenant (AB#9903).
+        var sourceUser = await InsertUserAsync(NormalizedSystemTenantId, "prov");
+        var sourceUserName = sourceUser.UserName;
 
         var create = await client.PostAsJsonAsync($"/{NormalizedSystemTenantId}/v1/AdminProvisioning/{a.Target}",
             new CreateExternalTenantUserMappingDto
             {
-                SourceTenantId = NormalizedSystemTenantId, SourceUserId = OctoObjectId.GenerateNewId().ToString(),
+                SourceTenantId = NormalizedSystemTenantId, SourceUserId = sourceUser.Id.ToString(),
                 SourceUserName = sourceUserName, RoleIds = []
             }, TestContext.Current.CancellationToken);
         create.StatusCode.Should().Be(HttpStatusCode.Created,

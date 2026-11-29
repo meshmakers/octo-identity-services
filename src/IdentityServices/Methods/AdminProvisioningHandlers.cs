@@ -137,6 +137,8 @@ internal abstract class ExternalTenantUserMappingHandlerBase<TParameters, TResul
             new CkMethodFailure(AdminProvisioningMethodErrors.HomeIdentityUnresolved),
         AdminProvisioningStatus.TenantInitializing => new CkMethodFailure(AdminProvisioningMethodErrors.TenantInitializing),
         AdminProvisioningStatus.MappingNotFound => new CkMethodFailure(AdminProvisioningMethodErrors.MappingNotFound),
+        // AB#9903: no new error code (that would be a Major of System.Identity); REST answers 400.
+        AdminProvisioningStatus.SourceUserNotFound => CrossTenantMethodSupport.ValidationFailed("sourceUserId"),
         _ => null
     };
 

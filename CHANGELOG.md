@@ -5,6 +5,17 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#9904 Fix: e-mail domain patterns and identity provider names are unique per tenant, as documented, and an e-mail domain
+  rule must point at an existing group. Create and update (`EmailDomainGroupRule.*` / `IdentityProvider.*` methods and their
+  REST facades) compare the pattern / name with every other rule / provider of the tenant, ignoring case:
+  `EMAIL_DOMAIN_GROUP_RULE_ALREADY_EXISTS` / `IDENTITY_PROVIDER_ALREADY_EXISTS`, REST 409. A target group that does not
+  exist is `METHOD_VALIDATION_FAILED` on `targetGroupRtId`, REST 400. REST behaviour change: these writes used to be
+  accepted and stored. No CK model change (the collections keep their non-unique indexes; two concurrent writes of the same
+  new value can still both pass). Existing duplicates stay until an administrator removes them.
+- AB#9903 Fix: admin provisioning (`ExternalTenantUserMapping.ProvisionAdmin` / `ProvisionAdminWithGroups` and the REST
+  facades `POST adminProvisioning/{target}` and `…/withGroups`) refuses a `sourceUserId` the source tenant has no user for
+  (also one that is no object id): `METHOD_VALIDATION_FAILED` on `sourceUserId`, REST 400, no mapping written. REST
+  behaviour change: these calls used to answer 201 and store a mapping that granted nobody access. No new error code.
 - AB#10121 Fix: an administrator can make new users join only groups whose membership they could change themselves. Setting the
   default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role
   change guard of a member added to that group (a built-in role the caller does not hold is `METHOD_FORBIDDEN` `role-not-held`,

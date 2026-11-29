@@ -2,7 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
 using IdentityServices.IntegrationTests.Infrastructure;
+using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Xunit;
 
 namespace IdentityServices.IntegrationTests.Api.TenantApi;
@@ -22,7 +26,8 @@ public class EmailDomainGroupRulesCreateTests : IntegrationTestBase
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         // A group without roles (AB#10121: a group whose built-in roles the caller does not hold is refused, see below).
-        var targetGroupRtId = Guid.NewGuid().ToString("N")[..24];
+        // AB#9904: the target group must exist.
+        var targetGroupRtId = await CreateGroupWithoutRolesAsync();
         var rule = new EmailDomainGroupRuleDto
         {
             EmailDomainPattern = $"create-{Guid.NewGuid():N}.example",
@@ -70,5 +75,17 @@ public class EmailDomainGroupRulesCreateTests : IntegrationTestBase
         var all = await Client.GetFromJsonAsync<EmailDomainGroupRulesResult>(TenantApiUrl("emailDomainGroupRules"),
             cancellationToken);
         all!.EmailDomainGroupRules.Should().NotContain(r => r.EmailDomainPattern == pattern);
+    }
+
+    private async Task<string> CreateGroupWithoutRolesAsync()
+    {
+        using var scope = CreateScope();
+        var name = $"rulegrp-{Guid.NewGuid():N}"[..20];
+        var group = new RtGroup
+        {
+            RtId = OctoObjectId.GenerateNewId(), GroupName = name, NormalizedGroupName = name.ToUpperInvariant()
+        };
+        await scope.ServiceProvider.GetRequiredService<IGroupStore>().StoreAsync(group);
+        return group.RtId.ToString();
     }
 }

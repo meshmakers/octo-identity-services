@@ -302,6 +302,16 @@ internal static class IdentityProviderMethodSupport
             return new CkMethodFailure(IdentityProviderMethodErrors.ParentTenantNotAncestor);
         }
 
+        // AB#9904: the provider name is unique per tenant (ignoring case), over every provider type, enabled or not. The
+        // collection has no unique index (that would be a CK model change); two concurrent writes of the same new name can
+        // still both pass.
+        var name = configuration.Name!.Trim();
+        if ((await store.GetAllAsync().ConfigureAwait(false)).Any(p =>
+                p.RtId != rtId && string.Equals(p.Name?.Trim(), name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return new CkMethodFailure(IdentityProviderMethodErrors.IdentityProviderAlreadyExists);
+        }
+
         try
         {
             await store.StoreAsync(configuration.ToEntity(providerType, rtId)).ConfigureAwait(false);

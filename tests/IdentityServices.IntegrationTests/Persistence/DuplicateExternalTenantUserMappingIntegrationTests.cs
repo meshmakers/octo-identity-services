@@ -224,7 +224,7 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
         var result = await controller.Create(ctx.ChildTenantId, new CreateExternalTenantUserMappingDto
         {
             SourceTenantId = ctx.Login.SourceTenantId,
-            SourceUserId = OctoObjectId.GenerateNewId().ToString(),
+            SourceUserId = (await InsertSourceUserAsync(_fixture.GetSystemContext())).ToString(),
             SourceUserName = NewId("other"),
             RoleIds = []
         });
@@ -273,10 +273,11 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
         var resolver = new FixedTenantResolver(childRepo);
         var store = new ExternalTenantUserMappingStore(resolver);
 
+        // The source user exists in the source tenant: admin provisioning refuses an unknown one (AB#9903).
         var login = new CrossTenantAuthResult
         {
             SourceTenantId = systemContext.TenantId,
-            SourceUserId = OctoObjectId.GenerateNewId().ToString(),
+            SourceUserId = (await InsertSourceUserAsync(systemContext)).ToString(),
             SourceUserName = NewId("user"),
             Email = "dup@example.com"
         };
@@ -333,6 +334,23 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
     }
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..20];
+
+    /// <summary>A user of the source (system) tenant; admin provisioning only maps users the source tenant has (AB#9903).</summary>
+    private static async Task<OctoObjectId> InsertSourceUserAsync(ISystemContext systemContext)
+    {
+        var repo = systemContext.GetSystemTenantRepositoryAsAdmin();
+        var userName = NewId("src");
+        var rtId = OctoObjectId.GenerateNewId();
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        await repo.InsertOneRtEntityAsync(session, new RtUser
+        {
+            RtId = rtId, UserName = userName, NormalizedUserName = userName.ToUpperInvariant(),
+            SecurityStamp = Guid.NewGuid().ToString()
+        });
+        await session.CommitTransactionAsync();
+        return rtId;
+    }
 
     private sealed class NoOpAuthSchemeService : IDynamicAuthSchemeService
     {

@@ -20,7 +20,8 @@ internal static class EmailDomainGroupRuleMethodErrors
 
     /// <summary>
     ///     Validates the parameters (both required, as the REST DTO), checks the target group (<see cref="AutoGroupAssignmentRules" />:
-    ///     a rule adds users to it at their first login, AB#9361, AB#10121) and stores the rule (insert or replace).
+    ///     a rule adds users to it at their first login, AB#9361, AB#10121), checks that the group exists and no other rule has
+    ///     the pattern (AB#9904) and stores the rule (insert or replace).
     ///     <paramref name="storedTargetGroupRtId" /> is the target of the stored rule (<c>null</c> for a create). <c>null</c> on
     ///     success, else the failure; nothing is stored on a failure.
     /// </summary>
@@ -46,6 +47,25 @@ internal static class EmailDomainGroupRuleMethodErrors
             return refused;
         }
 
+        // AB#9904: a rule must point at a group that exists; the answer is the one of an unreadable group ("not found"), so
+        // it tells nothing a caller could not learn otherwise.
+        if (!OctoObjectId.TryParse(targetGroupRtId.Trim(), out var groupRtId) ||
+            await call.Services.GetRequiredService<IGroupStore>().FindByIdAsync(groupRtId).ConfigureAwait(false) == null)
+        {
+            return CkMethodOutcome.ValidationFailed("targetGroupRtId", "not found").Failure;
+        }
+
+        var store = call.Services.GetRequiredService<IEmailDomainGroupRuleStore>();
+
+        // AB#9904: the pattern is unique per tenant, compared as the login compares it (ignoring case). The collection has no
+        // unique index (that would be a CK model change); two concurrent writes of the same new pattern can still both pass.
+        var pattern = emailDomainPattern.Trim();
+        if ((await store.GetAllAsync().ConfigureAwait(false)).Any(r =>
+                r.RtId != rtId && string.Equals(r.EmailDomainPattern?.Trim(), pattern, StringComparison.OrdinalIgnoreCase)))
+        {
+            return new CkMethodFailure(RuleAlreadyExists);
+        }
+
         var rule = new RtEmailDomainGroupRule
         {
             RtId = rtId, EmailDomainPattern = emailDomainPattern, TargetGroupRtId = targetGroupRtId,
@@ -53,7 +73,7 @@ internal static class EmailDomainGroupRuleMethodErrors
         };
         try
         {
-            await call.Services.GetRequiredService<IEmailDomainGroupRuleStore>().StoreAsync(rule).ConfigureAwait(false);
+            await store.StoreAsync(rule).ConfigureAwait(false);
         }
         catch (DuplicateKeyException)
         {

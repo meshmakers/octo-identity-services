@@ -348,7 +348,7 @@ are the Feature's `Tenant.ProvisionAdmin`.
 
 | Method | Parameters | Result | Errors | Roles / timeout |
 |---|---|---|---|---|
-| `ProvisionAdmin` | `targetTenantId`, `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `roleIds` | `AdminProvisioningResult` | `TENANT_NOT_FOUND`, `SOURCE_TENANT_NOT_ANCESTOR`, `MAPPING_ALREADY_EXISTS` | `TenantManagement`, `UserManagement` / 60 s |
+| `ProvisionAdmin` | `targetTenantId`, `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `roleIds` | `AdminProvisioningResult` | `TENANT_NOT_FOUND`, `SOURCE_TENANT_NOT_ANCESTOR`, `MAPPING_ALREADY_EXISTS`; a `sourceUserId` the source tenant has no user for is `METHOD_VALIDATION_FAILED` (`field` = `sourceUserId`, AB#9903) | `TenantManagement`, `UserManagement` / 60 s |
 | `ProvisionAdminWithGroups` | `targetTenantId`, `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `groupIds` | `AdminProvisioningResult` | as `ProvisionAdmin` | `TenantManagement`, `UserManagement` / 60 s |
 | `ProvisionCurrentUser` | `targetTenantId` | `AdminProvisioningResult` with `outcome` = `created` / `repaired` / `already-provisioned` | `TENANT_NOT_FOUND`, `CALLER_NOT_A_USER`, `HOME_IDENTITY_UNRESOLVED`, `TENANT_INITIALIZING` | `TenantManagement`, `UserManagement` / 90 s, idempotent |
 | `RemoveAdminProvisioning` | `targetTenantId`, `mappingRtId` | - | `TENANT_NOT_FOUND`, `MAPPING_NOT_FOUND` | `TenantManagement`, `UserManagement` / 60 s |
@@ -417,9 +417,9 @@ Handlers in `Methods/IdentityProviderCrudHandlers.cs`, `EmailDomainGroupRuleCrud
 
 | Method | Parameters | Result | Errors | Roles |
 |---|---|---|---|---|
-| static `IdentityProvider.CreateIdentityProvider` / `IdentityProvider.UpdateIdentityProvider` | `name`; optional `enabled` (omitted false), `description`, `allowSelfRegistration` (omitted: true on create, the stored value on update), `defaultGroupRtId`, `clientId`, `clientSecret` (sensitive), `tenantId`, `authority`, `host`, `port`, `useTls`, `userBaseDn`, `userNameAttribute`, `parentTenantId` | create: rtId | `IDENTITY_PROVIDER_ALREADY_EXISTS`, `PARENT_TENANT_NOT_ANCESTOR`, `SECRET_ENCRYPTION_NOT_CONFIGURED` | `TenantManagement`, `UserManagement` |
+| static `IdentityProvider.CreateIdentityProvider` / `IdentityProvider.UpdateIdentityProvider` | `name`; optional `enabled` (omitted false), `description`, `allowSelfRegistration` (omitted: true on create, the stored value on update), `defaultGroupRtId`, `clientId`, `clientSecret` (sensitive), `tenantId`, `authority`, `host`, `port`, `useTls`, `userBaseDn`, `userNameAttribute`, `parentTenantId` | create: rtId | `IDENTITY_PROVIDER_ALREADY_EXISTS` (another provider of any type has the name, ignoring case; AB#9904), `PARENT_TENANT_NOT_ANCESTOR`, `SECRET_ENCRYPTION_NOT_CONFIGURED` | `TenantManagement`, `UserManagement` |
 | `IdentityProvider.DeleteIdentityProvider` | - | - | - | `TenantManagement`, `UserManagement` |
-| static `EmailDomainGroupRule.CreateEmailDomainGroupRule` / `UpdateEmailDomainGroupRule` | `emailDomainPattern`, `targetGroupRtId`, optional `description` (omitted clears it) | create: rtId | `EMAIL_DOMAIN_GROUP_RULE_ALREADY_EXISTS` | `TenantManagement`, `UserManagement` |
+| static `EmailDomainGroupRule.CreateEmailDomainGroupRule` / `UpdateEmailDomainGroupRule` | `emailDomainPattern`, `targetGroupRtId`, optional `description` (omitted clears it) | create: rtId | `EMAIL_DOMAIN_GROUP_RULE_ALREADY_EXISTS` (another rule has the pattern, ignoring case; AB#9904); a `targetGroupRtId` that names no group of the tenant is `METHOD_VALIDATION_FAILED` (`field` = `targetGroupRtId`, "not found", as for an unreadable group) | `TenantManagement`, `UserManagement` |
 | `EmailDomainGroupRule.DeleteEmailDomainGroupRule` | - | - | - | `TenantManagement`, `UserManagement` |
 | `ExternalTenantUserMapping.UpdateMapping` | optional `roleIds` (omitted clears them) | - | guard `role-not-held`, `self-grant`, ... | `UserManagement` |
 | `ExternalTenantUserMapping.DeleteMapping` | - | - | guard | `UserManagement` |

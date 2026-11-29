@@ -47,7 +47,10 @@ internal enum AdminProvisioningStatus
     TenantInitializing,
 
     /// <summary>The target tenant has no mapping with the id.</summary>
-    MappingNotFound
+    MappingNotFound,
+
+    /// <summary>The source tenant has no user with the source user id (AB#9903); nothing was written.</summary>
+    SourceUserNotFound
 }
 
 /// <summary>Result of an admin provisioning operation.</summary>
@@ -118,6 +121,31 @@ internal sealed class AdminProvisioningService(
     }
 
     /// <summary>
+    /// Whether the source tenant has a user with <paramref name="sourceUserId" /> (AB#9903): a mapping for a user the
+    /// source tenant does not have grants nobody access and only leaves a dead row. A source tenant without a repository
+    /// or an id that is no object id has no such user.
+    /// </summary>
+    private async Task<bool> SourceUserExistsAsync(string sourceTenantId, string sourceUserId)
+    {
+        if (!OctoObjectId.TryParse(sourceUserId, out var userRtId))
+        {
+            return false;
+        }
+
+        var sourceRepository = await systemContext.TryFindTenantRepositoryAsync(sourceTenantId);
+        if (sourceRepository == null)
+        {
+            return false;
+        }
+
+        using var session = await sourceRepository.GetSessionAsync();
+        session.StartTransaction();
+        var user = await sourceRepository.GetRtEntityByRtIdAsync<RtUser>(session, userRtId);
+        await session.CommitTransactionAsync();
+        return user != null;
+    }
+
+    /// <summary>
     /// Creates a mapping in the target tenant with the given roles; a mapping that carries TenantManagement also joins
     /// TenantOwners. Only a registry ancestor of the target is a source; the source becomes the target's login parent.
     /// </summary>
@@ -133,6 +161,11 @@ internal sealed class AdminProvisioningService(
         if (!await ancestryGuard.IsTrustedAncestorAsync(targetTenantId, sourceTenantId, "admin provisioning mapping"))
         {
             return AdminProvisioningOutcome.Of(AdminProvisioningStatus.SourceTenantNotAncestor);
+        }
+
+        if (!await SourceUserExistsAsync(sourceTenantId, sourceUserId))
+        {
+            return AdminProvisioningOutcome.Of(AdminProvisioningStatus.SourceUserNotFound);
         }
 
         // A mapping is unique per (source tenant, source user): a second one would lock the user out.
@@ -194,6 +227,11 @@ internal sealed class AdminProvisioningService(
         if (!await ancestryGuard.IsTrustedAncestorAsync(targetTenantId, sourceTenantId, "admin provisioning mapping"))
         {
             return AdminProvisioningOutcome.Of(AdminProvisioningStatus.SourceTenantNotAncestor);
+        }
+
+        if (!await SourceUserExistsAsync(sourceTenantId, sourceUserId))
+        {
+            return AdminProvisioningOutcome.Of(AdminProvisioningStatus.SourceUserNotFound);
         }
 
         var duplicate = await ExternalTenantUserMappingLookup.FindOldestAsync(
