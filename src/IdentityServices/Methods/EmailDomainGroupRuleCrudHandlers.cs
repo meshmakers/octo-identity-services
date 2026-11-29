@@ -19,11 +19,14 @@ internal static class EmailDomainGroupRuleMethodErrors
     public const string PatternDetail = "emailDomainPattern";
 
     /// <summary>
-    ///     Validates the parameters (both required, as the REST DTO) and stores the rule (insert or replace). <c>null</c> on
+    ///     Validates the parameters (both required, as the REST DTO), checks the target group (<see cref="AutoGroupAssignmentRules" />:
+    ///     a rule adds users to it at their first login, AB#9361, AB#10121) and stores the rule (insert or replace).
+    ///     <paramref name="storedTargetGroupRtId" /> is the target of the stored rule (<c>null</c> for a create). <c>null</c> on
     ///     success, else the failure; nothing is stored on a failure.
     /// </summary>
     public static async Task<CkMethodFailure?> StoreAsync(IdentityMethodCall call, OctoObjectId rtId,
-        string? emailDomainPattern, string? targetGroupRtId, string? description)
+        string? emailDomainPattern, string? targetGroupRtId, string? description, string? storedTargetGroupRtId,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(emailDomainPattern))
         {
@@ -37,6 +40,12 @@ internal static class EmailDomainGroupRuleMethodErrors
 
         call.Details[PatternDetail] = emailDomainPattern;
         call.Details["targetGroupRtId"] = targetGroupRtId;
+        if (await AutoGroupAssignmentRules.CheckAssignmentAsync(call, "targetGroupRtId", targetGroupRtId,
+                storedTargetGroupRtId, cancellationToken).ConfigureAwait(false) is { } refused)
+        {
+            return refused;
+        }
+
         var rule = new RtEmailDomainGroupRule
         {
             RtId = rtId, EmailDomainPattern = emailDomainPattern, TargetGroupRtId = targetGroupRtId,
@@ -74,7 +83,7 @@ internal sealed class EmailDomainGroupRuleCreateHandler(IServiceProvider service
     {
         var rtId = OctoObjectId.GenerateNewId();
         var failure = await EmailDomainGroupRuleMethodErrors.StoreAsync(call, rtId, p.EmailDomainPattern,
-            p.TargetGroupRtId, p.Description).ConfigureAwait(false);
+            p.TargetGroupRtId, p.Description, null, cancellationToken).ConfigureAwait(false);
         return failure != null
             ? CkMethodOutcome<EmailDomainGroupRuleCreateEmailDomainGroupRuleResult>.Fail(failure)
             : new EmailDomainGroupRuleCreateEmailDomainGroupRuleResult { Value = rtId.ToString() };
@@ -96,14 +105,15 @@ internal sealed class EmailDomainGroupRuleUpdateHandler(IServiceProvider service
     protected override async Task<CkMethodOutcome> ApplyAsync(IdentityMethodCall call, OctoObjectId targetRtId,
         EmailDomainGroupRuleUpdateEmailDomainGroupRuleParameters p, CancellationToken cancellationToken)
     {
-        if (await call.Services.GetRequiredService<IEmailDomainGroupRuleStore>().GetByIdAsync(targetRtId)
-                .ConfigureAwait(false) == null)
+        var existing = await call.Services.GetRequiredService<IEmailDomainGroupRuleStore>().GetByIdAsync(targetRtId)
+            .ConfigureAwait(false);
+        if (existing == null)
         {
             return CkMethodOutcome.TargetNotFound();
         }
 
         var failure = await EmailDomainGroupRuleMethodErrors.StoreAsync(call, targetRtId, p.EmailDomainPattern,
-            p.TargetGroupRtId, p.Description).ConfigureAwait(false);
+            p.TargetGroupRtId, p.Description, existing.TargetGroupRtId, cancellationToken).ConfigureAwait(false);
         return failure != null ? CkMethodOutcome.Fail(failure) : CkMethodOutcome.Ok();
     }
 }
@@ -129,6 +139,13 @@ internal sealed class EmailDomainGroupRuleDeleteHandler(IServiceProvider service
         }
 
         call.Details[EmailDomainGroupRuleMethodErrors.PatternDetail] = rule.EmailDomainPattern;
+        // AB#9361: the group loses the users the rule would add, so the caller must be able to write it.
+        if (await AutoGroupAssignmentRules.CheckRemovalAsync(call, rule.TargetGroupRtId, cancellationToken)
+                .ConfigureAwait(false) is { } refused)
+        {
+            return CkMethodOutcome.Fail(refused);
+        }
+
         await store.RemoveAsync(targetRtId).ConfigureAwait(false);
         return CkMethodOutcome.Ok();
     }

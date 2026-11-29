@@ -431,6 +431,22 @@ Handlers in `Methods/IdentityProviderCrudHandlers.cs`, `EmailDomainGroupRuleCrud
 | `Client.UpdateClient` | the same, all optional (omitted = unchanged; the REST facade passes an empty `allowedScopes` for a body without them, so REST still resets them to the octo defaults) | - | `CONCURRENT_CHANGE` | as create |
 | `Client.DeleteClient` | - | - | - | `TenantManagement`, `UserManagement` |
 
+**Automatic group assignments (AB#9361, AB#10121).** The default group of an identity provider and the target group of an
+e-mail domain rule add users at their first login (`LoginGroupAssignmentService`), so setting one changes that group's
+members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignmentRules.cs`:
+
+- Setting the group (create, or update to another group) runs the role change guard for a member added to it
+  (`RoleGraphChange.GroupAutoAssignment`): a built-in role of the group the caller does not hold is `METHOD_FORBIDDEN`
+  (`reason` = `role-not-held`, REST 403). An unchanged group on update is not guarded again (it grants nothing new). First
+  logins only, so the caller is never one of the added users.
+- Every write that names the group needs write data permission on it: a group the caller cannot read is
+  `METHOD_VALIDATION_FAILED` on `defaultGroupRtId` / `targetGroupRtId` ("not found", REST 400), a read-only one
+  `METHOD_FORBIDDEN` (`reason` = `data-permission`, REST 403).
+- Taking the assignment away from a group (another group, cleared, provider or rule deleted) needs write on that group
+  (`METHOD_FORBIDDEN`).
+
+Nothing is stored on a refusal. Without an enforcing data policy every group is writable; the guard applies always.
+
 - **Concrete provider type.** The provider methods are declared on the abstract `IdentityProvider`; the handlers read the concrete type from
   `IdentityMethodCall.RequestedCkTypeId` (set by both handler bases from `CkMethodRequest.CkTypeId`) through
   `IdentityProviderMethodSupport.ProviderTypeOf` (version-less match: the element version the GraphQL gateway sends, e.g.
