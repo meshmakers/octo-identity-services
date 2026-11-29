@@ -105,6 +105,12 @@ public static class OctoClaimsDestinations
                 yield return Destinations.AccessToken;
                 break;
 
+            case Services.AgentRunConstants.RunParameter:
+                // Run-scoped agent tokens: the MCP service binds each tool call to the run the token names.
+                // Access token only, never the id token or userinfo.
+                yield return Destinations.AccessToken;
+                break;
+
             // Everything else is intentionally not destined into tokens.
         }
     }

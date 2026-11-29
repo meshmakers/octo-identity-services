@@ -5,6 +5,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#8459 New: run-scoped agent tokens. The token request parameter `octo_run` names an agent run and is copied into
+  the access token. It is accepted only on `client_credentials` of an agent client and on on-behalf-of through an agent
+  client by an actor with a `MayActAs` edge; that delegation (refused before) now issues a token on the user with the
+  agent-and-user role intersection, `act` = the agent, `octo_run` and no scope but `octo_agent`. Every other request
+  with `octo_run`, a malformed or repeated value, a delegation through an agent without `octo_run` or with another
+  scope, and a run token presented as `subject_token` again are refused. Docs: `docs/cross-tenant-authentication.md`,
+  "Run-scoped agent tokens".
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh
   adapter's cross-tenant guard took the 400 for a refusal of the target, so a consolidation with `onRefused: Report`

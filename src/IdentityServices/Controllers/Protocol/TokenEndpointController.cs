@@ -71,6 +71,13 @@ public class TokenEndpointController(
             return agentRefusal;
         }
 
+        // octo_run is accepted only on the two requests that issue a run-scoped agent token.
+        var runRefusal = await RefuseRunParameterAsync(request);
+        if (runRefusal != null)
+        {
+            return runRefusal;
+        }
+
         if (request.IsClientCredentialsGrantType())
         {
             return await HandleClientCredentialsAsync(request);
@@ -105,10 +112,13 @@ public class TokenEndpointController(
     ///     only through <c>client_credentials</c> (any other grant type - token exchange, on-behalf-of, impersonation,
     ///     authorization code, device code, refresh token - is refused with <c>unauthorized_client</c>, even when an
     ///     administrator allowed it on the client), and it requests no scope but <c>octo_agent</c> (<c>invalid_scope</c>,
-    ///     e.g. for <c>octo_agent octo_api</c>). No other client gets a token as an agent client either: an on-behalf-of or
-    ///     impersonation request whose <c>requested_client_id</c> names an agent client is refused with
-    ///     <c>unauthorized_client</c>, whatever MayActAs edge an administrator set up. Every refusal is audited like the
-    ///     other agent exchange refusals. Returns <c>null</c> when the request may go on.
+    ///     e.g. for <c>octo_agent octo_api</c>). No other client gets a token as an agent client either: an impersonation
+    ///     request whose <c>requested_client_id</c> names an agent client is refused with <c>unauthorized_client</c>,
+    ///     whatever MayActAs edge an administrator set up, and so is an on-behalf-of request naming an agent client
+    ///     without a well-formed <c>octo_run</c>. With <c>octo_run</c> the on-behalf-of request goes on: the actor still
+    ///     needs the MayActAs edge (<see cref="OnBehalfOfProcessor" />) and the token carries only <c>octo_agent</c>
+    ///     (<see cref="HandleOnBehalfOfAsync" />). Every refusal is audited like the other agent exchange refusals.
+    ///     Returns <c>null</c> when the request may go on.
     /// </summary>
     private async Task<IActionResult?> RefuseAgentClientGrantAsync(OpenIddictRequest request)
     {
@@ -121,7 +131,11 @@ public class TokenEndpointController(
             string.Equals(request.GrantType, ImpersonationConstants.ImpersonationGrantType, StringComparison.Ordinal))
         {
             var requestedClientId = (string?)request[ImpersonationConstants.RequestedClientIdParameter];
-            if (!string.IsNullOrEmpty(requestedClientId) &&
+            var isRunScopedDelegation =
+                string.Equals(request.GrantType, DelegationConstants.OnBehalfOfGrantType, StringComparison.Ordinal) &&
+                AgentRunConstants.IsWellFormed(ReadRunParameter(request)) &&
+                !string.Equals(requestedClientId, request.ClientId, StringComparison.Ordinal);
+            if (!string.IsNullOrEmpty(requestedClientId) && !isRunScopedDelegation &&
                 IsAgentClient(await clientStore.FindRtClientByIdAsync(requestedClientId)))
             {
                 logger.LogWarning(
@@ -160,6 +174,78 @@ public class TokenEndpointController(
 
         return null;
     }
+
+    /// <summary>
+    ///     The run-parameter rule: <c>octo_run</c> is accepted only on <c>client_credentials</c> of an agent client and
+    ///     on on-behalf-of through an agent client (<c>requested_client_id</c> names an agent client other than the
+    ///     authenticated actor). Anywhere else, or malformed or repeated, it is refused with <c>invalid_request</c> and
+    ///     audited. Returns <c>null</c> when the request carries no <c>octo_run</c> or may go on.
+    /// </summary>
+    private async Task<IActionResult?> RefuseRunParameterAsync(OpenIddictRequest request)
+    {
+        if (request[AgentRunConstants.RunParameter] is null)
+        {
+            return null;
+        }
+
+        var subjectClientId = await RunScopedClientIdAsync(request);
+        if (subjectClientId == null)
+        {
+            logger.LogWarning(
+                "Token request of client {ClientId} refused: octo_run on a {GrantType} request that issues no agent token",
+                request.ClientId ?? "(none)", request.GrantType);
+            await AuditAgentRefusalAsync(request, request.ClientId ?? "(none)",
+                $"octo_run on a request that issues no run-scoped agent token ({request.GrantType})");
+            return ForbidWithError(Errors.InvalidRequest,
+                "octo_run is accepted only on client_credentials of an agent client and on on-behalf-of through an agent client");
+        }
+
+        if (!AgentRunConstants.IsWellFormed(ReadRunParameter(request)))
+        {
+            logger.LogWarning("Token request of client {ClientId} refused: malformed octo_run", request.ClientId);
+            await AuditAgentRefusalAsync(request, subjectClientId, "malformed octo_run");
+            return ForbidWithError(Errors.InvalidRequest,
+                $"octo_run must be one value of 1-{AgentRunConstants.MaxRunIdLength} characters [A-Za-z0-9._:-], starting with a letter or digit");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     The agent client a run-scoped token would be issued for, or <c>null</c> when the request is none of the two
+    ///     that may carry <c>octo_run</c>.
+    /// </summary>
+    private async Task<string?> RunScopedClientIdAsync(OpenIddictRequest request)
+    {
+        if (string.IsNullOrEmpty(request.ClientId))
+        {
+            return null;
+        }
+
+        if (request.IsClientCredentialsGrantType())
+        {
+            return IsAgentClient(await clientStore.FindRtClientByIdAsync(request.ClientId)) ? request.ClientId : null;
+        }
+
+        if (string.Equals(request.GrantType, DelegationConstants.OnBehalfOfGrantType, StringComparison.Ordinal))
+        {
+            var requestedClientId = (string?)request[ImpersonationConstants.RequestedClientIdParameter];
+            if (!string.IsNullOrEmpty(requestedClientId) &&
+                !string.Equals(requestedClientId, request.ClientId, StringComparison.Ordinal) &&
+                IsAgentClient(await clientStore.FindRtClientByIdAsync(requestedClientId)))
+            {
+                return requestedClientId;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The single string value of <c>octo_run</c>; <c>null</c> when absent or not one string (repeated).</summary>
+    private static string? ReadRunParameter(OpenIddictRequest request) =>
+        request[AgentRunConstants.RunParameter] is { } parameter && parameter.GetRawValue() is string single
+            ? single
+            : null;
 
     private static bool IsAgentClient(RtClient? client) =>
         client?.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope, StringComparer.Ordinal) == true;
@@ -223,6 +309,14 @@ public class TokenEndpointController(
             !scopes.Contains(AgentExchangeConstants.AgentScope, StringComparer.Ordinal))
         {
             scopes = scopes.Add(AgentExchangeConstants.AgentScope);
+        }
+
+        // A run-scoped agent token names its run (RefuseRunParameterAsync admitted octo_run only for an agent client).
+        // client_id already names the agent; no act: act marks an exchanged or delegated token, and MCP's agent exchange
+        // refuses a subject that carries it.
+        if (ReadRunParameter(request) is { } runId)
+        {
+            identity.SetClaim(AgentRunConstants.RunParameter, runId);
         }
 
         identity.SetScopes(scopes);
@@ -400,6 +494,23 @@ public class TokenEndpointController(
 
     private async Task<IActionResult> HandleOnBehalfOfAsync(OpenIddictRequest request)
     {
+        // Run-scoped delegation through an agent client (RefuseRunParameterAsync admitted octo_run only for that): the
+        // token is an agent token and carries no scope but octo_agent, so every OctoMesh API but the MCP agent endpoint
+        // refuses it. Checked before any lookup.
+        var runId = ReadRunParameter(request);
+        if (runId != null && request.GetScopes().Any(scope =>
+                !string.Equals(scope, AgentExchangeConstants.AgentScope, StringComparison.Ordinal)))
+        {
+            var requestedAgentClientId = (string?)request[ImpersonationConstants.RequestedClientIdParameter] ?? "(none)";
+            logger.LogWarning(
+                "Run-scoped delegation of client {ClientId} through agent client {AgentClientId} refused: a scope other than octo_agent",
+                request.ClientId, requestedAgentClientId);
+            await AuditAgentRefusalAsync(request, requestedAgentClientId,
+                "run-scoped delegation requested a scope other than octo_agent");
+            return ForbidWithError(Errors.InvalidScope,
+                "a run-scoped delegation through an agent client carries no scope but octo_agent");
+        }
+
         var outcome = await onBehalfOfProcessor.ProcessAsync(
             request.ClientId,
             // AB#5114: an authorized actor (MayActAs edge) may name the service account it
@@ -444,6 +555,12 @@ public class TokenEndpointController(
         // Never a refresh token for delegated identities (the processor already rejected explicit
         // offline_access requests; this keeps implicit grants out too).
         var scopes = request.GetScopes().Remove(Scopes.OfflineAccess);
+        if (runId != null)
+        {
+            identity.SetClaim(AgentRunConstants.RunParameter, runId);
+            scopes = [AgentExchangeConstants.AgentScope];
+        }
+
         identity.SetScopes(scopes);
         identity.SetResources(await tokenClaimsService.ResolveAudiencesAsync(scopes));
         identity.SetDestinations(OctoClaimsDestinations.Resolve);

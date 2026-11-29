@@ -260,8 +260,9 @@ is an agent of the token's tenant and, for every downstream call, exchanges it f
 refusal above always sees it. The token endpoint refuses it every other grant type (token exchange, on-behalf-of,
 impersonation, authorization code, device code, refresh token) with `unauthorized_client`, also when an administrator
 allowed the grant on the client, and any scope but `octo_agent` (for example `octo_agent octo_api` or `offline_access`)
-with `invalid_scope`. No other client gets a token as an agent client either: an on-behalf-of or impersonation request
-whose `requested_client_id` names an agent client is refused with `unauthorized_client`, whatever MayActAs edge exists.
+with `invalid_scope`. No other client gets a token as an agent client either: an impersonation request whose `requested_client_id` names an
+agent client is refused with `unauthorized_client`, whatever MayActAs edge exists, and so is an on-behalf-of request
+naming an agent client without `octo_run`. The one exception is the run-scoped delegation of the next section.
 Each of these refusals writes the `Token Exchange Failure` audit event (reason prefixed `agent exchange:`).
 
 **Request** (`POST /connect/token`, form): `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
@@ -308,6 +309,51 @@ The exchange client is registered by MCP in every tenant with the secret from it
 
 Tests: `TenantExchangeServiceAccountSubjectTests` (agent cases, signed subject tokens), `AgentTokenExchangeHttpTests`
 (token endpoint, wire shape and refusals), `AgentScopeSeedTests` (seed).
+
+## Run-scoped agent tokens
+
+An agent run binds every token it uses to the run: the token request parameter `octo_run` names the run, and the issued
+access token carries it as the claim `octo_run` (access token only). MCP uses it to tie each tool call to its run.
+
+**Where `octo_run` is accepted.** On exactly two requests; on every other request it is refused with `invalid_request`
+(audited as `Token Exchange Failure`, reason `octo_run on a request that issues no run-scoped agent token`):
+
+| Request | Token |
+|---|---|
+| `client_credentials` of an agent client (headless run) | `client_id` = the agent, `octo_run`, scope `octo_agent`, no `sub`, no `act` |
+| on-behalf-of with `requested_client_id` = an agent client, presented by an actor that holds a `MayActAs` edge to it (interactive run: the AI service exchanges the user's token at the start of a turn) | see below |
+
+The value is one string of 1 to 128 characters `[A-Za-z0-9._:-]` that starts with a letter or a digit. A malformed or
+repeated value is refused with `invalid_request`. The client-credentials token carries no `act`: `act` marks an
+exchanged or delegated token, and the agent exchange refuses a subject that carries it.
+
+**Run-scoped delegation** (`grant_type=urn:meshmakers:params:oauth:grant-type:on-behalf-of`, `client_id` and secret of
+the actor, `requested_client_id` = the agent client, `subject_token` = the user's access token, `octo_run`,
+`acr_values=tenant:{T}`, no `scope`: the token gets `octo_agent`). Everything of the delegation grant applies (same tenant,
+`MayActAs` edge actor to agent, no `offline_access`), plus:
+
+| Case | Result |
+|---|---|
+| no `octo_run` | `unauthorized_client` (an agent client is reached by delegation only for a run) |
+| no `MayActAs` edge from the actor to the agent | `invalid_grant` |
+| any scope but `octo_agent` (for example `octo_api`) | `invalid_scope` |
+| `subject_token` carries `octo_run` or the scope `octo_agent` (a run token, or an agent's own token) | `invalid_grant` |
+
+Issued access token:
+
+| Claim | Value |
+|---|---|
+| `sub` | the user |
+| `client_id` | the actor (the presenting client) |
+| `act` | the agent client |
+| `octo_run` | the run id |
+| `role` | the agent's roles intersected with the user's roles |
+| `scope` | `octo_agent` only, so every OctoMesh API but the MCP agent endpoint answers `403 AgentTokenNotAccepted` |
+
+No refresh token. A run token is never a subject again: on-behalf-of refuses it (last row above), and the token
+exchange refuses an `octo_agent` subject that carries a user (`invalid_grant`, agent rules above).
+
+Tests: `RunScopedAgentTokenHttpTests` (token endpoint, wire shape, every refusal).
 
 ## Delegation / On-Behalf-Of Grant
 
