@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.9.1 - 2026-11-29
+
+_Required bump level: patch._
+
+Corrects a method parameter description; no behaviour, schema or data change. Rollout: service-managed - ships inside the
+identity service with the regular identity release train. No catalog import, no per-tenant step, **no FixAll**.
+
+### Changed
+
+- Description of parameter 'allowSelfRegistration' of method 'IdentityProvider.UpdateIdentityProvider-1': an omitted value keeps
+  the stored one (the create defaults it to true), AB#9360 _(patch)_
+
 ## 3.9.0 - 2026-11-27
 
 _Required bump level: minor._
