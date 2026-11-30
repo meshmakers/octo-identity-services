@@ -5,6 +5,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10148 Test (security): a role assignment stored twice (group or client -> role, as found on a production tenant) is
+  revoked completely by `GroupStore.SetRoleIdsAsync` and `ClientRoleStore.RemoveRoleAsync`; the role is no longer
+  effective, also not for a member client of the group (`AssociationDuplicateRevokeIntegrationTests`). The fix is in the
+  engine packages (a delete removes every stored copy, unique association index): this service needs the
+  octo-construction-kit-engine and engine-mongodb releases of AB#10148; no code change here.
+
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh
   adapter's cross-tenant guard took the 400 for a refusal of the target, so a consolidation with `onRefused: Report`
