@@ -406,11 +406,13 @@ The former `DeviceApiController` (`/api/device/*`) now only holds the DTOs — t
      store only; a code of another tenant is an unknown code there ("Invalid or expired device code"), nothing about
      other tenants is looked up or revealed. Without a hint the system tenant applies (system-tenant device logins).
    - *Token poll*: `/connect/deviceauthorization` returns the device code as `{tenantId}:{device_code}`
-     (`OidcTenantMarker`). On `/connect/token` the middleware takes the tenant from the prefix and replaces the
-     form value with OpenIddict's own code. RFC 8628 makes the device code opaque, so clients pass it back unchanged —
-     octo-cli/octo-sdk need no change. The prefix is not signed on purpose: it only selects the tenant whose token store
-     OpenIddict searches; a changed prefix points to a store without the code and answers `invalid_grant`. A code
-     without a marker (issued earlier) falls back to `acr_values`, else to the system tenant.
+     (`OidcTenantMarker`). On `/connect/token` the middleware takes the tenant from the prefix and replaces the form
+     value with OpenIddict's own code. RFC 8628 makes the device code opaque, so clients pass it back unchanged —
+     octo-cli/octo-sdk need no change. The prefix is not signed on purpose: it only selects the tenant, and a changed
+     prefix fails closed like a changed marker (see "Why the marker is not signed" below): `invalid_client` (401) when
+     the client does not authenticate in that tenant, `invalid_grant` when it does, because that tenant's store does not
+     hold the code. Only the `invalid_grant` case of the device code is covered by a test. A code without a marker
+     (issued earlier) falls back to `acr_values`, else to the system tenant.
    - *Clean-up*: nothing extra is stored. Device and user codes live in the tenant's token store (`RtOAuthToken`) with
      the client's `DeviceCodeLifetime` and are pruned by `TokenCleanupHostService` as before.
    - Authorization codes, refresh tokens and PAR request_uris carry their tenant the same way — see
@@ -1785,11 +1787,12 @@ the system tenant and the request failed with `401 invalid_client` (login loop b
 2026-11-12).
 
 - **Why the marker is not signed.** It only selects the tenant OpenIddict works in, so a changed marker fails closed in
-  one of two ways. When the client does not exist in the tenant named by the marker, a code or refresh token is answered
-  with `401 invalid_client`: client authentication runs against the marker's tenant and fails before the grant is looked
-  up. When the client exists there too, the answer is `invalid_grant` (or `invalid_request` for a `request_uri`), like
-  any unknown value: codes, refresh tokens and PAR request tokens are persisted per tenant (`RtOAuthToken`), and the
-  marker's tenant store does not hold the value. A value can never resolve to another tenant.
+  one of two ways. When the client does not exist in the tenant named by the marker, or does not authenticate there (a
+  confidential client of the same id with another secret), a code or refresh token is answered with `invalid_client`
+  (401): client authentication runs against the marker's tenant and fails before the grant is looked up. When the client
+  authenticates there, the answer is `invalid_grant` (or `invalid_request` for a `request_uri`), like any unknown value:
+  codes, refresh tokens and PAR request tokens are persisted per tenant (`RtOAuthToken`), and the marker's tenant store
+  does not hold the value. A value can never resolve to another tenant.
 - **Why not look the token up in the stores.** Codes and refresh tokens are encrypted, self-contained tokens; their store
   id is only readable after decryption, so the tenant would have to be found by scanning every tenant database. A shared
   collection was not needed either — every key can be carried by the value itself.
@@ -1803,15 +1806,15 @@ the system tenant and the request failed with `401 invalid_client` (login loop b
   otherwise the system tenant (a value of another tenant is unknown there and rejected).
 - **Rollout and rollback.** Pods older than the marker do not understand the marker: a marked code, refresh token or
   `request_uri` sent to an old pod fails. A code or refresh token fails in the two ways of a changed marker:
-  `invalid_client` (401) when the client does not exist in the tenant the old pod falls back to (`acr_values` where the
-  grant honours it, otherwise the system tenant), because client authentication fails there first, and `invalid_grant`
-  when it exists there, because that tenant's store does not hold the marked value. A marked `request_uri` names no
-  tenant the old pod can read, so it sends the browser to tenant discovery first and answers `invalid_request` once a
-  tenant is chosen. Deploy this version with a single replica and the `Recreate` strategy first, so old and new pods
-  never serve side by side; enable several replicas (or `RollingUpdate`) only after every pod runs this version. A
-  rollback below this version makes the refresh tokens issued since the update unusable; those users sign in again
-  (accepted). Previously every restart dropped the in-memory map anyway, so sub-tenant flows already broke on every
-  rollout.
+  `invalid_client` (401) when the client does not exist or does not authenticate in the tenant the old pod falls back to
+  (`acr_values` where the grant honours it, otherwise the system tenant), because client authentication fails there
+  first, and `invalid_grant` when it authenticates there, because that tenant's store does not hold the marked value. A
+  marked `request_uri` names no tenant the old pod can read, so it sends the browser to tenant discovery first and
+  answers `invalid_request` once a tenant is chosen. Deploy this version with a single replica and the `Recreate`
+  strategy first, so old and new pods never serve side by side; enable several replicas (or `RollingUpdate`) only after
+  every pod runs this version. A rollback below this version makes the refresh tokens issued since the update unusable;
+  those users sign in again (accepted). Previously every restart dropped the in-memory map anyway, so sub-tenant flows
+  already broke on every rollout.
 - **Pushed Authorization Request (PAR, RFC 9126).** The client POSTs the authorization parameters (including
   `acr_values=tenant:{tenantId}`) to `/connect/par` and gets a `request_uri`; the follow-up `/connect/authorize` carries
   only `request_uri`. PAR is used automatically by `Microsoft.AspNetCore.Authentication.OpenIdConnect` (.NET 9+) because
