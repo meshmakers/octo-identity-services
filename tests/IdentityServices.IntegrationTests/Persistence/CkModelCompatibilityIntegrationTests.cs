@@ -174,7 +174,8 @@ public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServic
         CapturingLogger<CreateIdentityDataCommandRequestConsumer> Logger)> ConsumeAsync(string tenantId)
     {
         var logger = new CapturingLogger<CreateIdentityDataCommandRequestConsumer>();
-        var consumer = new CreateIdentityDataCommandRequestConsumer(logger, _fixture.GetSystemContext());
+        var consumer = new CreateIdentityDataCommandRequestConsumer(logger, _fixture.GetSystemContext(),
+            Microsoft.Extensions.Options.Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions()));
         var context = new RecordingContext(new CreateIdentityDataCommandRequest(tenantId)
         {
             ApiScopes = [new DistApiScopeDto($"ckcompat-scope-{Guid.NewGuid():N}", "CK compatibility test scope")]

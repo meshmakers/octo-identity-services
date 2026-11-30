@@ -5,9 +5,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
-- AB#6062 New: edges-only identity data for the blueprint-owned agent client `system-ai-builder-agent`: a
-  `DistClientDto` for it only adds the `MayActAs` edge from exactly one named, existing, non-agent actor (the AI
-  service's client) and never creates or changes the client; any other shape is refused and logged. Docs:
+- AB#6062 New: edges-only identity data for agent clients (a `DistClientDto` asking for scope `octo_agent`, or naming an
+  existing client with that scope, e.g. `system-ai-builder-agent`): it only adds the `MayActAs` edge from the AI
+  service's client and never creates or changes the agent client; the allowed actor comes from identity's own
+  configuration `Identity:AiServiceClientId` (default `octo-ai-adapter`) and must be an existing confidential, non-agent
+  client; any other shape is refused and logged. Docs:
   `docs/cross-tenant-authentication.md`, "The AI service's MayActAs edge to the System Builder".
 - AB#8480 New: confirm tokens. On-behalf-of through an agent client accepts `octo_proposal=<proposal id>:<sha256>`
   instead of `octo_run` and issues a five-minute token on the user (`act` = the agent, roles = agent and user

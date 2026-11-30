@@ -3,6 +3,8 @@ using IdentityServerPersistence.Services.PipelineServiceAccounts;
 using Duende.IdentityModel;
 using Meshmakers.Octo.Backend.IdentityServices.OpenIddict;
 using IdentityServerPersistence;
+using IdentityServerPersistence.Configuration.Options;
+using Meshmakers.Octo.Backend.IdentityServices.Services;
 using Meshmakers.Octo.Common.DistributionEventHub.Consumers;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -13,6 +15,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands.Payloads;
+using Microsoft.Extensions.Options;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 
 namespace Meshmakers.Octo.Backend.IdentityServices.Consumers;
@@ -20,7 +23,8 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Consumers;
 // ReSharper disable once ClassNeverInstantiated.Global
 public class CreateIdentityDataCommandRequestConsumer(
     ILogger<CreateIdentityDataCommandRequestConsumer> logger,
-    ISystemContext systemContext)
+    ISystemContext systemContext,
+    IOptions<OctoIdentityServicesOptions> identityOptions)
     : IDistributedConsumer<CreateIdentityDataCommandRequest>
 {
     public async Task ConsumeAsync(IDistributedContext<CreateIdentityDataCommandRequest> context)
@@ -170,18 +174,21 @@ public class CreateIdentityDataCommandRequestConsumer(
     }
 
     /// <summary>
-    ///     AB#6062: agent clients a blueprint owns (System.Ai.Builder seeds <c>system-ai-builder-agent</c>). A
-    ///     <see cref="DistClientDto" /> for one of them is an <b>edges-only</b> request: it never creates, replaces or changes
-    ///     the client (its name, description, scopes, grant types, secrets and roles stay the blueprint's), it only adds the
-    ///     <c>MayActAs</c> edge from the one named actor to it (<see cref="EnsureAgentActorEdgeAsync" />).
+    ///     AB#6062: true when a <see cref="DistClientDto" /> is an <b>edges-only</b> request for an agent client: the
+    ///     request asks for the agent scope (<c>octo_agent</c>), or the client it names already exists with that scope. Agent
+    ///     clients are owned by their blueprint (System.Ai.Builder seeds <c>system-ai-builder-agent</c>), so such a request
+    ///     never creates, replaces or changes the client (name, description, scopes, grant types, secrets and roles stay the
+    ///     blueprint's); it only adds the <c>MayActAs</c> edge from the configured actor (<see cref="EnsureAgentActorEdgeAsync" />).
+    ///     No producer creates agent clients over the bus.
     /// </summary>
-    internal static readonly IReadOnlySet<string> EdgesOnlyAgentClientIds =
-        new HashSet<string>(["system-ai-builder-agent"], StringComparer.Ordinal);
+    internal static bool IsAgentClient(DistClientDto distClientDto, RtClient? existingClient) =>
+        distClientDto.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) == true ||
+        existingClient?.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) == true;
 
     private async Task CreateClientIfNotExistAsync(IOctoSession session, ITenantRepository tenantRepository,
         DistClientDto distClientDto)
     {
-        if (EdgesOnlyAgentClientIds.Contains(distClientDto.ClientId))
+        if (IsAgentClient(distClientDto, await FindClientAsync(session, tenantRepository, distClientDto.ClientId)))
         {
             await EnsureAgentActorEdgeAsync(session, tenantRepository, distClientDto);
             return;
@@ -270,13 +277,15 @@ public class CreateIdentityDataCommandRequestConsumer(
     }
 
     /// <summary>
-    ///     AB#6062 edges-only mode for a blueprint-owned agent client (<see cref="EdgesOnlyAgentClientIds" />): the AI
-    ///     service asks for the edge from its own client (<c>AiMcpAuth:ClientId</c>, the actor of the interactive runs) to
-    ///     the System Builder's client. Invariants: the client is never created, replaced or changed; only one edge is added,
-    ///     from exactly one named actor to exactly this client; the request may carry nothing else (no roles, no secret);
-    ///     the actor must exist, must not be the agent itself and must not be an agent client (scope <c>octo_agent</c>) -
-    ///     an agent never acts as another agent. Anything else is refused with a warning and changes nothing. Idempotent:
-    ///     an existing edge is left alone. A tenant without the agent client (blueprint not installed) is skipped.
+    ///     AB#6062 edges-only mode for an agent client (<see cref="IsAgentClient" />): the AI service asks for the edge from
+    ///     its own client (the actor of the interactive runs) to the agent's client. Invariants: the client is never created,
+    ///     replaced or changed; only one edge is added, from exactly one actor to exactly this client; the request may carry
+    ///     nothing else (no roles, no secret); the actor must be the client identity's <b>own configuration</b> names
+    ///     (<see cref="OctoIdentityServicesOptions.AiServiceClientId" />, never the request's choice), must exist in the
+    ///     tenant, must be confidential (requires a secret and has one), must not be the agent itself and must not be an agent
+    ///     client (scope <c>octo_agent</c>) - an agent never acts as another agent. Anything else is refused with a warning
+    ///     and changes nothing. Idempotent: an existing edge is left alone. A tenant without the agent client (blueprint not
+    ///     installed) is skipped.
     /// </summary>
     private async Task EnsureAgentActorEdgeAsync(IOctoSession session, ITenantRepository tenantRepository,
         DistClientDto distClientDto)
@@ -293,6 +302,15 @@ public class CreateIdentityDataCommandRequestConsumer(
         }
 
         var actorClientId = actors[0];
+        var allowedActor = identityOptions.Value.AiServiceClientId?.Trim();
+        if (string.IsNullOrEmpty(allowedActor) || !string.Equals(actorClientId, allowedActor, StringComparison.Ordinal))
+        {
+            logger.LogWarning(
+                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: actor '{ActorClientId}' is not the configured AI service client (Identity:AiServiceClientId).",
+                distClientDto.ClientId, tenantRepository.TenantId, actorClientId);
+            return;
+        }
+
         var agent = await FindClientAsync(session, tenantRepository, distClientDto.ClientId);
         if (agent == null)
         {
@@ -305,10 +323,11 @@ public class CreateIdentityDataCommandRequestConsumer(
         var actor = string.Equals(actorClientId, distClientDto.ClientId, StringComparison.Ordinal)
             ? null
             : await FindClientAsync(session, tenantRepository, actorClientId);
-        if (actor == null || actor.AllowedScopes?.Contains("octo_agent") == true)
+        if (actor == null || actor.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) == true ||
+            !actor.RequireClientSecret || actor.ClientSecrets == null || !actor.ClientSecrets.Any())
         {
             logger.LogWarning(
-                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: actor '{ActorClientId}' is unknown, the agent itself or an agent client.",
+                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: actor '{ActorClientId}' is unknown, the agent itself, an agent client or not a confidential client.",
                 distClientDto.ClientId, tenantRepository.TenantId, actorClientId);
             return;
         }

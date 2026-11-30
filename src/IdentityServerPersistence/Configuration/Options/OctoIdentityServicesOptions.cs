@@ -114,6 +114,15 @@ public class OctoIdentityServicesOptions
     public string? RefineryStudioUrl { get; set; }
 
     /// <summary>
+    ///     AB#6062: client id of the AI service's own confidential client (its <c>AiMcpAuth:ClientId</c>), the only client
+    ///     an edges-only identity-data request may name as the <c>MayActAs</c> actor of an agent client (scope
+    ///     <c>octo_agent</c>). Read from identity's own configuration, never from the request. Default
+    ///     <c>octo-ai-adapter</c>, the same default as MCP's <c>Mcp:AiServiceClientId</c>; empty refuses every edges-only
+    ///     request. Configure via <c>OCTO_IDENTITY__AISERVICECLIENTID</c>.
+    /// </summary>
+    public string AiServiceClientId { get; set; } = "octo-ai-adapter";
+
+    /// <summary>
     ///     Per-service public-URL overrides consumed by the blueprint apply pipeline. Keys are
     ///     the service slug (e.g. <c>"mcp"</c>); values are the explicit URL to surface as
     ///     <c>${octo.&lt;slug&gt;.publicUrl}</c> at blueprint apply time. Used in dev / Start-Octo
