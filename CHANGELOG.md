@@ -23,6 +23,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on
   the group the rule leaves: unreadable group `METHOD_VALIDATION_FAILED` (REST 400), read-only `METHOD_FORBIDDEN` (REST 403).
   Without an enforcing data policy nothing changes. Details: `docs/identity-methods.md`.
+- AB#8967 Docs: `docs/authentication.md` names both answers to a changed OIDC tenant marker. A code or refresh token
+  whose client does not exist or does not authenticate in the marker's tenant fails with `invalid_client` (401), because
+  client authentication fails first; when the client authenticates there it fails with `invalid_grant`
+  (`invalid_request` for a `request_uri`). Both are fail-closed; the `invalid_client` case is now covered by integration
+  tests. No behaviour change.
 - AB#10127 Fix: declared client roles on the identity bus path (`DistClientDto.AssignedRoleNames`, the pipeline service accounts of the
   communication controller from blueprint apply, tenant load, workload deploy and the user-initiated reconcile) no longer reach platform
   roles. `DeclaredRolePolicy` refuses every platform role outside the baseline `CommunicationManagement`, `StreamDataReader` and
