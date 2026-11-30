@@ -5,6 +5,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#5550 New: MCP's agent exchange accepts a run-scoped delegated token (on-behalf-of through an agent client with
+  `octo_run`) and issues a five-minute `octo_api` token on the user: `act` = the agent client, `octo_run`, roles = agent
+  client ∩ user recomputed at the exchange, `amr=agent_exchange`, no refresh token. The actor must still hold the
+  `MayActAs` edge, the agent client must be an agent client of the tenant and the user must be able to sign in. A subject
+  carrying `octo_run` without `octo_agent` is refused by every token exchange (no second hop). Docs:
+  `docs/cross-tenant-authentication.md`, "Agent exchange of a run-scoped delegated token".
 - AB#8459 New: run-scoped agent tokens. The token request parameter `octo_run` names an agent run and is copied into
   the access token. It is accepted only on `client_credentials` of an agent client and on on-behalf-of through an agent
   client by an actor with a `MayActAs` edge; that delegation (refused before) now issues a token on the user with the

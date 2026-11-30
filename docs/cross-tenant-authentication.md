@@ -350,10 +350,35 @@ Issued access token:
 | `role` | the agent's roles intersected with the user's roles |
 | `scope` | `octo_agent` only, so every OctoMesh API but the MCP agent endpoint answers `403 AgentTokenNotAccepted` |
 
-No refresh token. A run token is never a subject again: on-behalf-of refuses it (last row above), and the token
-exchange refuses an `octo_agent` subject that carries a user (`invalid_grant`, agent rules above).
+No refresh token. A run token is never a subject of on-behalf-of again (last row above), and of the token exchange only
+in the one case below.
 
-Tests: `RunScopedAgentTokenHttpTests` (token endpoint, wire shape, every refusal).
+**Agent exchange of a run-scoped delegated token** (AB#5550, invariant IX). MCP needs an `octo_api` token for the
+downstream calls of an interactive run, so the agent exchange (presented only by `octo-mcpServices-agent-exchange`, in the
+subject's own tenant) also accepts a run-scoped delegated token. The claim rules (`TenantExchangeProcessor.ReadRunDelegation`):
+one well-formed `octo_run`, one flat `act` (no nested actor), a `client_id` (the actor) other than `act`, `amr=delegation`
+and no scope but `octo_agent`. The directory rules, checked at exchange time (`TokenEndpointController`): the client in
+`act` is an agent client of the tenant, the actor still holds the `MayActAs` edge to it, the user exists and may sign in
+(not disabled or locked out). Issued token:
+
+| Claim | Value |
+|---|---|
+| `sub` | the user |
+| `act` | the agent client |
+| `octo_run` | the run id |
+| `role` | the agent client's roles intersected with the user's roles, recomputed at the exchange (a role removed since the delegation is gone) |
+| `amr` | `agent_exchange` |
+| `scope` | `octo_api` only; lifetime 5 minutes; no refresh token |
+
+Every other subject with a user and `octo_agent` (a plain user token, a nested or missing `act`, a missing or malformed
+`octo_run`, another `amr`) is refused with `invalid_grant`. Never a second hop: a subject that carries `octo_run` but not
+`octo_agent` (the downstream token above) is refused by every token exchange (`invalid_grant`, audited as
+`subject token carries octo_run but is no agent token (second hop)`). Every refusal is audited as `Token Exchange Failure`
+(`agent exchange: …`); the log names user, agent client and run id, never a token. The client-credentials path of the
+agent exchange is unchanged.
+
+Tests: `RunScopedAgentTokenHttpTests` (token endpoint, wire shape, every refusal; the `IX_*` tests cover the agent
+exchange of a delegated run token, abuse cases X1-X8 of AB#5550).
 
 ## Delegation / On-Behalf-Of Grant
 

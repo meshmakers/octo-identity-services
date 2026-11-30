@@ -53,6 +53,8 @@ public class TokenEndpointController(
     IGrantTenantGenerationGuard grantTenantGenerationGuard,
     UserManager<RtUser> userManager,
     SignInManager<RtUser> signInManager,
+    IDelegatedIdentityResolver delegatedIdentityResolver,
+    IImpersonatedIdentityResolver impersonatedIdentityResolver,
     ILogger<TokenEndpointController> logger) : ControllerBase
 {
     [HttpPost("~/connect/token")]
@@ -471,6 +473,11 @@ public class TokenEndpointController(
             return ForbidWithError(Errors.InvalidGrant, "the agent client does not exist or is disabled");
         }
 
+        if (outcome.DelegatedUserSubjectId != null)
+        {
+            return await SignInRunDelegationExchangeAsync(outcome, agentClient);
+        }
+
         var identity = CreateIdentity();
         identity.SetClaim(Claims.Subject, agentClient.ClientId);
         identity.SetClaim(OctoClaimTypes.TenantId, outcome.TargetTenantId);
@@ -489,6 +496,87 @@ public class TokenEndpointController(
 
         logger.LogInformation("Agent exchange: issued an octo_api token for agent client '{AgentClientId}' of tenant '{TenantId}'",
             agentClient.ClientId, outcome.TargetTenantId);
+        return SignIn(principal, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+    }
+
+    /// <summary>
+    ///     AB#5550: the agent exchange of a run-scoped delegated agent token (invariant IX). The subject passed the claim
+    ///     rules (<see cref="TenantExchangeProcessor.ReadRunDelegation" />); here the directory decides, at exchange time:
+    ///     <list type="bullet">
+    ///         <item>the client in <c>act</c> is an agent client of the tenant (allowed scopes contain <c>octo_agent</c>);</item>
+    ///         <item>the actor (<c>client_id</c> of the subject) still holds the <c>MayActAs</c> edge to it;</item>
+    ///         <item>the user exists in the tenant and may sign in (not disabled or locked out);</item>
+    ///         <item>roles = agent client's roles ∩ user's roles, recomputed now (never the user's full roles).</item>
+    ///     </list>
+    ///     The token runs on the user (<c>sub</c>), carries <c>act</c> = the agent client, <c>octo_run</c>, <c>amr</c> =
+    ///     <see cref="AgentExchangeConstants.AuthenticationMethod" />, scope <c>octo_api</c> only, lives 5 minutes and has
+    ///     no refresh token. Because it carries <c>octo_run</c> without <c>octo_agent</c> it is never exchanged again.
+    ///     Every refusal is audited; the log names user, agent client and run, never a token.
+    /// </summary>
+    private async Task<IActionResult> SignInRunDelegationExchangeAsync(TenantExchangeProcessor.ExchangeOutcome outcome,
+        RtClient agentClient)
+    {
+        var tenantId = outcome.TargetTenantId!;
+        var userId = outcome.DelegatedUserSubjectId!;
+        var runId = outcome.RunId!;
+
+        async Task<IActionResult> RefuseAsync(string reason, string description)
+        {
+            logger.LogWarning(
+                "Agent exchange of run '{RunId}' rejected: user '{UserSubjectId}', agent client '{AgentClientId}', actor '{ActorClientId}' of tenant '{TenantId}': {Reason}",
+                runId, userId, agentClient.ClientId, outcome.DelegationActorClientId, tenantId, reason);
+            await tenantExchangeProcessor.RecordAgentExchangeRefusedAsync(agentClient.ClientId!, tenantId,
+                $"run-scoped delegation (run '{runId}', user '{userId}'): {reason}");
+            return ForbidWithError(Errors.InvalidGrant, description);
+        }
+
+        if (!IsAgentClient(agentClient))
+        {
+            return await RefuseAsync("the client in act is no agent client",
+                "the subject_token does not act as an agent client of this tenant");
+        }
+
+        var edge = await impersonatedIdentityResolver.AuthorizeActorAsync(outcome.DelegationActorClientId!,
+            agentClient.ClientId!, HttpContext.RequestAborted);
+        if (edge != ImpersonationDenialReason.None)
+        {
+            return await RefuseAsync($"the actor may no longer act as the agent client ({edge})",
+                "the delegating client may not act as the agent client");
+        }
+
+        var user = await userManager.FindByIdAsync(userId);
+        if (user == null || !await signInManager.CanSignInAsync(user) || await userManager.IsLockedOutAsync(user))
+        {
+            return await RefuseAsync("the user does not exist or may not sign in",
+                "the subject_token does not identify a user in this tenant");
+        }
+
+        var delegation = await delegatedIdentityResolver.ResolveAsync(agentClient.ClientId!, userId,
+            HttpContext.RequestAborted);
+        if (!delegation.IsGranted)
+        {
+            return await RefuseAsync($"the delegation is not granted ({delegation.DenialReason})",
+                "the subject_token does not identify a user in this tenant");
+        }
+
+        var identity = CreateIdentity();
+        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId);
+        OnBehalfOfProcessor.ApplyDelegationClaims(identity, agentClient.ClientId!, delegation.EffectiveRoleNames);
+        identity.SetClaim(AgentRunConstants.RunParameter, runId);
+        identity.SetClaim(Claims.AuthenticationMethodReference, AgentExchangeConstants.AuthenticationMethod);
+
+        string[] scopes = [AgentExchangeConstants.IssuedScope];
+        identity.SetScopes(scopes);
+        identity.SetResources(await tokenClaimsService.ResolveAudiencesAsync(scopes));
+        identity.SetDestinations(OctoClaimsDestinations.Resolve);
+
+        var principal = new ClaimsPrincipal(identity);
+        principal.SetIssuedTokenLifetime(TenantExchangeProcessor.ServiceAccountTokenLifetime);
+        principal.SetAccessTokenLifetime(TenantExchangeProcessor.ServiceAccountTokenLifetime);
+
+        logger.LogInformation(
+            "Agent exchange: issued an octo_api token of user '{UserSubjectId}' through agent client '{AgentClientId}' for run '{RunId}' of tenant '{TenantId}' with {RoleCount} role(s)",
+            userId, agentClient.ClientId, runId, tenantId, delegation.EffectiveRoleNames.Count);
         return SignIn(principal, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 

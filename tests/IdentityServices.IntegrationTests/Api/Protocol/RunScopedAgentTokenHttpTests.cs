@@ -56,6 +56,8 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
     private const string PlainServiceAccountSecret = "agent-run-plain-sa-secret";
     private const string ExchangeClientId = "agent-run-exchanger";
     private const string ExchangeSecret = "agent-run-exchange-secret";
+    private const string McpExchangeClientId = "octo-mcpServices-agent-exchange";
+    private const string McpExchangeSecret = "agent-run-mcp-exchange-secret";
 
     private const string SharedRole = "AgentRunSharedRole";
     private const string AgentOnlyRole = "AgentRunAgentOnlyRole";
@@ -63,7 +65,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
     private const string RunId = "6741f0c2a9e3b1d4c5f60789";
 
     private static readonly string[] CreatedClients =
-        [AgentClientId, ActorClientId, PlainServiceAccountId, ExchangeClientId];
+        [AgentClientId, ActorClientId, PlainServiceAccountId, ExchangeClientId, McpExchangeClientId];
 
     private static readonly string[] CreatedRoles = [SharedRole, AgentOnlyRole, UserOnlyRole];
 
@@ -273,7 +275,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
     }
 
     [Fact]
-    public async Task A7_RunToken_AsSubjectOfTheTokenExchange_IsRefused_InvalidGrant()
+    public async Task A7_RunToken_AsSubjectOfTheTokenExchange_ByAnotherClient_IsRefused()
     {
         var ct = TestContext.Current.CancellationToken;
         await ArrangeAsync(withMayActAsEdge: true);
@@ -290,7 +292,8 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         }, ct);
 
         status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
-        body["error"]!.GetValue<string>().Should().Be("invalid_grant");
+        body["error"]!.GetValue<string>().Should().Be("unauthorized_client",
+            "a run-scoped delegated token is exchanged only by MCP's agent-exchange client (AB#5550)");
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
@@ -480,6 +483,314 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
+    // ---------- IX (AB#5550): MCP's agent exchange of a run-scoped delegated token ----------
+
+    [Fact]
+    public async Task IX_RunToken_AgentExchange_IssuesAShortLivedApiTokenOfTheUser_WithTheIntersection()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var runToken = await IssueRunTokenAsync(ct);
+
+        var (status, body) = await AgentExchangeAsync(runToken, ct);
+
+        status.Should().Be(HttpStatusCode.OK, "{0}", body.ToJsonString());
+        body.ContainsKey("refresh_token").Should().BeFalse("X8: no refresh token");
+        var token = new JsonWebToken(body["access_token"]!.GetValue<string>());
+        token.GetClaim("sub").Value.Should().Be(_userRtId.ToString(), "the downstream token runs on the user");
+        token.GetClaim("act").Value.Should().Be(AgentClientId);
+        token.GetClaim("octo_run").Value.Should().Be(RunId);
+        token.GetClaim("amr").Value.Should().Be("agent_exchange");
+        Scopes(token).Should().BeEquivalentTo([ApiScope]);
+        token.Claims.Where(c => c.Type == "role").Select(c => c.Value).Should()
+            .BeEquivalentTo([SharedRole], "roles = agent roles intersected with user roles, never the user's own");
+        (token.ValidTo - token.IssuedAt).Should().BeLessThanOrEqualTo(TimeSpan.FromMinutes(5), "X8: at most 5 minutes");
+    }
+
+    [Fact]
+    public async Task IX_X1_PlainUserToken_WithAgentScope_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await AgentExchangeAsync(MintToken(new()
+        {
+            ["sub"] = _userRtId!.Value.ToString(), ["tenant_id"] = NormalizedSystemTenantId,
+            ["client_id"] = "agent-run-studio", ["scope"] = AgentScope
+        }), ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Fact]
+    public async Task IX_X2_ClientToken_WithForgedAct_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await AgentExchangeAsync(MintToken(new()
+        {
+            ["client_id"] = AgentClientId, ["tenant_id"] = NormalizedSystemTenantId, ["scope"] = AgentScope,
+            ["act"] = ActorClientId, ["octo_run"] = RunId
+        }), ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Theory]
+    [InlineData("agent-run-unknown-agent")]
+    [InlineData(PlainServiceAccountId)]
+    public async Task IX_X3_ActNamingNoAgentClientOfTheTenant_IsRefused(string act)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await AgentExchangeAsync(MintDelegatedRunToken(act: act), ct);
+
+        AssertRefused(status, body);
+        await _audit.Received().StoreFailureAsync("Token Exchange Failure",
+            Arg.Is<string>(m => m.Contains("agent exchange")));
+    }
+
+    [Fact]
+    public async Task IX_X3_SubjectOfAnotherTenant_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await AgentExchangeAsync(MintDelegatedRunToken(tenantId: "agent-run-other-tenant"), ct);
+
+        status.Should().NotBe(HttpStatusCode.OK, "{0}", body.ToJsonString());
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task IX_X4_ExpiredSubject_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) =
+            await AgentExchangeAsync(MintDelegatedRunToken(expires: DateTime.UtcNow.AddMinutes(-2)), ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("-not-well-formed")]
+    public async Task IX_X4_MissingOrMalformedRun_IsRefused(string? runId)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await AgentExchangeAsync(MintDelegatedRunToken(runId: runId), ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Fact]
+    public async Task IX_X5_DownstreamToken_AsSubjectAgain_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var (_, first) = await AgentExchangeAsync(await IssueRunTokenAsync(ct), ct);
+        var downstream = first["access_token"]!.GetValue<string>();
+
+        var (status, body) = await AgentExchangeAsync(downstream, ct);
+        AssertRefused(status, body);
+
+        var (userStatus, userBody) = await PostAsync(new()
+        {
+            ["grant_type"] = TokenExchange,
+            ["client_id"] = ExchangeClientId,
+            ["client_secret"] = ExchangeSecret,
+            ["subject_token"] = downstream,
+            ["subject_token_type"] = AccessTokenType,
+            ["scope"] = ApiScope
+        }, ct);
+        AssertRefused(userStatus, userBody);
+    }
+
+    [Fact]
+    public async Task IX_X5_NestedAct_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await AgentExchangeAsync(MintDelegatedRunToken(act: new Dictionary<string, object>
+        {
+            ["sub"] = AgentClientId, ["act"] = new Dictionary<string, object> { ["sub"] = "agent-run-other" }
+        }), ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Fact]
+    public async Task IX_X6_UserLockedOutAfterTheDelegation_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var runToken = await IssueRunTokenAsync(ct);
+        using (var scope = _host.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
+            var user = await userManager.FindByIdAsync(_userRtId!.Value.ToString());
+            await userManager.SetLockoutEnabledAsync(user!, true);
+            (await userManager.SetLockoutEndDateAsync(user!, DateTimeOffset.UtcNow.AddHours(1))).Succeeded
+                .Should().BeTrue();
+        }
+
+        var (status, body) = await AgentExchangeAsync(runToken, ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Fact]
+    public async Task IX_X6_UserDeletedAfterTheDelegation_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var runToken = await IssueRunTokenAsync(ct);
+        using (var scope = _host.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
+            var user = await userManager.FindByIdAsync(_userRtId!.Value.ToString());
+            (await userManager.DeleteAsync(user!)).Succeeded.Should().BeTrue();
+        }
+
+        var (status, body) = await AgentExchangeAsync(runToken, ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Fact]
+    public async Task IX_X7_RolesAreRecomputedAtExchange_ARoleRemovedFromTheUserIsGone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var runToken = await IssueRunTokenAsync(ct);
+        using (var scope = _host.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
+            var user = await userManager.FindByIdAsync(_userRtId!.Value.ToString());
+            (await userManager.RemoveFromRoleAsync(user!, SharedRole)).Succeeded.Should().BeTrue();
+        }
+
+        var (status, body) = await AgentExchangeAsync(runToken, ct);
+
+        status.Should().Be(HttpStatusCode.OK, "{0}", body.ToJsonString());
+        new JsonWebToken(body["access_token"]!.GetValue<string>()).Claims.Where(c => c.Type == "role").Should()
+            .BeEmpty("the user no longer holds the shared role, so the intersection is empty");
+    }
+
+    [Fact]
+    public async Task IX_MayActAsEdgeRemovedAfterTheDelegation_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var runToken = await IssueRunTokenAsync(ct);
+        await WriteMayActAsEdgeAsync((await FindClientAsync(ActorClientId))!.RtId,
+            (await FindClientAsync(AgentClientId))!.RtId, delete: true);
+
+        var (status, body) = await AgentExchangeAsync(runToken, ct);
+
+        AssertRefused(status, body);
+    }
+
+    [Fact]
+    public async Task IX_RunToken_PresentedByAnotherClientThanMcpsExchangeClient_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var runToken = await IssueRunTokenAsync(ct);
+
+        var (status, body) = await AgentExchangeAsync(runToken, ct, ExchangeClientId, ExchangeSecret);
+
+        status.Should().NotBe(HttpStatusCode.OK, "{0}", body.ToJsonString());
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task IX_Regression_ClientCredentialsAgentToken_IsExchangedAsBefore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: false);
+        var (_, agent) = await PostAsync(new()
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = AgentClientId,
+            ["client_secret"] = AgentSecret,
+            ["octo_run"] = RunId
+        }, ct);
+
+        var (status, body) = await AgentExchangeAsync(agent["access_token"]!.GetValue<string>(), ct);
+
+        status.Should().Be(HttpStatusCode.OK, "{0}", body.ToJsonString());
+        var token = new JsonWebToken(body["access_token"]!.GetValue<string>());
+        token.TryGetPayloadValue<string>("sub", out _).Should().BeFalse("the client path stays client-shaped");
+        token.GetClaim("act").Value.Should().Be(AgentClientId);
+        token.Claims.Where(c => c.Type == "role").Select(c => c.Value).Should()
+            .BeEquivalentTo([SharedRole, AgentOnlyRole]);
+    }
+
+    private static void AssertRefused(HttpStatusCode status, JsonObject body)
+    {
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().BeOneOf("invalid_grant", "unauthorized_client");
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    private Task<(HttpStatusCode Status, JsonObject Body)> AgentExchangeAsync(string subjectToken,
+        CancellationToken ct, string clientId = McpExchangeClientId, string secret = McpExchangeSecret) =>
+        PostAsync(new()
+        {
+            ["grant_type"] = TokenExchange,
+            ["client_id"] = clientId,
+            ["client_secret"] = secret,
+            ["subject_token"] = subjectToken,
+            ["subject_token_type"] = AccessTokenType,
+            ["scope"] = ApiScope
+        }, ct);
+
+    /// <summary>
+    ///     A token shaped like a run-scoped delegated agent token (signed with the server's key), with one part varied.
+    /// </summary>
+    private string MintDelegatedRunToken(object? act = null, string? runId = RunId, string? tenantId = null,
+        DateTime? expires = null)
+    {
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = _userRtId!.Value.ToString(),
+            ["tenant_id"] = tenantId ?? NormalizedSystemTenantId,
+            ["client_id"] = ActorClientId,
+            ["act"] = act ?? AgentClientId,
+            ["amr"] = "delegation",
+            ["scope"] = AgentScope
+        };
+        if (runId != null)
+        {
+            claims["octo_run"] = runId;
+        }
+
+        return MintToken(claims, expires);
+    }
+
+    private string MintToken(Dictionary<string, object> claims, DateTime? expires = null)
+    {
+        var exp = expires ?? DateTime.UtcNow.AddMinutes(5);
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Authority().EnsureEndsWith("/"),
+            TokenType = "at+jwt",
+            NotBefore = exp.AddMinutes(-10),
+            IssuedAt = exp.AddMinutes(-10),
+            Expires = exp,
+            SigningCredentials = SigningCredentials()[0],
+            Claims = claims
+        });
+    }
+
     // ---------- arrangement ----------
 
     private static IEnumerable<string> Scopes(JsonWebToken token) =>
@@ -613,6 +924,13 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
             .RequireClientSecret()
             .RequirePkce(false));
 
+        await CreateClientAsync(McpExchangeClientId, b => b
+            .WithGrantTypes(TokenExchange)
+            .WithScopes(ApiScope)
+            .WithSecret("SharedSecret", Hash(McpExchangeSecret))
+            .RequireClientSecret()
+            .RequirePkce(false));
+
         if (withMayActAsEdge)
         {
             await WriteMayActAsEdgeAsync((await FindClientAsync(ActorClientId))!.RtId,
@@ -664,7 +982,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         return await scope.ServiceProvider.GetRequiredService<IOctoClientStore>().FindRtClientByIdAsync(clientId);
     }
 
-    private async Task WriteMayActAsEdgeAsync(OctoObjectId actorRtId, OctoObjectId targetRtId)
+    private async Task WriteMayActAsEdgeAsync(OctoObjectId actorRtId, OctoObjectId targetRtId, bool delete = false)
     {
         using var scope = _host.Services.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IMultiTenancyResolverService>().GetTenantRepository();
@@ -674,8 +992,11 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         var operationResult = new OperationResult();
         await repo.ApplyChangesAsync(session,
             [
-                AssociationUpdateInfo.CreateInsert(new RtEntityId(clientCkTypeId, actorRtId),
-                    new RtEntityId(clientCkTypeId, targetRtId), IdentityAssociationConstants.MayActAsId)
+                delete
+                    ? AssociationUpdateInfo.CreateDelete(new RtEntityId(clientCkTypeId, actorRtId),
+                        new RtEntityId(clientCkTypeId, targetRtId), IdentityAssociationConstants.MayActAsId)
+                    : AssociationUpdateInfo.CreateInsert(new RtEntityId(clientCkTypeId, actorRtId),
+                        new RtEntityId(clientCkTypeId, targetRtId), IdentityAssociationConstants.MayActAsId)
             ],
             operationResult);
         await session.CommitTransactionAsync();
