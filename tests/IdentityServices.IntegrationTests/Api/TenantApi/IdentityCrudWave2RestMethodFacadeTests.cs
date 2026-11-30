@@ -1479,14 +1479,15 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         using var client = FacadeCaller.User(UserManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
         var group = (await NewGroupWithRolesAsync(await NewBuiltInRoleAsync())).ToString();
-        var rule = await NewRuleAsync();
+        var stored = (await NewGroupWithRolesAsync()).ToString();
+        var rule = await NewRuleAsync(stored);
 
         var rest = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{rule}"),
             new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("bu"), TargetGroupRtId = group }, ct);
 
         rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
         (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByIdAsync(rule)))!
-            .TargetGroupRtId.Should().Be("g", "a refused update changes nothing");
+            .TargetGroupRtId.Should().Be(stored, "a refused update changes nothing");
     }
 
     [Fact]
