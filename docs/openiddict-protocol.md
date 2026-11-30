@@ -191,7 +191,10 @@ The `/connect/token` endpoint has no `{tenantId}` route segment. To ensure `Octo
 **No process-local state — safe with several replicas and across restarts.** Every value a later
 request sends back carries its tenant (`OidcTenantMarker`, `{tenantId}:{value}`): the middleware marks it on the response
 that hands it out and strips the marker from the request before OpenIddict reads the form. The marker is not signed on
-purpose — it only selects the tenant token store; a changed marker points to a store without the value (`invalid_grant`).
+purpose — it only selects the tenant, and a changed marker fails closed: a code or refresh token with `invalid_client`
+(401) when the client does not exist or does not authenticate in that tenant, else with `invalid_grant`
+(`invalid_request` for a `request_uri`), because that tenant's store does not hold the value (`docs/authentication.md`,
+"Why the marker is not signed").
 Nothing extra is stored, so no mapping outlives its token. Rationale per entry type: code comment at the top of
 `OidcTenantResolutionMiddleware` and `docs/authentication.md` ("OIDC Endpoint Tenant Resolution").
 
