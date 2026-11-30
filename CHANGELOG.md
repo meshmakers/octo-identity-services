@@ -5,6 +5,16 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10233 Fix (security): creating or updating an explicit cross-tenant user mapping (`ExternalTenantUserMapping.CreateMapping`
+  / `UpdateMapping` and the REST facades `POST` / `PUT externalTenantUserMappings`) also needs what adding a member to every
+  group the mapped person's first login joins needs: the default group of each enabled Octo tenant provider for the
+  mapping's source tenant and the target group of every e-mail domain rule (all rules, not only those matching the source
+  user's e-mail today). Write data permission and the role change guard; a refusal is `METHOD_FORBIDDEN` (`role-not-held`
+  or `data-permission`), REST 403, nothing stored. Before, a mapping admitted its person through a provider with
+  self-registration off into those groups without judging the writer. Behaviour change: an administrator who lacks a
+  built-in role of a rule target or such a default group can no longer create or edit mappings in that tenant. Admin
+  provisioning (`ProvisionAdmin*`, `ProvisionCurrentUser`) is unchanged here (`docs/role-guards.md`). Details:
+  `docs/identity-methods.md`, "Automatic group assignments".
 - AB#9256 Fix: a REST client secret add or remove (`POST system/v1/apiSecrets/client/{clientId}`, `.../delete` and the legacy
   `DELETE`) that keeps losing against concurrent writes answers `409` again, as before the method facade (#313), instead of
   `400`. `Client.AddSecret-1` / `RemoveSecret-1` answer it with the platform code `METHOD_HANDLER_FAILED` and the parameter

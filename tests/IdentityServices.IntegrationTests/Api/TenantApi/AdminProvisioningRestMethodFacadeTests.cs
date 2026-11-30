@@ -535,6 +535,142 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
     #endregion
 
+    #region AB#10233: the mapping create judges the groups the mapped person's first login joins
+
+    /// <summary>
+    ///     AB#10233 abuse case 1: an e-mail domain rule of the target tenant sends the mapped person's first login into a
+    ///     group with a built-in role (<c>TenantManagement</c>) the caller lacks; the create is refused on both transports
+    ///     and nothing is stored. The source user's e-mail matches the rule (<c>@example.com</c>).
+    /// </summary>
+    [Fact]
+    public async Task CreateMapping_WhileARuleSendsTheMappedPersonIntoAGroupWithARoleTheCallerLacks_IsRefused()
+    {
+        var host = Host();
+        var ct = TestContext.Current.CancellationToken;
+        var target = await CreateChildTenantAsync();
+        var group = await GroupWithRoleAsync(target, TenantManagement);
+        await RuleAsync(target, "example.com", group);
+        var restUser = await CreateTestUserAsync(NewName("fr"));
+        var methodUser = await CreateTestUserAsync(NewName("fm"));
+        restUser.Email.Should().EndWith("@example.com");
+
+        var method = await DispatchAsync(host, UserManager(target),
+            SystemIdentityCkIds.ExternalTenantUserMappingCreateMappingMethodId,
+            new ExternalTenantUserMappingCreateMappingParameters
+            {
+                SourceTenantId = NormalizedSystemTenantId, SourceUserId = methodUser.RtId.ToString(),
+                SourceUserName = methodUser.UserName!
+            }, target);
+        using var http = (FacadeCaller.User(UserManagement) with { Subject = OctoObjectId.GenerateNewId().ToString() })
+            .Client(host);
+        var rest = await http.PostAsJsonAsync(TenantApiUrl("ExternalTenantUserMappings", target), new
+        {
+            sourceTenantId = NormalizedSystemTenantId, sourceUserId = restUser.RtId.ToString(),
+            sourceUserName = restUser.UserName
+        }, ct);
+
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        (await MappingAsync(target, methodUser.RtId.ToString())).Should().BeNull();
+        (await MappingAsync(target, restUser.RtId.ToString())).Should().BeNull();
+    }
+
+    /// <summary>
+    ///     AB#10233 abuse case 2: the Octo tenant provider of the target for the source tenant has self-registration off (only
+    ///     the mapping admits the person) and a default group with a built-in role the caller lacks; the create is refused on
+    ///     both transports and nothing is stored.
+    /// </summary>
+    [Fact]
+    public async Task CreateMapping_WhenTheSourceProvidersDefaultGroupHasARoleTheCallerLacks_IsRefused()
+    {
+        var host = Host();
+        var ct = TestContext.Current.CancellationToken;
+        var target = await CreateChildTenantAsync();
+        var group = await GroupWithRoleAsync(target, TenantManagement);
+        await OctoTenantProviderAsync(target, NormalizedSystemTenantId, group);
+        var restUser = await CreateTestUserAsync(NewName("pr"), $"{Guid.NewGuid():N}@nomatch.test");
+        var methodUser = await CreateTestUserAsync(NewName("pm"), $"{Guid.NewGuid():N}@nomatch.test");
+
+        var method = await DispatchAsync(host, UserManager(target),
+            SystemIdentityCkIds.ExternalTenantUserMappingCreateMappingMethodId,
+            new ExternalTenantUserMappingCreateMappingParameters
+            {
+                SourceTenantId = NormalizedSystemTenantId, SourceUserId = methodUser.RtId.ToString(),
+                SourceUserName = methodUser.UserName!
+            }, target);
+        using var http = (FacadeCaller.User(UserManagement) with { Subject = OctoObjectId.GenerateNewId().ToString() })
+            .Client(host);
+        var rest = await http.PostAsJsonAsync(TenantApiUrl("ExternalTenantUserMappings", target), new
+        {
+            sourceTenantId = NormalizedSystemTenantId, sourceUserId = restUser.RtId.ToString(),
+            sourceUserName = restUser.UserName
+        }, ct);
+
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        (await MappingAsync(target, methodUser.RtId.ToString())).Should().BeNull();
+        (await MappingAsync(target, restUser.RtId.ToString())).Should().BeNull();
+    }
+
+    /// <summary>
+    ///     AB#10233 regression: a caller who holds every role of the first-login groups creates the mapping as before.
+    /// </summary>
+    [Fact]
+    public async Task CreateMapping_ByACallerHoldingTheRolesOfTheFirstLoginGroups_IsCreated()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var group = await GroupWithRoleAsync(target, TenantManagement);
+        await RuleAsync(target, "example.com", group);
+        await OctoTenantProviderAsync(target, NormalizedSystemTenantId, group);
+        var user = await CreateTestUserAsync(NewName("fh"));
+        var holder = new CkMethodPrincipal(OctoObjectId.GenerateNewId().ToString(), [UserManagement, TenantManagement],
+            ["octo_api"]) { TokenTenantId = target };
+
+        var created = await DispatchAsync(host, holder,
+            SystemIdentityCkIds.ExternalTenantUserMappingCreateMappingMethodId,
+            new ExternalTenantUserMappingCreateMappingParameters
+            {
+                SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!
+            }, target);
+
+        created.Success.Should().BeTrue($"{created.Error?.Code}: {string.Join(" | ", _errors)}");
+        (await MappingAsync(target, user.RtId.ToString())).Should().NotBeNull();
+    }
+
+    /// <summary>
+    ///     AB#10233, decided scope: admin provisioning is not judged for the first-login groups. It is unguarded on purpose
+    ///     (docs/role-guards.md): its caller can give the mapping any group of the target directly, and the target is another
+    ///     tenant than the call's. A mapping without roles or groups is provisioned although a rule of the target sends the
+    ///     person into a group whose role the caller does not hold.
+    /// </summary>
+    [Fact]
+    public async Task AdminProvisioning_IsNotJudgedForFirstLoginGroups()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var group = await GroupWithRoleAsync(target, "SecretManagement");
+        await RuleAsync(target, "example.com", group);
+        await OctoTenantProviderAsync(target, NormalizedSystemTenantId, group);
+        var user = await CreateTestUserAsync(NewName("fa"));
+
+        var provisioned = await DispatchAsync(host, Admin(),
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminWithGroupsMethodId,
+            new ExternalTenantUserMappingProvisionAdminWithGroupsParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId,
+                SourceUserId = user.RtId.ToString(), SourceUserName = user.UserName!
+            });
+
+        provisioned.Success.Should().BeTrue($"{provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        (await MappingAsync(target, user.RtId.ToString())).Should().NotBeNull();
+    }
+
+    #endregion
+
     #region Helpers
 
     private CkMethodPrincipal Admin() =>
@@ -634,6 +770,50 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         }
 
         throw new TimeoutException($"Tenant '{childTenantId}' did not appear in the registry.");
+    }
+
+    private static CkMethodPrincipal UserManager(string tenantId) =>
+        new(OctoObjectId.GenerateNewId().ToString(), [UserManagement], ["octo_api"]) { TokenTenantId = tenantId };
+
+    /// <summary>A new group of <paramref name="tenantId" /> that carries the seeded built-in role <paramref name="roleName" />.</summary>
+    private async Task<OctoObjectId> GroupWithRoleAsync(string tenantId, string roleName)
+    {
+        var groupId = new OctoObjectId(await GroupIdAsync(tenantId));
+        var roleId = new OctoObjectId(await RoleIdAsync(tenantId, roleName));
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        await repo.ApplyChangesAsync(session,
+            [
+                AssociationUpdateInfo.CreateInsert(new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), groupId),
+                    new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtRole>(), roleId),
+                    IdentityServerPersistence.IdentityAssociationConstants.AssignedRoleId)
+            ],
+            new OperationResult());
+        await session.CommitTransactionAsync();
+        return groupId;
+    }
+
+    private async Task RuleAsync(string tenantId, string pattern, OctoObjectId groupId)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        await repo.InsertOneRtEntityAsync(session, new RtEmailDomainGroupRule
+        {
+            RtId = OctoObjectId.GenerateNewId(), EmailDomainPattern = pattern, TargetGroupRtId = groupId.ToString()
+        });
+    }
+
+    /// <summary>An enabled Octo tenant provider of <paramref name="tenantId" /> for logins from <paramref name="parentTenantId" />, self-registration off.</summary>
+    private async Task OctoTenantProviderAsync(string tenantId, string parentTenantId, OctoObjectId defaultGroupId)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        await repo.InsertOneRtEntityAsync(session, new RtOctoTenantIdentityProvider
+        {
+            RtId = OctoObjectId.GenerateNewId(), Name = NewName("otp"), IsEnabled = true, AllowSelfRegistration = false,
+            ParentTenantId = parentTenantId, DefaultGroupRtId = defaultGroupId.ToString()
+        });
     }
 
     private async Task<ITenantRepository> RepositoryAsync(string tenantId) =>

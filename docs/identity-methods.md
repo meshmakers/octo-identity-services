@@ -463,9 +463,23 @@ members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignm
   self-registering providers (who configured them, which identity provider they trust) before adding a rule into a
   group with built-in roles.
 
+- An explicit cross-tenant user mapping (AB#10233) admits its person also through an Octo tenant provider with
+  self-registration off, and the first login of that person creates a shadow user and adds it to the provider's default
+  group and to every e-mail domain rule target whose domain matches the e-mail the source tenant sends at that login. A
+  mapping is therefore a deferred member change of those groups: `ExternalTenantUserMapping.CreateMapping` and
+  `UpdateMapping` (REST `POST` / `PUT externalTenantUserMappings`) run the write check and the guard for the default group
+  of every enabled Octo tenant provider whose parent tenant is the mapping's source tenant and for **every** existing rule
+  target (`CheckMappingFirstLoginGroupsAsync`), after the role change guard of the mapped roles. Every rule target counts,
+  not only those that match the source user's e-mail today: the e-mail can change in the source tenant before the first
+  login (fail closed, as for a self-registering provider). A refusal is `METHOD_FORBIDDEN` (`role-not-held` or
+  `data-permission`, REST 403) and stores nothing; a group that does not exist is skipped. So an administrator who lacks
+  a built-in role of a rule target or of such a default group can no longer create or edit mappings in that tenant.
+  Admin provisioning (`ProvisionAdmin`, `ProvisionAdminWithGroups`, `ProvisionCurrentUser`) is not judged here; see
+  `docs/role-guards.md`, "Not guarded on purpose".
+
 Nothing is stored on a refusal. Without an enforcing data policy every group is writable; the guard applies always.
 The effective roles of a group include those of its nested member groups, so a group that gets a built-in role only
-through a nested group is refused the same way. These rules cover the two configurations above only; the group sync from
+through a nested group is refused the same way. These rules cover the configurations above only; the group sync from
 external role claims at login (`LoginGroupAssignmentService.SyncExternalGroupClaimsAsync`) is not guarded by them.
 
 - **Concrete provider type.** The provider methods are declared on the abstract `IdentityProvider`; the handlers read the concrete type from

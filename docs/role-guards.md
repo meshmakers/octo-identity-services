@@ -133,7 +133,11 @@ and gain the app role: `self-grant` only knew user sessions. Decision by Gerald 
 - **Role definitions:** `Role.UpdateRole` / `Role.DeleteRole` (REST `PUT` / `DELETE roles/{name}`) refuse a built-in role (`EvaluateRoleDefinition`,
   `built-in-role`, 409 on REST).
 - **Not guarded on purpose:** `GroupStore`/`ExternalTenantUserMappingStore` and everything that uses them directly: Bootstrap seed, setup, scratch-tenant grant,
-  cross-tenant provisioning (`AdminProvisioningController`), `LoginGroupAssignmentService`. Group methods call `EvaluateAsync(caller, RoleGraphChange)`
+  cross-tenant provisioning (`AdminProvisioningController`), `LoginGroupAssignmentService`. Cross-tenant provisioning is also not judged for the groups
+  the mapped person's first login joins (provider default group, e-mail domain rule targets), which `CreateMapping` / `UpdateMapping` judge since AB#10233
+  (`docs/identity-methods.md`, "Automatic group assignments"): its caller can give the mapping `TenantManagement` (`TenantOwners`) or any group of the target
+  directly, so judging the first-login groups would refuse nothing the caller cannot grant anyway, and its target is usually another tenant, whose groups the
+  role graph and data policy of the call's tenant cannot judge (pinned by `AdminProvisioningRestMethodFacadeTests.AdminProvisioning_IsNotJudgedForFirstLoginGroups`). Group methods call `EvaluateAsync(caller, RoleGraphChange)`
   and answer `METHOD_FORBIDDEN` with the `reason`; direct client roles: see the section on client roles.
 - **Tests:** `Api/TenantApi/GroupRoleChangeGuardTests` (REST on real MongoDB: self-grant direct / via parent / via child / via mapping, role-not-held for roles, members,
   clients, nested groups, mappings, idempotent re-add, last administrator for member removal, role removal, delete, child group, mapping update / delete, mapping-in-group,

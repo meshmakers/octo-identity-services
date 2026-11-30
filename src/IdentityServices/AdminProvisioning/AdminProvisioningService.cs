@@ -80,6 +80,15 @@ internal sealed record AdminProvisioningOutcome(
 ///     <c>RemoveAdminProvisioning</c> method handlers call it; <c>AdminProvisioningController</c> is their REST facade. The
 ///     callers check the caller's role and the target-tenant scope (<c>AdminProvisioningTargetScope</c>) before.
 /// </summary>
+/// <remarks>
+///     No role change guard and no check of the groups the mapped person's first login joins (provider default group,
+///     e-mail domain rule targets; AB#10233 judges them only for <c>CreateMapping</c> / <c>UpdateMapping</c>): provisioning
+///     is unguarded on purpose (<c>docs/role-guards.md</c>). Its caller can give the mapping <c>TenantManagement</c>
+///     (<c>TenantOwners</c>) or any group of the target directly, so judging the first-login groups would refuse nothing
+///     the caller cannot grant anyway, and the target is usually another tenant, whose groups the role graph and data
+///     policy of the call's tenant cannot judge. Pinned by
+///     <c>AdminProvisioningRestMethodFacadeTests.AdminProvisioning_IsNotJudgedForFirstLoginGroups</c>.
+/// </remarks>
 internal sealed class AdminProvisioningService(
     ISystemContext systemContext,
     IDynamicAuthSchemeService dynamicAuthSchemeService,

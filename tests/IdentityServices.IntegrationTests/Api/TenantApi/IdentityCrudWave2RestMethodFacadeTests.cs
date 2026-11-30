@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using IdentityServerPersistence.Services.Login;
 using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
@@ -48,6 +49,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     private readonly List<WebApplicationFactory<Program>> _hosts = [];
     private readonly List<OctoObjectId> _createdGroups = [];
     private readonly List<string> _createdRoles = [];
+    private readonly List<OctoObjectId> _createdProviders = [];
 
     public IdentityCrudWave2RestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
@@ -61,9 +63,15 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         }
 
         // The groups and built-in roles a test created must not outlive it (tests that enumerate roles or groups).
-        if (_createdGroups.Count > 0 || _createdRoles.Count > 0)
+        if (_createdGroups.Count > 0 || _createdRoles.Count > 0 || _createdProviders.Count > 0)
         {
             using var scope = CreateScope();
+            var providers = scope.ServiceProvider.GetRequiredService<IOctoIdentityProviderStore>();
+            foreach (var providerId in _createdProviders)
+            {
+                await providers.RemoveAsync(providerId);
+            }
+
             // rules into the test's groups: a provider write judges every rule target, so none may reach the next test
             var rules = scope.ServiceProvider.GetRequiredService<IEmailDomainGroupRuleStore>();
             var created = _createdGroups.Select(g => g.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1599,6 +1607,145 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         (await LoadAsync<RtGoogleIdentityProvider>(provider))!.DefaultGroupRtId.Should().Be(readOnly);
     }
 
+    #region AB#10233: a mapping write judges the groups the mapped person's first login joins
+
+    /// <summary>
+    ///     AB#10233 abuse cases 1 and 3, and the fail-closed rule: a rule into a group with a built-in role the caller lacks
+    ///     refuses a mapping update on both transports, also though the mapped person's e-mail matches no rule today (the
+    ///     login reads the e-mail the source tenant sends at the first login); the mapping stays unchanged.
+    /// </summary>
+    [Fact]
+    public async Task MappingUpdate_WhileARuleTargetsAGroupWithABuiltInRoleTheCallerLacks_IsRefused_AndTheMappingIsUnchanged()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var role = await NewBuiltInRoleAsync();
+        await NewRuleAsync((await NewGroupWithRolesAsync(role)).ToString());
+        var restMapping = await NewMappingAsync(NewName("src"));
+        var methodMapping = await NewMappingAsync(NewName("src"));
+        var roleIds = new List<string> { OctoObjectId.GenerateNewId().ToString() };
+
+        var rest = await client.PutAsJsonAsync(TenantApiUrl($"externalTenantUserMappings/{restMapping.RtId}"),
+            new UpdateExternalTenantUserMappingDto { RoleIds = roleIds }, ct);
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.ExternalTenantUserMappingUpdateMappingMethodId,
+            IdentityMethodFacade.ExternalTenantUserMappingCkTypeId, methodMapping.RtId.ToString(),
+            new ExternalTenantUserMappingUpdateMappingParameters { RoleIds = roleIds });
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await LoadAsync<RtExternalTenantUserMapping>(restMapping.RtId))!.MappedRoleIds.Should().BeNullOrEmpty();
+        (await LoadAsync<RtExternalTenantUserMapping>(methodMapping.RtId))!.MappedRoleIds.Should().BeNullOrEmpty();
+    }
+
+    /// <summary>
+    ///     AB#10233 abuse case 2: the default group of the enabled Octo tenant provider for the mapping's source tenant (with
+    ///     self-registration off, so only the mapping admits the person) refuses the update on both transports. A disabled
+    ///     provider and a provider of another source tenant add nobody and do not count.
+    /// </summary>
+    [Fact]
+    public async Task MappingUpdate_WhenTheSourceProvidersDefaultGroupHasABuiltInRoleTheCallerLacks_IsRefused()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var role = await NewBuiltInRoleAsync();
+        var group = (await NewGroupWithRolesAsync(role)).ToString();
+        var source = NewName("src");
+        var disabledSource = NewName("src");
+        await NewOctoTenantProviderAsync(source, group);
+        await NewOctoTenantProviderAsync(disabledSource, group, enabled: false);
+        var restMapping = await NewMappingAsync(source);
+        var methodMapping = await NewMappingAsync(source);
+        var roleIds = new List<string> { OctoObjectId.GenerateNewId().ToString() };
+
+        var rest = await client.PutAsJsonAsync(TenantApiUrl($"externalTenantUserMappings/{restMapping.RtId}"),
+            new UpdateExternalTenantUserMappingDto { RoleIds = roleIds }, ct);
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.ExternalTenantUserMappingUpdateMappingMethodId,
+            IdentityMethodFacade.ExternalTenantUserMappingCkTypeId, methodMapping.RtId.ToString(),
+            new ExternalTenantUserMappingUpdateMappingParameters { RoleIds = roleIds });
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await LoadAsync<RtExternalTenantUserMapping>(restMapping.RtId))!.MappedRoleIds.Should().BeNullOrEmpty();
+        (await LoadAsync<RtExternalTenantUserMapping>(methodMapping.RtId))!.MappedRoleIds.Should().BeNullOrEmpty();
+
+        foreach (var other in new[] { disabledSource, NewName("src") })
+        {
+            var unaffected = await DispatchAsync(host, Admin(UserManagement),
+                SystemIdentityCkIds.ExternalTenantUserMappingUpdateMappingMethodId,
+                IdentityMethodFacade.ExternalTenantUserMappingCkTypeId, (await NewMappingAsync(other)).RtId.ToString(),
+                new ExternalTenantUserMappingUpdateMappingParameters { RoleIds = roleIds });
+            unaffected.Success.Should().BeTrue($"{other}: {unaffected.Error?.Code}");
+        }
+    }
+
+    /// <summary>AB#10233: a first-login group the caller may not write refuses the update (<c>data-permission</c>).</summary>
+    [Fact]
+    public async Task MappingUpdate_WhileARuleTargetsAGroupTheCallerMayNotWrite_IsForbidden_DataPermission()
+    {
+        var target = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(target, RtDataPermissionDecision.NotPermitted));
+        await NewRuleAsync(target);
+        var mapping = await NewMappingAsync(NewName("src"));
+
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.ExternalTenantUserMappingUpdateMappingMethodId,
+            IdentityMethodFacade.ExternalTenantUserMappingCkTypeId, mapping.RtId.ToString(),
+            new ExternalTenantUserMappingUpdateMappingParameters { RoleIds = [OctoObjectId.GenerateNewId().ToString()] });
+
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "data-permission");
+        (await LoadAsync<RtExternalTenantUserMapping>(mapping.RtId))!.MappedRoleIds.Should().BeNullOrEmpty();
+    }
+
+    /// <summary>
+    ///     AB#10233 regression: a caller who holds every role of the first-login groups may update the mapping, and the first
+    ///     login still adds the person to the provider's default group and to the matching rule's target (the fix does not
+    ///     change the login).
+    /// </summary>
+    [Fact]
+    public async Task MappingUpdate_ByACallerHoldingTheRoles_Succeeds_AndTheFirstLoginStillJoinsTheGroups()
+    {
+        var host = Host();
+        var role = await NewBuiltInRoleAsync();
+        var defaultGroup = await NewGroupWithRolesAsync(role);
+        var ruleGroup = await NewGroupWithRolesAsync(role);
+        var ruleId = await NewRuleAsync(ruleGroup.ToString());
+        var source = NewName("src");
+        var providerId = await NewOctoTenantProviderAsync(source, defaultGroup.ToString());
+        var mapping = await NewMappingAsync(source);
+        var roleIds = new List<string> { OctoObjectId.GenerateNewId().ToString() };
+
+        var method = await DispatchAsync(host, Admin(UserManagement, role),
+            SystemIdentityCkIds.ExternalTenantUserMappingUpdateMappingMethodId,
+            IdentityMethodFacade.ExternalTenantUserMappingCkTypeId, mapping.RtId.ToString(),
+            new ExternalTenantUserMappingUpdateMappingParameters { RoleIds = roleIds });
+        method.Success.Should().BeTrue(method.Error?.Code);
+        (await LoadAsync<RtExternalTenantUserMapping>(mapping.RtId))!.MappedRoleIds.Should().Equal(roleIds);
+
+        var pattern = (await LoadAsync<RtEmailDomainGroupRule>(ruleId))!.EmailDomainPattern;
+        var user = await CreateTestUserAsync(NewName("fl"), $"person@{pattern}");
+        var provider = await LoadAsync<RtOctoTenantIdentityProvider>(providerId);
+        using (var scope = CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ILoginGroupAssignmentService>().AssignGroupsAsync(user, provider);
+        }
+
+        foreach (var group in new[] { defaultGroup, ruleGroup })
+        {
+            var members = await WithStoreAsync<IGroupStore, IReadOnlyCollection<string>>(async s =>
+                (await s.GetMemberUserIdsAsync(group)).ToList());
+            members.Should().Contain(user.RtId.ToString());
+        }
+    }
+
+    #endregion
+
     private async Task<string> NewBuiltInRoleAsync()
     {
         var name = NewName(TestPlatformRoles.Prefix + "bag");
@@ -2025,11 +2172,28 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         return rule.RtId;
     }
 
-    private async Task<RtExternalTenantUserMapping> NewMappingAsync()
+    private async Task<OctoObjectId> NewOctoTenantProviderAsync(string parentTenantId, string? defaultGroupRtId,
+        bool enabled = true)
+    {
+        var provider = new RtOctoTenantIdentityProvider
+        {
+            RtId = OctoObjectId.GenerateNewId(), Name = NewName("otp"), IsEnabled = enabled,
+            AllowSelfRegistration = false, ParentTenantId = parentTenantId, DefaultGroupRtId = defaultGroupRtId
+        };
+        await WithStoreAsync<IOctoIdentityProviderStore, bool>(async s =>
+        {
+            await s.StoreAsync(provider);
+            return true;
+        });
+        _createdProviders.Add(provider.RtId);
+        return provider.RtId;
+    }
+
+    private async Task<RtExternalTenantUserMapping> NewMappingAsync(string sourceTenantId = "sourcetenant")
     {
         var mapping = new RtExternalTenantUserMapping
         {
-            RtId = OctoObjectId.GenerateNewId(), SourceTenantId = "sourcetenant", SourceUserId = Guid.NewGuid().ToString("N"),
+            RtId = OctoObjectId.GenerateNewId(), SourceTenantId = sourceTenantId, SourceUserId = Guid.NewGuid().ToString("N"),
             SourceUserName = NewName("u")
         };
         await WithStoreAsync<IExternalTenantUserMappingStore, bool>(async s =>

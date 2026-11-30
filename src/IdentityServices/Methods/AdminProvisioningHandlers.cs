@@ -364,7 +364,8 @@ internal sealed class ExternalTenantUserMappingRemoveAdminProvisioningHandler(IS
 ///         tenant or permits it, and the user exists there (<c>SOURCE_TENANT_NOT_PERMITTED</c>, one answer for every
 ///         refused source); no mapping exists for the source user (<c>MAPPING_ALREADY_EXISTS</c>); every group id names a
 ///         group of this tenant (<c>UNKNOWN_GROUP</c>); the role change guard admits the roles the mapping gains
-///         (<c>METHOD_FORBIDDEN</c> with the guard's <c>reason</c>). The stored user name is the one of the source
+///         (<c>METHOD_FORBIDDEN</c> with the guard's <c>reason</c>); the caller may add a member to every group the mapped
+///         person's first login joins (<see cref="AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync" />, AB#10233). The stored user name is the one of the source
 ///         tenant's user record.
 ///     </para>
 ///     <para>
@@ -437,6 +438,14 @@ internal sealed class ExternalTenantUserMappingCreateMappingHandler(IServiceProv
         if (!decision.IsAllowed)
         {
             return call.Refuse(decision).Failure!;
+        }
+
+        // AB#10233: the first login of the mapped person joins the Octo tenant provider's default group and the e-mail
+        // domain rule targets; the caller must be able to add a member to each of them directly.
+        if (await AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync(call, source.SourceTenantId,
+                cancellationToken).ConfigureAwait(false) is { } firstLogin)
+        {
+            return firstLogin;
         }
 
         var mapping = new RtExternalTenantUserMapping
