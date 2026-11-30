@@ -1,8 +1,11 @@
 using IdentityServerPersistence.Services;
 using IdentityServerPersistence.Services.PipelineServiceAccounts;
 using Duende.IdentityModel;
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.OpenIddict;
 using IdentityServerPersistence;
+using IdentityServerPersistence.Configuration.Options;
+using Meshmakers.Octo.Backend.IdentityServices.Services;
 using Meshmakers.Octo.Common.DistributionEventHub.Consumers;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -13,6 +16,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands.Payloads;
+using Microsoft.Extensions.Options;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 
 namespace Meshmakers.Octo.Backend.IdentityServices.Consumers;
@@ -20,7 +24,9 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Consumers;
 // ReSharper disable once ClassNeverInstantiated.Global
 public class CreateIdentityDataCommandRequestConsumer(
     ILogger<CreateIdentityDataCommandRequestConsumer> logger,
-    ISystemContext systemContext)
+    ISystemContext systemContext,
+    IOptions<OctoIdentityServicesOptions> identityOptions,
+    DeclaredRolePolicy declaredRolePolicy)
     : IDistributedConsumer<CreateIdentityDataCommandRequest>
 {
     public async Task ConsumeAsync(IDistributedContext<CreateIdentityDataCommandRequest> context)
@@ -51,7 +57,7 @@ public class CreateIdentityDataCommandRequestConsumer(
             // That means that the tenant is not configured to use an
             // own identity management. We do nothing in this case and return information to the producer
             await context.RespondAsync(new EnumCommandResponse<CreateIdentityDataResult>
-                { Response = CreateIdentityDataResult.FailedTenantHasNoIdentityCk });
+            { Response = CreateIdentityDataResult.FailedTenantHasNoIdentityCk });
             return;
         }
 
@@ -169,9 +175,27 @@ public class CreateIdentityDataCommandRequestConsumer(
         }
     }
 
+    /// <summary>
+    ///     True when a <see cref="DistClientDto" /> is an <b>edges-only</b> request for an agent client: the
+    ///     request asks for the agent scope (<c>octo_agent</c>), or the client it names already exists with that scope. Agent
+    ///     clients are owned by their blueprint (System.Ai.Builder seeds <c>system-ai-builder-agent</c>), so such a request
+    ///     never creates, replaces or changes the client (name, description, scopes, grant types, secrets and roles stay the
+    ///     blueprint's); it only adds the <c>MayActAs</c> edge from the configured actor (<see cref="EnsureAgentActorEdgeAsync" />).
+    ///     No producer creates agent clients over the bus.
+    /// </summary>
+    internal static bool IsAgentClient(DistClientDto distClientDto, RtClient? existingClient) =>
+        distClientDto.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) == true ||
+        existingClient?.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) == true;
+
     private async Task CreateClientIfNotExistAsync(IOctoSession session, ITenantRepository tenantRepository,
         DistClientDto distClientDto)
     {
+        if (IsAgentClient(distClientDto, await FindClientAsync(session, tenantRepository, distClientDto.ClientId)))
+        {
+            await EnsureAgentActorEdgeAsync(session, tenantRepository, distClientDto);
+            return;
+        }
+
         var queryOptions = RtEntityQueryOptions.Create()
             .FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, distClientDto.ClientId);
 
@@ -235,6 +259,18 @@ public class CreateIdentityDataCommandRequestConsumer(
             rtClient.ClientSecrets = existingClient.ClientSecrets;
         }
 
+        // A re-registration never drops the mirror settings an operator set (the replace below writes a fresh entity):
+        // AutoProvisionInChildTenants and the mirror role allow-list MirrorRoleNames are kept, so the client's mirrors
+        // stay maintained with the roles they had. Nor does it turn a disabled client back on: services re-register
+        // their clients at every start, and a disable is how an administrator stops a client (the agent exchange
+        // refuses the tokens of a disabled actor); only an administrator enables it again.
+        rtClient.Enabled = existingClient?.Enabled ?? true;
+        rtClient.AutoProvisionInChildTenants = existingClient?.AutoProvisionInChildTenants == true;
+        if (existingClient != null)
+        {
+            rtClient.MirrorRoleNames = existingClient.MirrorRoleNames;
+        }
+
         OctoObjectId clientRtId;
         if (existingClient == null)
         {
@@ -252,6 +288,109 @@ public class CreateIdentityDataCommandRequestConsumer(
 
         await EnsureAssignedRolesAsync(session, tenantRepository, clientRtId, distClientDto);
         await EnsureMayActAsEdgesAsync(session, tenantRepository, clientRtId, distClientDto);
+    }
+
+    /// <summary>
+    ///     Edges-only mode for an agent client (<see cref="IsAgentClient" />): the AI service asks for the edge from
+    ///     its own client (the actor of the interactive runs) to the agent's client. Invariants: the client is never created,
+    ///     replaced or changed; only one edge is added, from exactly one actor to exactly this client; the request may carry
+    ///     nothing else (no roles, no secret); the actor must be the client identity's <b>own configuration</b> names
+    ///     (<see cref="OctoIdentityServicesOptions.AiServiceClientId" />, never the request's choice), must exist in the
+    ///     tenant, must be confidential (requires a secret and has one), must not be the agent itself and must not be an agent
+    ///     client (scope <c>octo_agent</c>) - an agent never acts as another agent. The target is an agent client only when
+    ///     the client <b>in identity's store</b> already holds the scope <c>octo_agent</c>; the request's own scopes never
+    ///     decide it (Security Office, review of PR 350: otherwise a request claiming <c>octo_agent</c> for an existing
+    ///     service account would give the AI service client a MayActAs edge to it). Anything else is refused with a warning
+    ///     and changes nothing. Idempotent: an existing edge is left alone. A tenant without the agent client (blueprint not
+    ///     installed) is skipped.
+    /// </summary>
+    private async Task EnsureAgentActorEdgeAsync(IOctoSession session, ITenantRepository tenantRepository,
+        DistClientDto distClientDto)
+    {
+        var actors = distClientDto.MayActAsClientIds?
+            .Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList() ?? [];
+        if (actors.Count != 1 || distClientDto.AssignedRoleNames is { Length: > 0 } ||
+            !string.IsNullOrWhiteSpace(distClientDto.ClientSecret))
+        {
+            logger.LogWarning(
+                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: it must name exactly one actor and carry no roles or secret.",
+                distClientDto.ClientId, tenantRepository.TenantId);
+            return;
+        }
+
+        var actorClientId = actors[0];
+        var allowedActor = identityOptions.Value.AiServiceClientId?.Trim();
+        if (string.IsNullOrEmpty(allowedActor) || !string.Equals(actorClientId, allowedActor, StringComparison.Ordinal))
+        {
+            logger.LogWarning(
+                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: actor '{ActorClientId}' is not the configured AI service client (Identity:AiServiceClientId).",
+                distClientDto.ClientId, tenantRepository.TenantId, actorClientId);
+            return;
+        }
+
+        var agent = await FindClientAsync(session, tenantRepository, distClientDto.ClientId);
+        if (agent == null)
+        {
+            logger.LogInformation(
+                "Agent client '{ClientId}' does not exist in tenant '{TenantId}' (blueprint not installed); no MayActAs edge added.",
+                distClientDto.ClientId, tenantRepository.TenantId);
+            return;
+        }
+
+        if (agent.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) != true)
+        {
+            logger.LogWarning(
+                "Edges-only request for client '{ClientId}' in tenant '{TenantId}' refused: the stored client is no agent client (no scope octo_agent); the request's scopes never make it one.",
+                distClientDto.ClientId, tenantRepository.TenantId);
+            return;
+        }
+
+        var actor = string.Equals(actorClientId, distClientDto.ClientId, StringComparison.Ordinal)
+            ? null
+            : await FindClientAsync(session, tenantRepository, actorClientId);
+        if (actor == null || actor.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) == true ||
+            !actor.RequireClientSecret || actor.ClientSecrets == null || !actor.ClientSecrets.Any())
+        {
+            logger.LogWarning(
+                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: actor '{ActorClientId}' is unknown, the agent itself, an agent client or not a confidential client.",
+                distClientDto.ClientId, tenantRepository.TenantId, actorClientId);
+            return;
+        }
+
+        var clientCkTypeId = RtEntityExtensions.GetRtCkTypeId<RtClient>();
+        var actorEntityId = new RtEntityId(clientCkTypeId, actor.RtId);
+        var agentEntityId = new RtEntityId(clientCkTypeId, agent.RtId);
+        if (await tenantRepository.GetRtAssociationOrDefaultAsync(session, actorEntityId, agentEntityId,
+                IdentityAssociationConstants.MayActAsId) != null)
+        {
+            return;
+        }
+
+        var operationResult = new OperationResult();
+        await tenantRepository.ApplyChangesAsync(session,
+            new List<AssociationUpdateInfo>
+            {
+                AssociationUpdateInfo.CreateInsert(actorEntityId, agentEntityId, IdentityAssociationConstants.MayActAsId)
+            },
+            operationResult);
+        if (operationResult.HasErrors || operationResult.HasFatalErrors)
+        {
+            throw new InvalidOperationException(
+                $"Failed to add the MayActAs edge '{actorClientId}' -> '{distClientDto.ClientId}' in tenant '{tenantRepository.TenantId}': " +
+                string.Join("; ", operationResult.GetMessages()));
+        }
+
+        logger.LogInformation("Added the MayActAs edge '{ActorClientId}' -> agent client '{ClientId}' in tenant '{TenantId}'",
+            actorClientId, distClientDto.ClientId, tenantRepository.TenantId);
+    }
+
+    private static async Task<RtClient?> FindClientAsync(IOctoSession session, ITenantRepository tenantRepository,
+        string clientId)
+    {
+        var query = RtEntityQueryOptions.Create()
+            .FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, clientId);
+        var result = await tenantRepository.GetRtEntitiesByTypeAsync<RtClient>(session, query, take: 2);
+        return result.Items.Count() == 1 ? result.Items.First() : null;
     }
 
     /// <summary>
@@ -355,6 +494,9 @@ public class CreateIdentityDataCommandRequestConsumer(
     /// </summary>
     internal const string PipelineServiceAccountClientIdPrefix = IdentityServiceConstants.PipelineServiceAccountClientIdPrefix;
 
+    /// <summary>How many roles of one normalized name are read for <see cref="DeclaredRolePolicy" />.</summary>
+    private const int MaxRoleMatches = 10;
+
     /// <summary>
     ///     AB#5027: assigns the requested roles to the client through the <c>AssignedRole</c>
     ///     association — the same edge <c>ClientRoleStore</c> writes, so the roles land in the
@@ -383,6 +525,17 @@ public class CreateIdentityDataCommandRequestConsumer(
     ///     for rotations), and removal is skipped entirely while any declared role name is
     ///     unresolvable — half a declaration must not delete the surviving half.
     ///     </para>
+    ///     <para>
+    ///     Every declared role, and every baseline role, passes <see cref="DeclaredRolePolicy" /> first, for every client:
+    ///     judged by the role entities (rtId, <c>rtWellKnownName</c>, name, normalized name) its name resolves to, a role
+    ///     the RoleChangeGuard would not let a <c>UserManagement</c> caller without platform roles grant (a platform role
+    ///     outside the pipeline baseline, by name or by entity, or an ambiguous name) is refused: logged, counted, not
+    ///     written. A decided refusal counts as resolved but not declared, so the declarative sync removes an edge to it
+    ///     that exists already; an ambiguous name, or an unreadable platform role set, blocks the removal like an unknown
+    ///     name. A pass whose removal is blocked (unknown, ambiguous or look-alike names) still removes the account's edges
+    ///     to refused platform roles, judged on each edge's own target role
+    ///     (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />); only an unreadable platform role set removes nothing.
+    ///     </para>
     /// </summary>
     private async Task EnsureAssignedRolesAsync(IOctoSession session, ITenantRepository tenantRepository,
         OctoObjectId clientRtId, DistClientDto distClientDto)
@@ -407,9 +560,10 @@ public class CreateIdentityDataCommandRequestConsumer(
         // legacy account (null list) gets them additively, and a declarative sync never removes them again. The
         // tenant-setup pass (PipelineServiceAccountRoleGrant) covers accounts that exist already and the case that a
         // role seed was pending here. A system grant: it does not go through the role change guard.
-        var baselineRoleIds = PipelineServiceAccountBaselineRoles.IsPipelineServiceAccount(distClientDto.ClientId)
-            ? await FindBaselineRoleIdsAsync(session, tenantRepository, distClientDto.ClientId)
-            : [];
+        var (baselineRoleIds, baselineBlocksRemoval) =
+            PipelineServiceAccountBaselineRoles.IsPipelineServiceAccount(distClientDto.ClientId)
+                ? await FindBaselineRoleIdsAsync(session, tenantRepository, distClientDto.ClientId)
+                : ([], false);
 
         if (distClientDto.AssignedRoleNames == null)
         {
@@ -438,17 +592,12 @@ public class CreateIdentityDataCommandRequestConsumer(
         var roleCkTypeId = RtEntityExtensions.GetRtCkTypeId<RtRole>();
         var updates = new List<AssociationUpdateInfo>();
         var declaredRoleIds = new HashSet<string>();
-        var allDeclaredRolesResolved = true;
+        var allDeclaredRolesResolved = !baselineBlocksRemoval;
 
         foreach (var roleName in distClientDto.AssignedRoleNames.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            // Role lookups key off the upper-invariant NormalizedName everywhere in this service.
-            var roleQuery = RtEntityQueryOptions.Create()
-                .FieldFilter(nameof(RtRole.NormalizedName), FieldFilterOperator.Equals,
-                    roleName.ToUpperInvariant());
-            var roles = await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, roleQuery, take: 1);
-            var role = roles.Items.FirstOrDefault();
-            if (role == null)
+            var matches = await FindRolesAsync(session, tenantRepository, roleName);
+            if (matches.Count == 0)
             {
                 allDeclaredRolesResolved = false;
                 logger.LogWarning(
@@ -458,6 +607,26 @@ public class CreateIdentityDataCommandRequestConsumer(
                 continue;
             }
 
+            var decision = declaredRolePolicy.Evaluate(roleName, matches);
+            if (!decision.IsAllowed)
+            {
+                DeclaredRolePolicy.RecordRefusal(decision.Reason!);
+                if (decision.BlocksRemoval)
+                {
+                    // Like an unknown name: half a judgement must not delete the surviving half of the declaration.
+                    allDeclaredRolesResolved = false;
+                }
+
+                logger.LogWarning(
+                    "Role '{RoleName}' declared for client '{ClientId}' in tenant '{TenantId}' was refused ({Reason}): the " +
+                    "identity bus path grants no platform role outside the pipeline baseline ({Baseline}) and no role " +
+                    "whose name resolves to several roles.",
+                    roleName, distClientDto.ClientId, tenantRepository.TenantId, decision.Reason,
+                    string.Join(", ", DeclaredRolePolicy.BaselineRoleNames));
+                continue;
+            }
+
+            var role = decision.Role!;
             declaredRoleIds.Add(role.RtId.ToString());
 
             if (currentRoleIds.Contains(role.RtId.ToString()))
@@ -485,13 +654,19 @@ public class CreateIdentityDataCommandRequestConsumer(
         }
 
         var removedCount = 0;
-        if (isDeclarativeSync && allDeclaredRolesResolved)
+        if (isDeclarativeSync)
         {
-            // AB#5111: the declaration is complete and fully resolvable — edges outside it go. Skipped
-            // while any name is unresolvable (seed pending): removing the known-good edges because the
-            // seed has not landed would take a working service account down for a transient reason.
-            foreach (var association in currentAssociations.Items
-                         .Where(a => !declaredRoleIds.Contains(a.TargetRtId.ToString())))
+            // AB#5111: the declaration is complete and fully resolvable — edges outside it go. While any name is
+            // unresolvable (seed pending) or undecided, only the edges to refused platform roles go: removing the
+            // known-good edges because the seed has not landed would take a working service account down for a transient
+            // reason, but an escalated platform role edge must not survive the pass (no declaration can grant it here).
+            var undeclared = currentAssociations.Items
+                .Where(a => !declaredRoleIds.Contains(a.TargetRtId.ToString()))
+                .ToList();
+            var toRemove = allDeclaredRolesResolved
+                ? undeclared
+                : await RefusedPlatformRoleEdgesAsync(session, tenantRepository, undeclared);
+            foreach (var association in toRemove)
             {
                 removedCount++;
                 updates.Add(AssociationUpdateInfo.CreateDelete(
@@ -520,29 +695,74 @@ public class CreateIdentityDataCommandRequestConsumer(
             distClientDto.ClientId, tenantRepository.TenantId, updates.Count - removedCount, removedCount);
     }
 
-    private async Task<OctoObjectId?> FindRoleIdAsync(IOctoSession session, ITenantRepository tenantRepository,
-        string roleName)
+    /// <summary>
+    ///     Of <paramref name="associations" />, the edges whose own target role is a refused platform role
+    ///     (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />). The target entity is judged, never a name lookup, so a
+    ///     role that only shares the lookup key of a held role cannot take that edge away; nothing when the platform role set
+    ///     could not be read.
+    /// </summary>
+    private async Task<IReadOnlyList<RtAssociation>> RefusedPlatformRoleEdgesAsync(IOctoSession session,
+        ITenantRepository tenantRepository, IReadOnlyList<RtAssociation> associations)
+    {
+        if (associations.Count == 0)
+        {
+            return [];
+        }
+
+        var targetIds = associations.Select(a => a.TargetRtId).Distinct().ToList();
+        var roles = await tenantRepository.GetRtEntitiesByIdAsync<RtRole>(session, targetIds,
+            RtEntityQueryOptions.Create());
+        var refusedIds = roles.Items
+            .Where(declaredRolePolicy.IsRefusedPlatformRole)
+            .Select(role => role.RtId.ToString())
+            .ToHashSet();
+        return associations.Where(a => refusedIds.Contains(a.TargetRtId.ToString())).ToList();
+    }
+
+    /// <summary>
+    ///     The roles of one name. Role lookups key off the upper-invariant NormalizedName everywhere in this service; the
+    ///     matches are read (up to <see cref="MaxRoleMatches" />; two already make a name ambiguous), so the policy judges
+    ///     the entities, not whichever one the store returns first.
+    /// </summary>
+    private static async Task<IReadOnlyList<RtRole>> FindRolesAsync(IOctoSession session,
+        ITenantRepository tenantRepository, string roleName)
     {
         var roleQuery = RtEntityQueryOptions.Create()
             .FieldFilter(nameof(RtRole.NormalizedName), FieldFilterOperator.Equals, roleName.ToUpperInvariant());
-        var roles = await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, roleQuery, take: 1);
-        return roles.Items.FirstOrDefault()?.RtId;
+        var roles = await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, roleQuery, take: MaxRoleMatches);
+        return roles.Items.ToList();
     }
 
     /// <summary>
     ///     The rtIds of the pipeline service account baseline roles seeded in the tenant. A role that is not seeded yet is
-    ///     logged and skipped; the next tenant setup grants it.
+    ///     logged and skipped; the next tenant setup grants it. <c>BlocksRemoval</c> is <c>true</c> when the policy could
+    ///     not decide a baseline role completely (see <see cref="DeclaredRoleDecision.BlocksRemoval" />).
     /// </summary>
-    private async Task<IReadOnlyList<OctoObjectId>> FindBaselineRoleIdsAsync(IOctoSession session,
-        ITenantRepository tenantRepository, string clientId)
+    private async Task<(IReadOnlyList<OctoObjectId> RoleIds, bool BlocksRemoval)> FindBaselineRoleIdsAsync(
+        IOctoSession session, ITenantRepository tenantRepository, string clientId)
     {
         var roleIds = new List<OctoObjectId>();
+        var blocksRemoval = false;
         foreach (var roleName in PipelineServiceAccountBaselineRoles.ForIdentityDataCommand())
         {
-            var roleId = await FindRoleIdAsync(session, tenantRepository, roleName);
-            if (roleId != null)
+            var matches = await FindRolesAsync(session, tenantRepository, roleName);
+            if (matches.Count > 0)
             {
-                roleIds.Add(roleId.Value);
+                // The baseline is granted through the same rule as a declaration: a seeded role that only shares the
+                // lookup key (NormalizedName) but carries a platform name, or a platform entity, is not a baseline role.
+                var decision = declaredRolePolicy.Evaluate(roleName, matches);
+                if (decision.IsAllowed)
+                {
+                    roleIds.Add(decision.Role!.RtId);
+                    continue;
+                }
+
+                DeclaredRolePolicy.RecordRefusal(decision.Reason!);
+                blocksRemoval |= decision.BlocksRemoval;
+                logger.LogWarning(
+                    "Baseline role '{Role}' of pipeline service account '{ClientId}' in tenant '{TenantId}' was refused " +
+                    "({Reason}): a role of that name is not the baseline role", roleName, clientId,
+                    tenantRepository.TenantId, decision.Reason);
                 continue;
             }
 
@@ -554,7 +774,7 @@ public class CreateIdentityDataCommandRequestConsumer(
                 clientId, tenantRepository.TenantId, roleName);
         }
 
-        return roleIds;
+        return (roleIds, blocksRemoval);
     }
 
     /// <summary>

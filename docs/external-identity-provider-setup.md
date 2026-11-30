@@ -264,6 +264,9 @@ To include group claims:
 3. Select the group types to include
 4. Click **"Add"**
 
+A group claim adds the user to the OctoMesh group of the same name only when that group carries no platform role
+(directly or through a nested group), e.g. never to `TenantOwners`; see `docs/login-and-providers.md`.
+
 ### Step 6: Add Identity Provider to OctoMesh
 
 ```bash

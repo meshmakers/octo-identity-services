@@ -111,7 +111,7 @@ public abstract record RoleGraphChange
     public sealed record MappingDeleted(string MappingId) : RoleGraphChange;
 
     /// <summary>
-    ///     AB#10121: users join the group automatically at their first login (the default group of an identity provider, the
+    ///     Users join the group automatically at their first login (the default group of an identity provider, the
     ///     target group of an e-mail domain rule). It grants the group's effective roles to members nobody knows yet, like a
     ///     <see cref="MemberAdded" /> of a user who is not the caller; it changes no existing member.
     /// </summary>
@@ -360,7 +360,11 @@ internal sealed class RoleChangeGuard(
                 }
 
                 break;
-            case RoleGraphChange.GroupAutoAssignment auto when graph.Groups.ContainsKey(auto.GroupId):
+            case RoleGraphChange.GroupAutoAssignment unknown when !graph.Groups.ContainsKey(unknown.GroupId):
+                // Fail closed: a group the guard cannot see (deleted after the caller's existence check) could carry any
+                // role, and a group that later gets this rtId would receive users nobody judged.
+                return new RoleChangeDecision(RoleChangeReasons.RoleNotHeld, []);
+            case RoleGraphChange.GroupAutoAssignment auto:
                 // First logins only: the caller, an existing user or client, is never one of the users it adds.
                 granted.UnionWith(graph.EffectiveRoles(auto.GroupId));
                 break;

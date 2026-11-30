@@ -20,8 +20,8 @@ internal static class EmailDomainGroupRuleMethodErrors
 
     /// <summary>
     ///     Validates the parameters (both required, as the REST DTO), checks the target group (<see cref="AutoGroupAssignmentRules" />:
-    ///     a rule adds users to it at their first login, AB#9361, AB#10121), checks that the group exists and no other rule has
-    ///     the pattern (AB#9904) and stores the rule (insert or replace).
+    ///     a rule adds users to it at their first login; it also refuses a group that does not exist), checks that no other
+    ///     rule has the pattern (AB#9904) and stores the rule (insert or replace).
     ///     <paramref name="storedTargetGroupRtId" /> is the target of the stored rule (<c>null</c> for a create). <c>null</c> on
     ///     success, else the failure; nothing is stored on a failure.
     /// </summary>
@@ -47,14 +47,6 @@ internal static class EmailDomainGroupRuleMethodErrors
             return refused;
         }
 
-        // AB#9904: a rule must point at a group that exists; the answer is the one of an unreadable group ("not found"), so
-        // it tells nothing a caller could not learn otherwise.
-        if (!OctoObjectId.TryParse(targetGroupRtId.Trim(), out var groupRtId) ||
-            await call.Services.GetRequiredService<IGroupStore>().FindByIdAsync(groupRtId).ConfigureAwait(false) == null)
-        {
-            return CkMethodOutcome.ValidationFailed("targetGroupRtId", "not found").Failure;
-        }
-
         var store = call.Services.GetRequiredService<IEmailDomainGroupRuleStore>();
 
         // AB#9904: the pattern is unique per tenant, compared as the login compares it (ignoring case). The collection has no
@@ -68,7 +60,8 @@ internal static class EmailDomainGroupRuleMethodErrors
 
         var rule = new RtEmailDomainGroupRule
         {
-            RtId = rtId, EmailDomainPattern = emailDomainPattern, TargetGroupRtId = targetGroupRtId,
+            RtId = rtId, EmailDomainPattern = emailDomainPattern,
+            TargetGroupRtId = AutoGroupAssignmentRules.StoredGroupId(targetGroupRtId)!,
             Description = description
         };
         try
@@ -159,7 +152,7 @@ internal sealed class EmailDomainGroupRuleDeleteHandler(IServiceProvider service
         }
 
         call.Details[EmailDomainGroupRuleMethodErrors.PatternDetail] = rule.EmailDomainPattern;
-        // AB#9361: the group loses the users the rule would add, so the caller must be able to write it.
+        // The group loses the users the rule would add, so the caller must be able to write it.
         if (await AutoGroupAssignmentRules.CheckRemovalAsync(call, rule.TargetGroupRtId, cancellationToken)
                 .ConfigureAwait(false) is { } refused)
         {

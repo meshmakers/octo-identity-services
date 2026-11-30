@@ -179,7 +179,7 @@ internal sealed record IdentityProviderConfiguration(
         entity.Description = Description;
         entity.IsEnabled = Enabled ?? false;
         entity.AllowSelfRegistration = AllowSelfRegistration ?? true;
-        entity.DefaultGroupRtId = DefaultGroupRtId;
+        entity.DefaultGroupRtId = AutoGroupAssignmentRules.StoredGroupId(DefaultGroupRtId);
 
         if (!string.IsNullOrEmpty(ClientSecret))
         {
@@ -287,12 +287,21 @@ internal static class IdentityProviderMethodSupport
         call.Details[IdentityProviderMethodErrors.ClientSecretSetDetail] =
             (!string.IsNullOrEmpty(configuration.ClientSecret)).ToString().ToLowerInvariant();
 
-        // AB#10121: users who register through the provider join its default group at their first login, so setting it is a
+        // Users who register through the provider join its default group at their first login, so setting it is a
         // deferred member change of that group (write data permission and the role change guard, AutoGroupAssignmentRules).
         if (await AutoGroupAssignmentRules.CheckAssignmentAsync(call, "defaultGroupRtId", configuration.DefaultGroupRtId,
                 existing?.DefaultGroupRtId, cancellationToken).ConfigureAwait(false) is { } refused)
         {
             return refused;
+        }
+
+        // Every new user of a provider that admits new users also joins the target group of each e-mail domain rule whose
+        // domain matches the e-mail the provider sends; those groups are judged the same way.
+        var entity = configuration.ToEntity(providerType, rtId);
+        if (await AutoGroupAssignmentRules.CheckRuleTargetsAsync(call, entity.IsEnabled && entity.AllowSelfRegistration,
+                cancellationToken).ConfigureAwait(false) is { } refusedRule)
+        {
+            return refusedRule;
         }
 
         var store = call.Services.GetRequiredService<IOctoIdentityProviderStore>();
@@ -314,7 +323,7 @@ internal static class IdentityProviderMethodSupport
 
         try
         {
-            await store.StoreAsync(configuration.ToEntity(providerType, rtId)).ConfigureAwait(false);
+            await store.StoreAsync(entity).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsSecretEncryptionNotConfigured(ex))
         {
@@ -465,7 +474,7 @@ internal sealed class IdentityProviderDeleteIdentityProviderHandler(IServiceProv
 
         call.Details[IdentityCrudErrors.NameBeforeDetail] = existing.Name ?? string.Empty;
         call.Details[IdentityProviderMethodErrors.ProviderTypeDetail] = providerType.Name;
-        // AB#10121: the default group loses the users the provider would add, so the caller must be able to write it.
+        // The default group loses the users the provider would add, so the caller must be able to write it.
         if (await AutoGroupAssignmentRules.CheckRemovalAsync(call, existing.DefaultGroupRtId, cancellationToken)
                 .ConfigureAwait(false) is { } refused)
         {

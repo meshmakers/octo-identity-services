@@ -20,17 +20,95 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   facades `POST adminProvisioning/{target}` and `…/withGroups`) refuses a `sourceUserId` the source tenant has no user for
   (also one that is no object id): `METHOD_VALIDATION_FAILED` on `sourceUserId`, REST 400, no mapping written. REST
   behaviour change: these calls used to answer 201 and store a mapping that granted nobody access. No new error code.
-- AB#10121 Fix: an administrator can make new users join only groups whose membership they could change themselves. Setting the
-  default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role
+- AB#10148 Test (security): a role assignment stored twice (group or client -> role, as found on a production tenant) is
+  revoked completely by `GroupStore.SetRoleIdsAsync` and `ClientRoleStore.RemoveRoleAsync`; the role is no longer
+  effective, also not for a member client of the group (`AssociationDuplicateRevokeIntegrationTests`). The fix is in the
+  engine packages (a delete removes every stored copy, unique association index): this service needs the
+  octo-construction-kit-engine and engine-mongodb releases of AB#10148; no code change here.
+- AB#10134 Fix: a role or group claim of an external login (OAuth/OIDC, Entra ID, LDAP / AD) no longer adds the user to a
+  group whose effective roles (own and nested member groups) contain a platform role, e.g. `TenantOwners`; such a group is
+  skipped with a warning, and an unreadable role or nesting skips it too. This includes the viewer roles of the seed
+  (`DashboardViewer`, `ReportingViewer`, `FileViewer`, `StreamDataReader`): mappings onto groups that carry them stop
+  syncing. App roles of installed blueprints and custom roles
+  still sync; a custom role named like a platform role, in any case, counts as one. The sync only adds memberships, so
+  operators should review the existing members of groups that carry platform roles (e.g. `TenantOwners`) and the existing
+  provider default groups, e-mail domain rule targets and self-registering providers (a rule written after such a
+  provider is not judged against it, see `docs/identity-methods.md`). Details: `docs/login-and-providers.md`, "AD Group-to-OctoMesh
+  Group Synchronization".
+- AB#10121 Fix: the default group of an identity provider and the target group of an e-mail domain rule can only be set to a
+  group whose membership the administrator could change themselves. Setting the default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role
   change guard of a member added to that group (a built-in role the caller does not hold is `METHOD_FORBIDDEN` `role-not-held`,
   REST 403) and needs write data permission on it; clearing it or deleting the provider needs write on the group it leaves.
+  Every create or update that names the group runs these checks, also one that keeps the group (the pattern, self-registration
+  or authority decide who joins), and the group must exist (`METHOD_VALIDATION_FAILED` "not found", REST 400).
   Details: `docs/identity-methods.md`, "Automatic group assignments".
+- AB#10134 Fix: creating or updating an identity provider that admits new users (enabled, self-registration on) also
+  runs the write check and the role change guard for the target group of every e-mail domain rule, because its new users
+  join them through the unverified e-mail the provider sends; this holds also when the provider has no default group
+  (`METHOD_FORBIDDEN` `role-not-held` or `data-permission`, REST 403). A provider with self-registration off is not
+  affected. Details: `docs/identity-methods.md`, "Automatic group assignments".
 - AB#9361 Fix: e-mail domain group rules respect the data permission of their target group. Create and update (`EmailDomainGroupRule.*` methods and
   the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on
   the group the rule leaves: unreadable group `METHOD_VALIDATION_FAILED` (REST 400), read-only `METHOD_FORBIDDEN` (REST 403).
   Without an enforcing data policy nothing changes. Details: `docs/identity-methods.md`.
 - AB#9360 Docs: System.Identity 3.9.1 corrects the description of `allowSelfRegistration` of `IdentityProvider.UpdateIdentityProvider-1`
   (an omitted value keeps the stored one).
+- AB#9803 New: `scripts/identity-association-duplicate-cleanup.sh --attributes-null-equals-empty` (opt-in). A
+  duplicate group whose copies differ only in `attributes` being `null` vs `{}` (empty, no keys) counts as identical:
+  the oldest `{}` copy (current format) is kept, the others are deleted with the usual backup and re-checks. Any other
+  difference still refuses; without the option nothing changes. The plan output has a new `reason` column
+  (`identical` / `null-equals-empty`). Runbook in `docs/tenant-provisioning.md`.
+- AB#8967 Docs: `docs/authentication.md` names both answers to a changed OIDC tenant marker. A code or refresh token
+  whose client does not exist or does not authenticate in the marker's tenant fails with `invalid_client` (401), because
+  client authentication fails first; when the client authenticates there it fails with `invalid_grant`
+  (`invalid_request` for a `request_uri`). Both are fail-closed; the `invalid_client` case is now covered by integration
+  tests. No behaviour change.
+- AB#10127 Fix: declared client roles on the identity bus path (`DistClientDto.AssignedRoleNames`, the pipeline service accounts of the
+  communication controller from blueprint apply, tenant load, workload deploy and the user-initiated reconcile) no longer reach platform
+  roles. `DeclaredRolePolicy` refuses every platform role outside the baseline `CommunicationManagement`, `StreamDataReader` and
+  `FileManagement`, by name (whichever same-named role the store returns) and by entity; a name that resolves to several roles grants
+  nothing, unless it is a baseline name and its baseline platform role is among them (then exactly that role is granted).
+  Refusals are logged and counted (`identity.service_account.declared_role.refused`), and the declarative sync removes an edge to a refused
+  platform role, also in a pass whose declaration has an unknown or ambiguous name (judged on the edge's own target role). App roles and custom roles pass unchanged. Fail-closed: the bus message names no initiating principal, so a declaring
+  principal that holds a platform role gets no exception. The baseline roles a pipeline service account gets on the
+  bus path go through the same rule, so a seeded role that only shares a baseline role's lookup key is not granted.
+  `IPlatformRoleCatalog` gains `IsPlatformRoleName` and `IsSeedReadable`; `IsPlatformRole` also counts a seed rtId whose
+  well-known name was cleared.
+
+- AB#6062 Fix: a re-registration of a bus client keeps the operator's `AutoProvisionInChildTenants` and
+  `MirrorRoleNames` (before, the replace reset both), and it no longer enables a client an administrator disabled
+  (before, every re-registration, e.g. at each start of the registering service, wrote `Enabled = true`).
+- AB#6062 New: edges-only identity data for agent clients (a `DistClientDto` asking for scope `octo_agent`, or naming an
+  existing client with that scope, e.g. `system-ai-builder-agent`): it only adds the `MayActAs` edge from the AI
+  service's client and never creates or changes the agent client; the allowed actor comes from identity's own
+  configuration `Identity:AiServiceClientId` (default `octo-ai-adapter`) and must be an existing confidential, non-agent
+  client; any other shape is refused and logged. Whether the named client is an agent client is decided by the stored
+  client only: a request asking for `octo_agent` for an existing client without that scope is refused and adds no edge.
+  Docs: `docs/cross-tenant-authentication.md`, "The AI service's MayActAs edge to the System Builder".
+- AB#6062 Fix: MCP's agent exchange of a run or confirm token refuses the token once its actor (the subject's
+  `client_id`) is disabled or gone, not only when its `MayActAs` edge is removed. `octo_run` and `octo_proposal` stay
+  refused on every grant type but client_credentials/on-behalf-of (`octo_run`) and on-behalf-of (`octo_proposal`), now
+  one rule (`AgentRunConstants.GrantMayCarryRun`/`GrantMayCarryProposal`). Every on-behalf-of, also a plain one without
+  `octo_run`, refuses a locked-out user (documented).
+- AB#8480 New: confirm tokens. On-behalf-of through an agent client accepts `octo_proposal=<proposal id>:<sha256>`
+  instead of `octo_run` and issues a five-minute token on the user (`act` = the agent, roles = agent and user
+  intersected, scope `octo_agent` only, no refresh token); never together with `octo_run`, never on another request,
+  never a `subject_token` of on-behalf-of. MCP's agent exchange keeps the claim. Run tokens now live 15 minutes (set on
+  every run token, not the presenting client's lifetime), and on-behalf-of refuses a locked-out user. Docs:
+  `docs/cross-tenant-authentication.md`, "Confirm tokens".
+- AB#5550 New: MCP's agent exchange accepts a run-scoped delegated token (on-behalf-of through an agent client with
+  `octo_run`) and issues a five-minute `octo_api` token on the user: `act` = the agent client, `octo_run`, roles = agent
+  client ∩ user recomputed at the exchange, `amr=agent_exchange`, no refresh token. The actor must still hold the
+  `MayActAs` edge, the agent client must be an agent client of the tenant and the user must be able to sign in. A subject
+  carrying `octo_run` without `octo_agent` is refused by every token exchange (no second hop). Docs:
+  `docs/cross-tenant-authentication.md`, "Agent exchange of a run-scoped delegated token".
+- AB#8459 New: run-scoped agent tokens. The token request parameter `octo_run` names an agent run and is copied into
+  the access token. It is accepted only on `client_credentials` of an agent client and on on-behalf-of through an agent
+  client by an actor with a `MayActAs` edge; that delegation (refused before) now issues a token on the user with the
+  agent-and-user role intersection, `act` = the agent, `octo_run` and no scope but `octo_agent`. Every other request
+  with `octo_run`, a malformed or repeated value, a delegation through an agent without `octo_run` or with another
+  scope, and a run token presented as `subject_token` again are refused. Docs: `docs/cross-tenant-authentication.md`,
+  "Run-scoped agent tokens".
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh
   adapter's cross-tenant guard took the 400 for a refusal of the target, so a consolidation with `onRefused: Report`
@@ -50,6 +128,15 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   (`AgentClient`), so a token the agent requested without any scope cannot take that path either; every refusal is
   audited. Details: `docs/cross-tenant-authentication.md`, "Agent token exchange".
 
+- AB#9803 New: duplicate association check and cleanup. `scripts/identity-association-duplicate-check.sh` (read-only)
+  reports every group of `RtAssociation` documents with the same origin, role and target per tenant database (all
+  associations, not only the seed): count, `_id`s oldest first with their ObjectId creation time, and whether the copies
+  are identical; one bounded aggregation per tenant (`$group`/`$match`/`$sort`/`$limit`, `allowDiskUse: false`,
+  `maxTimeMS`, secondaryPreferred), guard against deletes and output stages. `scripts/identity-association-duplicate-cleanup.sh`
+  keeps the oldest copy per group of one tenant and deletes the others by `_id`: dry run by default, `--apply` writes a
+  local backup of every document first, deletes only documents equal to their backup line, and refuses on stale input, differing copies, an unwritable or incomplete
+  backup or more than `--max-delete`, then re-checks. Shared MongoDB access in `scripts/lib/identity-mongo.sh`.
+  A revoke deleted only one of two copies, so the grant stayed. Details: `docs/tenant-provisioning.md`.
 - AB#9803 New: read-only seed check `scripts/identity-bootstrap-seed-check.sh`. Lists per tenant database whether the 41
   entities and 23 associations of System.Identity.Bootstrap 1.10.0 exist exactly once, with their CK type, and whether a
   seed client carries `provisionedByParentTenantId` of a tenant outside the tenant's ancestors - the traces concurrent

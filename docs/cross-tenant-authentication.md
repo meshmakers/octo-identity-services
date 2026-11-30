@@ -260,8 +260,9 @@ is an agent of the token's tenant and, for every downstream call, exchanges it f
 refusal above always sees it. The token endpoint refuses it every other grant type (token exchange, on-behalf-of,
 impersonation, authorization code, device code, refresh token) with `unauthorized_client`, also when an administrator
 allowed the grant on the client, and any scope but `octo_agent` (for example `octo_agent octo_api` or `offline_access`)
-with `invalid_scope`. No other client gets a token as an agent client either: an on-behalf-of or impersonation request
-whose `requested_client_id` names an agent client is refused with `unauthorized_client`, whatever MayActAs edge exists.
+with `invalid_scope`. No other client gets a token as an agent client either: an impersonation request whose `requested_client_id` names an
+agent client is refused with `unauthorized_client`, whatever MayActAs edge exists, and so is an on-behalf-of request
+naming an agent client without `octo_run`. The one exception is the run-scoped delegation of the next section.
 Each of these refusals writes the `Token Exchange Failure` audit event (reason prefixed `agent exchange:`).
 
 **Request** (`POST /connect/token`, form): `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
@@ -308,6 +309,142 @@ The exchange client is registered by MCP in every tenant with the secret from it
 
 Tests: `TenantExchangeServiceAccountSubjectTests` (agent cases, signed subject tokens), `AgentTokenExchangeHttpTests`
 (token endpoint, wire shape and refusals), `AgentScopeSeedTests` (seed).
+
+## Run-scoped agent tokens
+
+An agent run binds every token it uses to the run: the token request parameter `octo_run` names the run, and the issued
+access token carries it as the claim `octo_run` (access token only). MCP uses it to tie each tool call to its run.
+
+**Where `octo_run` is accepted.** On exactly two requests; on every other request it is refused with `invalid_request`
+(audited as `Token Exchange Failure`, reason `octo_run on a request that issues no run-scoped agent token`), except an
+impersonation or on-behalf-of that names an agent client, or a request of an agent client by any grant type but
+client_credentials, which the agent-client rule refuses first with `unauthorized_client`:
+
+| Request | Token |
+|---|---|
+| `client_credentials` of an agent client (headless run) | `client_id` = the agent, `octo_run`, scope `octo_agent`, no `sub`, no `act` |
+| on-behalf-of with `requested_client_id` = an agent client, presented by an actor that holds a `MayActAs` edge to it (interactive run: the AI service exchanges the user's token at the start of a turn) | see below |
+
+The value is one string of 1 to 128 characters `[A-Za-z0-9._:-]` that starts with a letter or a digit. A malformed or
+repeated value is refused with `invalid_request` on client_credentials; on an on-behalf-of naming an agent client the
+request is then no run-scoped delegation and is refused with `unauthorized_client`. The client-credentials token carries no `act`: `act` marks an
+exchanged or delegated token, and the agent exchange refuses a subject that carries it.
+
+**Run-scoped delegation** (`grant_type=urn:meshmakers:params:oauth:grant-type:on-behalf-of`, `client_id` and secret of
+the actor, `requested_client_id` = the agent client, `subject_token` = the user's access token, `octo_run`,
+`acr_values=tenant:{T}`, no `scope`: the token gets `octo_agent`). Everything of the delegation grant applies (same tenant,
+`MayActAs` edge actor to agent, no `offline_access`), plus:
+
+| Case | Result |
+|---|---|
+| no `octo_run` | `unauthorized_client` (an agent client is reached by delegation only for a run) |
+| no `MayActAs` edge from the actor to the agent | `invalid_grant` |
+| any scope but `octo_agent` (for example `octo_api`) | `invalid_scope` |
+| `subject_token` carries `octo_run` or the scope `octo_agent` (a run token, or an agent's own token) | `invalid_grant` |
+
+Issued access token:
+
+| Claim | Value |
+|---|---|
+| `sub` | the user |
+| `client_id` | the actor (the presenting client) |
+| `act` | the agent client |
+| `octo_run` | the run id |
+| `role` | the agent's roles intersected with the user's roles |
+| `scope` | `octo_agent` only, so every OctoMesh API but the MCP agent endpoint answers `403 AgentTokenNotAccepted` |
+
+No refresh token. A run token is never a subject of on-behalf-of again (last row above), and of the token exchange only
+in the one case below.
+
+**Agent exchange of a run-scoped delegated token** (invariant IX). MCP needs an `octo_api` token for the
+downstream calls of an interactive run, so the agent exchange (presented only by `octo-mcpServices-agent-exchange`, in the
+subject's own tenant) also accepts a run-scoped delegated token. The claim rules (`TenantExchangeProcessor.ReadRunDelegation`):
+one well-formed `octo_run`, one flat `act` (no nested actor), a `client_id` (the actor) other than `act`, `amr=delegation`
+and no scope but `octo_agent`. The directory rules, checked at exchange time (`TokenEndpointController`): the client in
+`act` is an agent client of the tenant, the actor (the subject's `client_id`) still exists, is enabled and holds the
+`MayActAs` edge to it (a disabled actor's run and confirm tokens stop working at once), the user exists and may sign in
+(not disabled or locked out). Revoking the actor's secret does not end tokens it already holds; they end with their
+lifetime (15 and 5 minutes). Issued token:
+
+| Claim | Value |
+|---|---|
+| `sub` | the user |
+| `act` | the agent client |
+| `octo_run` | the run id |
+| `role` | the agent client's roles intersected with the user's roles, recomputed at the exchange (a role removed since the delegation is gone) |
+| `amr` | `agent_exchange` |
+| `scope` | `octo_api` only; lifetime 5 minutes; no refresh token |
+
+Every other subject with a user and `octo_agent` (a plain user token, a nested or missing `act`, a missing or malformed
+`octo_run`, another `amr`) is refused with `invalid_grant`. Never a second hop: a subject that carries `octo_run` or
+`octo_proposal` but not `octo_agent` (the downstream token above) is refused by every token exchange (`invalid_grant`,
+audited as `subject token carries octo_run or octo_proposal but is no agent token (second hop)`) and by on-behalf-of. Every refusal is audited as `Token Exchange Failure`
+(`agent exchange: …`); the log names user, agent client and run id, never a token. The client-credentials path of the
+agent exchange is unchanged.
+
+Tests: `RunScopedAgentTokenHttpTests` (token endpoint, wire shape, every refusal; the `IX_*` tests cover the agent
+exchange of a delegated run token, abuse cases X1-X8).
+
+### Lifetime and lockout
+
+A run token (on-behalf-of with `octo_run`) lives 15 minutes (`AgentRunConstants.RunTokenLifetime`: the AI service's
+10-minute turn deadline plus a margin); the lifetime is set on every run token, not taken from the presenting client.
+An agent client's own client_credentials token with `octo_run` keeps the client's configured lifetime. Every
+on-behalf-of refuses a locked-out user, like the agent exchange - also a plain on-behalf-of without `octo_run` (a
+pipeline service account delegating for a locked-out user gets no token).
+
+`octo_run` and `octo_proposal` are refused (`invalid_request`) on every other grant type: token exchange, refresh token,
+authorization code, device code and impersonation (`AgentRunConstants.GrantMayCarryRun` / `GrantMayCarryProposal`).
+
+### Confirm tokens (`octo_proposal`)
+
+A person confirms a proposal of an agent run (a write the agent's Propose mandate turned into a stored
+`System.Ai/ActionRecord`). The AI service then asks for a **confirm token**: the same on-behalf-of through the agent
+client, with `octo_proposal=<proposal id>:<sha256 of the pinned call>` instead of `octo_run`. Rules:
+
+- Accepted only on on-behalf-of through an agent client by an actor holding the `MayActAs` edge to it; on any other
+  request, together with `octo_run`, malformed or repeated it is refused (`invalid_request`, or `unauthorized_client`
+  when without a well-formed value the request is just an on-behalf-of naming an agent client).
+- The issued token: `sub` = the user, `act` = the agent client, `octo_proposal`, roles = agent and user intersected,
+  scope `octo_agent` only, lifetime 5 minutes (`AgentRunConstants.ProposalTokenLifetime`), no refresh token, no
+  `octo_run`.
+- It is never the `subject_token` of an on-behalf-of. MCP's agent exchange accepts it like a run token and keeps the
+  claim on its 5-minute `octo_api` token, which is never exchanged again; a subject carrying both claims is refused.
+- Identity does not know proposals: the MCP service executes with the token only the stored call whose id and hash the
+  claim names, and the stored proposal's state change makes it single use (octo-mcp-service, `docs/agent-tools.md`).
+
+Tests: `RunScopedAgentTokenHttpTests` (`M1_*`, `L3_*`, `P*_*`).
+
+### The AI service's `MayActAs` edge to the System Builder (edges-only)
+
+The actor of every interactive run of the System Builder is the AI service's own client (`AiMcpAuth:ClientId`, the
+mirrored `octo-ai-adapter`), and the agent client `system-ai-builder-agent` belongs to the System.Ai.Builder blueprint.
+The blueprint cannot declare an edge whose source is identity's client, and identity stays the only writer of identity
+edges, so the AI service asks for it over the bus (`BuilderAgentEdgeReconciler`, every 15 minutes per AI tenant, only
+when the agent client exists and the edge is missing). A `DistClientDto` for an **agent client** is an **edges-only**
+request: the DTO asks for the scope `octo_agent`, or the client it names already exists with that scope
+(`CreateIdentityDataCommandRequestConsumer.IsAgentClient`; agent clients belong to their blueprint, no producer creates
+them over the bus):
+
+- The client is never created, replaced or changed: name, description, scopes, grant types, secrets and roles stay the
+  blueprint's; a tenant without the client (blueprint not installed) is skipped.
+- Exactly one actor in `MayActAsClientIds`, no `AssignedRoleNames`, no `ClientSecret`. The actor must be the client
+  identity's **own configuration** names, `Identity:AiServiceClientId` (`OCTO_IDENTITY__AISERVICECLIENTID`, default
+  `octo-ai-adapter` like MCP's `Mcp:AiServiceClientId`; empty refuses every edges-only request) - never the request's
+  choice. It must exist in the tenant, be confidential (`RequireClientSecret` and at least one secret), not be the agent
+  itself and not be an agent client (`octo_agent` in its scopes). Anything else is refused with a warning and changes
+  nothing. A deployment whose AI service uses another `AiMcpAuth:ClientId` sets `Identity:AiServiceClientId` to it.
+- Only the one edge actor → agent is added; an existing edge is left alone (idempotent). Every other client keeps the
+  full path of this consumer unchanged.
+
+The actor has to exist in the run's tenant: the AI service registers its client in every tenant where AI is enabled
+(octo-ai-services `DefaultAiCreatorService.StartTenantAsync`, on EnableAi and at each start), never in other tenants.
+A re-registration of any client keeps a set `AutoProvisionInChildTenants` (the replace writes a fresh entity and used to
+drop it, so an operator's mirror flag vanished with the next registration), and it never enables a client an
+administrator disabled: a disabled AI service client stays disabled across the AI service's restarts, and the agent
+exchange keeps refusing its run and confirm tokens; only an administrator enables it again.
+
+Tests: `ServiceAccountClientProvisioningIntegrationTests` (`EdgesOnly_*`, `ReRegistration_*`).
 
 ## Delegation / On-Behalf-Of Grant
 
