@@ -22,6 +22,7 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     completely by the identity stores, so the role is no longer effective. The second copy is planted with a raw
 ///     MongoDB write after dropping the unique association index, because no repository write path can store it.
 /// </summary>
+[Collection("Sequential")]
 public class AssociationDuplicateRevokeIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
