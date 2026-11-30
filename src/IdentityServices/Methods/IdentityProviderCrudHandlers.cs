@@ -295,6 +295,15 @@ internal static class IdentityProviderMethodSupport
             return refused;
         }
 
+        // Every new user of a provider that admits new users also joins the target group of each e-mail domain rule whose
+        // domain matches the e-mail the provider sends; those groups are judged the same way.
+        var entity = configuration.ToEntity(providerType, rtId);
+        if (await AutoGroupAssignmentRules.CheckRuleTargetsAsync(call, entity.IsEnabled && entity.AllowSelfRegistration,
+                cancellationToken).ConfigureAwait(false) is { } refusedRule)
+        {
+            return refusedRule;
+        }
+
         var store = call.Services.GetRequiredService<IOctoIdentityProviderStore>();
         if (providerType == typeof(RtOctoTenantIdentityProvider) &&
             !await IsParentAdmittedAsync(call, store, configuration, existing).ConfigureAwait(false))
@@ -304,7 +313,7 @@ internal static class IdentityProviderMethodSupport
 
         try
         {
-            await store.StoreAsync(configuration.ToEntity(providerType, rtId)).ConfigureAwait(false);
+            await store.StoreAsync(entity).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsSecretEncryptionNotConfigured(ex))
         {

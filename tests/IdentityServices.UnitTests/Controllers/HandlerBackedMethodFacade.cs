@@ -84,7 +84,16 @@ internal sealed class HandlerBackedMethodFacade : IIdentityMethodFacade
             .AddSingleton<IIdentityMethodAuditWriter>(Audit)
             .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
             .AddSingleton(typeof(ILogger<>), typeof(Logger<>))
+            // a provider that admits new users is judged against every e-mail domain rule target; these tests have none
+            .AddSingleton(NoEmailDomainGroupRules())
             .BuildServiceProvider();
+    }
+
+    private static IEmailDomainGroupRuleStore NoEmailDomainGroupRules()
+    {
+        var rules = Substitute.For<IEmailDomainGroupRuleStore>();
+        rules.GetAllAsync().Returns(Task.FromResult(Enumerable.Empty<RtEmailDomainGroupRule>()));
+        return rules;
     }
 
     public IServiceProvider Services { get; }

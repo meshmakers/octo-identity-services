@@ -59,6 +59,19 @@ public class ExternalGroupClaimSyncTests
     }
 
     [Fact]
+    public async Task ALowerCaseClaim_FindsItsGroup_AndAPrivilegedOneIsStillRefused()
+    {
+        // the lookup is by normalized name: a claim in any case reaches the group, so the role check must decide
+        var privileged = Group("TenantOwners", Role("TenantManagement", builtIn: true));
+        var custom = Group("Operators", Role("Plant operators", builtIn: false));
+
+        await SyncAsync("tenantowners", "operators");
+
+        await ShouldNotJoinAsync(privileged);
+        await ShouldJoinAsync(custom);
+    }
+
+    [Fact]
     public async Task AGroupThatGetsABuiltInRoleOnlyThroughANestedGroup_IsNotJoined()
     {
         var inner = Group("Inner", Role("UserManagement", builtIn: true));
@@ -95,6 +108,17 @@ public class ExternalGroupClaimSyncTests
 
         await ShouldNotJoinAsync(unreadable);
         await ShouldNotJoinAsync(failing);
+    }
+
+    [Fact]
+    public async Task AMemberGroupIdThatCannotBeParsed_RefusesTheGroup()
+    {
+        var outer = Group("Outer", Role("Plant operators", builtIn: false));
+        _children[outer.RtId] = ["not-an-object-id"];
+
+        await SyncAsync("Outer");
+
+        await ShouldNotJoinAsync(outer);
     }
 
     [Fact]

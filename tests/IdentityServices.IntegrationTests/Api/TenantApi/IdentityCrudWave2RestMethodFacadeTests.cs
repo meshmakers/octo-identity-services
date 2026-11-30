@@ -64,6 +64,15 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         if (_createdGroups.Count > 0 || _createdRoles.Count > 0)
         {
             using var scope = CreateScope();
+            // rules into the test's groups: a provider write judges every rule target, so none may reach the next test
+            var rules = scope.ServiceProvider.GetRequiredService<IEmailDomainGroupRuleStore>();
+            var created = _createdGroups.Select(g => g.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var rule in (await rules.GetAllAsync()).Where(r => r.TargetGroupRtId != null &&
+                         created.Contains(r.TargetGroupRtId.Trim())).ToList())
+            {
+                await rules.RemoveAsync(rule.RtId);
+            }
+
             var groups = scope.ServiceProvider.GetRequiredService<IGroupStore>();
             foreach (var groupId in _createdGroups)
             {
@@ -1170,6 +1179,97 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         methodRetarget.Error.Parameters.Should().Contain("reason", "role-not-held");
         (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByIdAsync(holderRule)))!
             .EmailDomainPattern.Should().Be(holderPattern, "a refused update changes nothing");
+    }
+
+    [Fact]
+    public async Task IdentityProvider_AdmittingNewUsers_WhileARuleTargetsAGroupWithABuiltInRoleTheCallerLacks_IsRefused()
+    {
+        // every new user of a self-registering provider also joins the target of each e-mail domain rule matching the
+        // (unverified) e-mail the provider sends, so a provider the caller controls must not reach a group they could
+        // not add a member to, even with no default group
+        var host = Host();
+        using var client = FacadeCaller.User(TenantManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var role = await NewBuiltInRoleAsync();
+        var group = (await NewGroupWithRolesAsync(role)).ToString();
+        await NewRuleAsync(group);
+        var restName = NewName("ar");
+        var methodName = NewName("ar");
+        var restDto = GoogleDto(restName, "s");
+        restDto.AllowSelfRegistration = true;
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("identityProviders"), (IdentityProviderDto)restDto, ct);
+        var method = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            new IdentityProviderCreateIdentityProviderParameters
+            {
+                Name = methodName, Enabled = true, AllowSelfRegistration = true, Description = "A provider",
+                ClientId = "attacker-client", ClientSecret = "s"
+            });
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await ProviderNamedAsync(restName)).Should().BeNull();
+        (await ProviderNamedAsync(methodName)).Should().BeNull();
+
+        // updating an existing provider so that it admits new users (pointing it at another client) is refused the same way
+        var existing = await NewProviderAsync();
+        var storedName = (await LoadAsync<RtGoogleIdentityProvider>(existing))!.Name;
+        var opened = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, existing.ToString(),
+            new IdentityProviderUpdateIdentityProviderParameters
+            {
+                Name = NewName("ar"), Enabled = true, AllowSelfRegistration = true, Description = "A provider",
+                ClientId = "attacker-client"
+            });
+        opened.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        var unchanged = (await LoadAsync<RtGoogleIdentityProvider>(existing))!;
+        unchanged.Name.Should().Be(storedName, "a refused update changes nothing");
+        unchanged.ClientId.Should().Be("google-client");
+
+        // a provider that admits nobody new adds nobody to the rule's group; a caller who holds the role may open it
+        (await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            GoogleParameters(NewName("ar"), "s"))).Success.Should().BeTrue();
+        var holder = await DispatchAsync(host, Admin(TenantManagement, role),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            new IdentityProviderCreateIdentityProviderParameters
+            {
+                Name = NewName("ar"), Enabled = true, AllowSelfRegistration = true, Description = "A provider",
+                ClientId = "google-client", ClientSecret = "s"
+            });
+        holder.Success.Should().BeTrue(holder.Error?.Code);
+    }
+
+    [Fact]
+    public async Task IdentityProvider_AdmittingNewUsers_WhileARuleTargetsAGroupTheCallerMayNotWrite_IsForbidden_DisabledPasses()
+    {
+        var target = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(target, RtDataPermissionDecision.NotPermitted));
+        await NewRuleAsync(target);
+        var openName = NewName("dp");
+        var disabledName = NewName("dp");
+
+        var open = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            new IdentityProviderCreateIdentityProviderParameters
+            {
+                Name = openName, Enabled = true, AllowSelfRegistration = true, Description = "A provider",
+                ClientId = "google-client", ClientSecret = "s"
+            });
+        // a disabled provider admits nobody, also with self-registration on
+        var disabled = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            new IdentityProviderCreateIdentityProviderParameters
+            {
+                Name = disabledName, Enabled = false, AllowSelfRegistration = true, Description = "A provider",
+                ClientId = "google-client", ClientSecret = "s"
+            });
+
+        open.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        open.Error.Parameters.Should().Contain("reason", "data-permission");
+        (await ProviderNamedAsync(openName)).Should().BeNull();
+        disabled.Success.Should().BeTrue(disabled.Error?.Code);
     }
 
     /// <summary>
