@@ -91,12 +91,21 @@ When a user logs in via Microsoft AD (LDAP), their AD group memberships are auto
 1. `MicrosoftAdAuthentication` reads the `memberOf` attribute directly from the LDAP user entry and extracts group CN names (e.g., `CN=FdaUsers,CN=Users,DC=...` → `FdaUsers`)
 2. Group names are added as `JwtClaimTypes.Role` claims on the external identity
 3. `LoginGroupAssignmentService.SyncExternalGroupClaimsAsync` (called on every login, for both new and existing users) matches each role claim against OctoMesh groups by normalized name (`FindByNameAsync`)
-4. If a matching OctoMesh group exists, the user is added as a `GroupMember` (if not already a member)
+4. If a matching OctoMesh group exists and its effective roles (its own and those of its nested member groups, cycle-safe,
+   up to 10 levels) contain **no platform role**, the user is added as a `GroupMember` (if not already a member). A group
+   carrying a platform role (a role of the `System.Identity.Bootstrap` seed such as `TenantManagement` or `UserManagement`,
+   e.g. `TenantOwners`) is skipped with a warning: the claims come from a provider an administrator configured, and no
+   claim may hand out platform roles. A role is matched by itself, by its `Name` and `NormalizedName` (ordinal) and by a
+   seed `rtId` whose well-known name was cleared. A role or nesting that cannot be read skips the group (fail closed). App
+   roles of installed blueprints (e.g. `EnergyCommunityManagement`) and custom roles still sync. The rule is
+   `IExternalClaimGroupRoleClassifier` (identity service: `PlatformRoleExternalClaimClassifier`; the persistence default
+   refuses every built-in role). The sync only adds memberships; it removes none.
 5. The user then inherits all roles assigned to that group via `GroupRoleResolver`, which appear in the JWT token
 
 **Prerequisites for AD group mapping:**
 - An OctoMesh **Group** must exist in the tenant with the **same name** as the AD group (e.g., `FdaUsers`)
-- That OctoMesh group must have **Roles** assigned via `AssignedRole` associations
+- That OctoMesh group must have **Roles** assigned via `AssignedRole` associations, none of them (directly or through a
+  nested group) a platform role; give platform roles by direct membership instead
 - The AD user must be a member of the AD group (`memberOf` attribute)
 
 **Error handling:** Group sync failures are logged but never block the login flow. Individual group assignment failures do not prevent other groups from being assigned.

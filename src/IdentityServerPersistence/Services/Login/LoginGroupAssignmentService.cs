@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Duende.IdentityModel;
 using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 
@@ -10,8 +11,13 @@ namespace IdentityServerPersistence.Services.Login;
 public class LoginGroupAssignmentService(
     IGroupStore groupStore,
     IEmailDomainGroupRuleStore emailDomainGroupRuleStore,
+    IRoleStore<RtRole> roleStore,
+    IExternalClaimGroupRoleClassifier claimRoleClassifier,
     ILogger<LoginGroupAssignmentService> logger) : ILoginGroupAssignmentService
 {
+    /// <summary>Nesting depth of member groups followed for the effective roles of a claimed group (as the role graph).</summary>
+    private const int MaxGroupDepth = 10;
+
     public async Task AssignGroupsAsync(RtUser user, RtIdentityProvider? provider)
     {
         var assignedGroupIds = new HashSet<string>();
@@ -76,7 +82,13 @@ public class LoginGroupAssignmentService(
             {
                 var normalizedName = groupName.ToUpperInvariant();
                 var group = await groupStore.FindByNameAsync(normalizedName);
-                if (group != null)
+                if (group != null && !await MayJoinThroughClaimAsync(group))
+                {
+                    logger.LogWarning(
+                        "External group claim '{GroupName}' names OctoMesh group '{OctoGroupName}' (RtId: {GroupRtId}), which carries a role an external claim may not grant; user '{UserName}' is not added",
+                        groupName, group.GroupName, group.RtId, user.UserName);
+                }
+                else if (group != null)
                 {
                     logger.LogInformation(
                         "Matched external group claim '{GroupName}' to OctoMesh group '{OctoGroupName}' (RtId: {GroupRtId})",
@@ -144,6 +156,62 @@ public class LoginGroupAssignmentService(
             logger.LogError(ex,
                 "External group claim sync failed for user '{UserName}'. Login will proceed without group synchronization.",
                 user.UserName);
+        }
+    }
+
+    /// <summary>
+    ///     A claim may add the user to <paramref name="group" /> only when its effective roles (its own and those of its nested
+    ///     member groups, cycle-safe, up to <see cref="MaxGroupDepth" />) contain no role the classifier refuses. A role that
+    ///     cannot be read, a lookup that fails or nesting deeper than the limit refuses the group (fail closed).
+    /// </summary>
+    private async Task<bool> MayJoinThroughClaimAsync(RtGroup group)
+    {
+        try
+        {
+            var visited = new HashSet<OctoObjectId>();
+            var pending = new Queue<(OctoObjectId Id, int Depth)>();
+            pending.Enqueue((group.RtId, 0));
+            while (pending.Count > 0)
+            {
+                var (groupId, depth) = pending.Dequeue();
+                if (!visited.Add(groupId))
+                {
+                    continue;
+                }
+
+                if (depth >= MaxGroupDepth)
+                {
+                    return false;
+                }
+
+                foreach (var roleId in await groupStore.GetRoleIdsAsync(groupId))
+                {
+                    var role = await roleStore.FindByIdAsync(roleId, CancellationToken.None);
+                    if (role == null || claimRoleClassifier.IsRefusedForClaims(role))
+                    {
+                        return false;
+                    }
+                }
+
+                foreach (var childId in await groupStore.GetMemberGroupIdsAsync(groupId))
+                {
+                    if (!OctoObjectId.TryParse(childId, out var child))
+                    {
+                        return false;
+                    }
+
+                    pending.Enqueue((child, depth + 1));
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Could not read the roles of group '{GroupRtId}' for the external group claim sync; the group is skipped",
+                group.RtId);
+            return false;
         }
     }
 

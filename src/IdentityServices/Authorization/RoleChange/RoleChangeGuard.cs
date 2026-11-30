@@ -111,7 +111,7 @@ public abstract record RoleGraphChange
     public sealed record MappingDeleted(string MappingId) : RoleGraphChange;
 
     /// <summary>
-    ///     AB#10121: users join the group automatically at their first login (the default group of an identity provider, the
+    ///     Users join the group automatically at their first login (the default group of an identity provider, the
     ///     target group of an e-mail domain rule). It grants the group's effective roles to members nobody knows yet, like a
     ///     <see cref="MemberAdded" /> of a user who is not the caller; it changes no existing member.
     /// </summary>

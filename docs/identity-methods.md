@@ -431,7 +431,7 @@ Handlers in `Methods/IdentityProviderCrudHandlers.cs`, `EmailDomainGroupRuleCrud
 | `Client.UpdateClient` | the same, all optional (omitted = unchanged; the REST facade passes an empty `allowedScopes` for a body without them, so REST still resets them to the octo defaults) | - | `CONCURRENT_CHANGE` | as create |
 | `Client.DeleteClient` | - | - | - | `TenantManagement`, `UserManagement` |
 
-**Automatic group assignments (AB#9361, AB#10121).** The default group of an identity provider and the target group of an
+**Automatic group assignments.** The default group of an identity provider and the target group of an
 e-mail domain rule add users at their first login (`LoginGroupAssignmentService`), so setting one changes that group's
 members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignmentRules.cs`:
 
@@ -446,6 +446,9 @@ members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignm
   (`METHOD_FORBIDDEN`).
 
 Nothing is stored on a refusal. Without an enforcing data policy every group is writable; the guard applies always.
+The effective roles of a group include those of its nested member groups, so a group that gets a built-in role only
+through a nested group is refused the same way. These rules cover the two configurations above only; the group sync from
+external role claims at login (`LoginGroupAssignmentService.SyncExternalGroupClaimsAsync`) is not guarded by them.
 
 - **Concrete provider type.** The provider methods are declared on the abstract `IdentityProvider`; the handlers read the concrete type from
   `IdentityMethodCall.RequestedCkTypeId` (set by both handler bases from `CkMethodRequest.CkTypeId`) through

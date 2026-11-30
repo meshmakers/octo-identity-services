@@ -20,7 +20,7 @@ internal static class EmailDomainGroupRuleMethodErrors
 
     /// <summary>
     ///     Validates the parameters (both required, as the REST DTO), checks the target group (<see cref="AutoGroupAssignmentRules" />:
-    ///     a rule adds users to it at their first login, AB#9361, AB#10121) and stores the rule (insert or replace).
+    ///     a rule adds users to it at their first login) and stores the rule (insert or replace).
     ///     <paramref name="storedTargetGroupRtId" /> is the target of the stored rule (<c>null</c> for a create). <c>null</c> on
     ///     success, else the failure; nothing is stored on a failure.
     /// </summary>
@@ -139,7 +139,7 @@ internal sealed class EmailDomainGroupRuleDeleteHandler(IServiceProvider service
         }
 
         call.Details[EmailDomainGroupRuleMethodErrors.PatternDetail] = rule.EmailDomainPattern;
-        // AB#9361: the group loses the users the rule would add, so the caller must be able to write it.
+        // The group loses the users the rule would add, so the caller must be able to write it.
         if (await AutoGroupAssignmentRules.CheckRemovalAsync(call, rule.TargetGroupRtId, cancellationToken)
                 .ConfigureAwait(false) is { } refused)
         {

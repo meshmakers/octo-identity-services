@@ -10,7 +10,7 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
 /// <summary>
 ///     The rules for a configuration that adds users to a group automatically at their first login: the default group of an
 ///     identity provider and the target group of an e-mail domain rule (<c>LoginGroupAssignmentService</c>). Configuring one is
-///     a deferred <c>Group.AddMember</c>, so it needs what a direct member change needs (AB#9361, AB#10121).
+///     a deferred <c>Group.AddMember</c>, so it needs what a direct member change needs.
 /// </summary>
 /// <remarks>
 ///     <para>

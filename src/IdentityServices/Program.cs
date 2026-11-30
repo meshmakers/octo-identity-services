@@ -117,6 +117,10 @@ try
     builder.Services.AddScoped<IRoleChangeGuard, RoleChangeGuard>(); // AB#7914
     // AB#8564: platform roles = the roles of the embedded System.Identity.Bootstrap seed; other built-in roles are app roles.
     builder.Services.AddSingleton<IPlatformRoleCatalog, BootstrapPlatformRoleCatalog>();
+    // External role claims never add a user to a group carrying a platform role (app and custom roles pass).
+    builder.Services.Replace(ServiceDescriptor
+        .Singleton<IdentityServerPersistence.Services.Login.IExternalClaimGroupRoleClassifier,
+            PlatformRoleExternalClaimClassifier>());
     builder.Services.AddScoped<IRoleChangeRefusals, RoleChangeRefusals>(); // AB#7927
     builder.Services.AddSingleton<IQrCodeService, QrCodeService>();
     builder.Services

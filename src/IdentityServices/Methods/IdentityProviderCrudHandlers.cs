@@ -287,7 +287,7 @@ internal static class IdentityProviderMethodSupport
         call.Details[IdentityProviderMethodErrors.ClientSecretSetDetail] =
             (!string.IsNullOrEmpty(configuration.ClientSecret)).ToString().ToLowerInvariant();
 
-        // AB#10121: users who register through the provider join its default group at their first login, so setting it is a
+        // Users who register through the provider join its default group at their first login, so setting it is a
         // deferred member change of that group (write data permission and the role change guard, AutoGroupAssignmentRules).
         if (await AutoGroupAssignmentRules.CheckAssignmentAsync(call, "defaultGroupRtId", configuration.DefaultGroupRtId,
                 existing?.DefaultGroupRtId, cancellationToken).ConfigureAwait(false) is { } refused)
@@ -455,7 +455,7 @@ internal sealed class IdentityProviderDeleteIdentityProviderHandler(IServiceProv
 
         call.Details[IdentityCrudErrors.NameBeforeDetail] = existing.Name ?? string.Empty;
         call.Details[IdentityProviderMethodErrors.ProviderTypeDetail] = providerType.Name;
-        // AB#10121: the default group loses the users the provider would add, so the caller must be able to write it.
+        // The default group loses the users the provider would add, so the caller must be able to write it.
         if (await AutoGroupAssignmentRules.CheckRemovalAsync(call, existing.DefaultGroupRtId, cancellationToken)
                 .ConfigureAwait(false) is { } refused)
         {
