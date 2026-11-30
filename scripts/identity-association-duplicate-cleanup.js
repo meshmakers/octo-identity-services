@@ -3,23 +3,29 @@
 // Run by identity-association-duplicate-cleanup.sh inside mongosh, twice: mode "plan" (reads only, prints the plan and
 // the full documents to back up) and, with --apply, mode "apply" (checks everything again, then deletes). Expects the
 // globals `conn` (readPreference=primary, writeConcern majority) and `PARAMS`:
-//   { systemDb, tenant, mode: "plan"|"apply", maxTimeMs, maxDelete,
+//   { systemDb, tenant, mode: "plan"|"apply", maxTimeMs, maxDelete, attrNullEqualsEmpty: true|false,
 //     groups: [{ o: originHex, r: roleId, t: targetHex, ids: [hex, ...] }],   (from the check's output)
 //     expectBackup: [base64, ...] }   (apply: every line of the local backup file, base64 of its canonical EJSON)
 //
 // Invariant: in the database of PARAMS.tenant, collection RtAssociation, it deletes a document only when
 //   (1) its _id is in the input group and the group's documents in the database are exactly the input _ids (no copy
 //       appeared or disappeared since the check),
-//   (2) the group still has at least two documents, all equal in every field but _id,
-//   (3) it is not the oldest document of the group (smallest ObjectId; that one is kept), and the kept document
-//       exists right before the delete,
+//   (2) the group still has at least two documents, all equal in every field but _id -- or, only with
+//       attrNullEqualsEmpty (--attributes-null-equals-empty), equal in every field but _id and `attributes`, where
+//       every copy has the field `attributes` and it is either null or an empty object (no keys), both occur, and
+//       nothing else differs (rule "null-equals-empty"; a non-empty `attributes`, a missing field or any other
+//       difference still refuses),
+//   (3) it is not the document the group keeps, and the kept document exists right before the delete: the oldest
+//       document of the group (smallest ObjectId) when all copies are identical, the oldest copy with
+//       `attributes: {}` (the current format) under rule "null-equals-empty",
 //   (4) apply only: it is in the backup the shell script wrote and read back, byte for byte (canonical EJSON), and
 //       the documents to delete are exactly the documents of the backup.
 // One violated condition anywhere refuses the whole run before the first delete. The delete filter names the _id and
 // the group's origin, role and target, so it cannot hit another document. It never touches another collection or
 // database. The only write call is the one delete call below; the shell script's guard refuses every other one.
 //
-// Output: "KEEP|DELETE<TAB>group<TAB>id<TAB>since" per document, "BACKUP<TAB>id<TAB><canonical EJSON>" per document
+// Output: "KEEP|DELETE<TAB>group<TAB>id<TAB>since<TAB>reason" per document (reason "identical" or
+// "null-equals-empty"), "BACKUP<TAB>id<TAB><canonical EJSON>" per document
 // to delete (plan), "REFUSE<TAB>reason" (nothing deleted), "DELETED<TAB>id", "ABORT<TAB>reason" (apply stopped after
 // some deletes), "RECHECK<TAB>group<TAB>remaining<TAB>kept present", then "END".
 
@@ -39,6 +45,14 @@ const canonJson = v => {
         .map(([k, x]) => JSON.stringify(k) + ":" + canonJson(x)).join(",") + "}";
 };
 const withoutId = d => canon(Object.fromEntries(Object.entries(d).filter(([k]) => k !== "_id")));
+const withoutIdAndAttributes = d => canon(Object.fromEntries(Object.entries(d).filter(([k]) => k !== "_id" && k !== "attributes")));
+// `attributes` of a copy as "null" or "empty" (field present, value null or an object without keys), else "other".
+// canon() keeps BSON types apart: a Date, ObjectId or array never serializes to "{}".
+const attributesKind = d => {
+    if (Object.keys(d).indexOf("attributes") < 0) return "other";
+    const c = canon(d.attributes);
+    return c === "null" ? "null" : c === "{}" ? "empty" : "other";
+};
 const sameSet = (a, b) => a.length === b.length && a.every(x => b.indexOf(x) >= 0) && b.every(x => a.indexOf(x) >= 0);
 
 // The tenant's database: the system tenant itself or its entry in the system database. Never a guess.
@@ -72,8 +86,25 @@ if (associations) {
         if (docs.length < 2) { refuse(label(g) + ": no longer duplicate (" + docs.length + " document(s))"); continue; }
         if (!sameSet(ids, g.ids)) { refuse(label(g) + ": stale input, database has " + ids.join(",") + ", input " + g.ids.join(",")); continue; }
         const first = withoutId(docs.slice(0, 1).pop());
-        if (docs.some(d => withoutId(d) !== first)) { refuse(label(g) + ": copies differ in more than _id"); continue; }
-        plan.push({ g: g, keep: docs.slice(0, 1).pop(), extra: docs.slice(1) });
+        if (docs.every(d => withoutId(d) === first)) {
+            plan.push({ g: g, keep: docs.slice(0, 1).pop(), extra: docs.slice(1), reason: "identical" });
+            continue;
+        }
+        // Opt-in rule: copies that differ only in attributes null vs {} are the same association (the reader returns
+        // an empty dictionary for null); keep the oldest {} copy, the format every write since AB#5148 stores.
+        if (PARAMS.attrNullEqualsEmpty === true) {
+            const rest = withoutIdAndAttributes(docs.slice(0, 1).pop());
+            const kinds = docs.map(attributesKind);
+            if (docs.every(d => withoutIdAndAttributes(d) === rest) && kinds.every(k => k === "null" || k === "empty") &&
+                kinds.indexOf("null") >= 0 && kinds.indexOf("empty") >= 0) {
+                const keep = docs.slice(kinds.indexOf("empty")).shift();
+                plan.push({ g: g, keep: keep, extra: docs.filter(d => d !== keep), reason: "null-equals-empty" });
+                continue;
+            }
+            refuse(label(g) + ": copies differ in more than _id and attributes null/{}");
+            continue;
+        }
+        refuse(label(g) + ": copies differ in more than _id");
     }
 }
 const toDelete = [];
@@ -96,8 +127,8 @@ if (refusals.length) {
 } else {
     out("DB", [PARAMS.tenant, dbName]);
     for (const p of plan) {
-        out("KEEP", [label(p.g), hex(p.keep._id), bornAt(p.keep._id)]);
-        p.extra.forEach(d => out("DELETE", [label(p.g), hex(d._id), bornAt(d._id)]));
+        out("KEEP", [label(p.g), hex(p.keep._id), bornAt(p.keep._id), p.reason]);
+        p.extra.forEach(d => out("DELETE", [label(p.g), hex(d._id), bornAt(d._id), p.reason]));
     }
     if (PARAMS.mode === "plan") {
         plan.forEach(p => p.extra.forEach(d => out("BACKUP", [hex(d._id), EJSON.stringify(d, { relaxed: false })])));

@@ -57,6 +57,17 @@ db.getSiblingDB("acme").getCollection("RtAssociation").insertMany([
     a("650000000000000000000c01", "660000000000000000000003"), a("660000000000000000000c02", "660000000000000000000003", { rtState: 1 }),
     a("650000000000000000000d01", "660000000000000000000004")]);
 db.getSiblingDB("clean").getCollection("RtAssociation").insertOne(a("650000000000000000000f01", "660000000000000000000001"));
+// Tenant attr (--attributes-null-equals-empty): E null/{}; I null/{}/{} (oldest {} is ...1202); F {}/{"a":1}.
+sys.getCollection("RtEntity_SystemTenant").insertOne(
+    { _id: ObjectId("640000000000000000000004"), ckTypeId: "System/Tenant", attributes: { tenantId: "attr", databaseName: "attr" } });
+db.getSiblingDB("attr").getCollection("RtAssociation").insertMany([
+    a("650000000000000000001e01", "660000000000000000000011", { attributes: null }),
+    a("660000000000000000001e02", "660000000000000000000011", { attributes: {} }),
+    a("650000000000000000001201", "660000000000000000000014", { attributes: null }),
+    a("660000000000000000001202", "660000000000000000000014", { attributes: {} }),
+    a("670000000000000000001203", "660000000000000000000014", { attributes: {} }),
+    a("650000000000000000001f01", "660000000000000000000012", { attributes: {} }),
+    a("660000000000000000001f02", "660000000000000000000012", { attributes: { a: 1 } })]);
 JS
 
 # kubectl shim: "get pods" names the container's pod, "exec -i <pod> -c <c> -- sh -c <runner>" runs the scripts' real
@@ -136,6 +147,36 @@ check "check --read-primary after cleanup: primary read; only the restored A and
     bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^acme	" "$2")" -eq 2 ] && ! grep -q 660000000000000000000002 "$2" && grep -q "readPreference=primary$" "$3"' _ "$RC" "$TMP/out" "$TMP/err"
 run identity-association-duplicate-check clean octosystem
 check "check of the clean tenants: exit 0" test "$RC" -eq 0
+
+# --attributes-null-equals-empty on a real server (AB#9803): BSON null vs an empty embedded document.
+run identity-association-duplicate-check attr
+cp "$TMP/out" "$TMP/attr.tsv"
+check "attr: check reports the three groups as differing in attributes" \
+    bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "	no:attributes$" "$2")" -eq 3 ]' _ "$RC" "$TMP/attr.tsv"
+grep -v -F 660000000000000000000012 "$TMP/attr.tsv" >"$TMP/attr-ok.tsv"
+grep -F 660000000000000000000012 "$TMP/attr.tsv" >"$TMP/attr-f.tsv"
+run identity-association-duplicate-cleanup --tenant attr --input "$TMP/attr-ok.tsv" --backup-dir "$TMP/bk" --apply
+check "attr: null vs {} without the option -> refused (exit 3), nothing deleted" \
+    bash -c '[ "$1" -eq 3 ] && [ "$(ids attr 660000000000000000000011)" = 650000000000000000001e01,660000000000000000001e02 ]' _ "$RC"
+run identity-association-duplicate-cleanup --tenant attr --input "$TMP/attr-f.tsv" --backup-dir "$TMP/bk" --apply --attributes-null-equals-empty
+check "attr: {} vs {a:1} with the option -> refused (exit 3), nothing deleted" \
+    bash -c '[ "$1" -eq 3 ] && [ "$(ids attr 660000000000000000000012)" = 650000000000000000001f01,660000000000000000001f02 ]' _ "$RC"
+run identity-association-duplicate-cleanup --tenant attr --input "$TMP/attr-ok.tsv" --backup-dir "$TMP/bk" --attributes-null-equals-empty
+check "attr: dry run with the option keeps the {} copies, reason null-equals-empty" \
+    bash -c '[ "$1" -eq 0 ] && grep -q "^KEEP	.*	660000000000000000001e02	.*	null-equals-empty$" "$2" && grep -q "^KEEP	.*	660000000000000000001202	.*	null-equals-empty$" "$2" && [ "$(grep -c "^DELETE	" "$2")" -eq 3 ]' _ "$RC" "$TMP/out"
+rm -f "$TMP"/bk/*
+run identity-association-duplicate-cleanup --tenant attr --input "$TMP/attr-ok.tsv" --backup-dir "$TMP/bk" --apply --attributes-null-equals-empty
+check "attr: apply keeps the {} copy (null vs {}) and the oldest {} copy (null/{}/{}), re-check clean" \
+    bash -c '[ "$1" -eq 0 ] && [ "$(ids attr 660000000000000000000011)" = 660000000000000000001e02 ] && [ "$(ids attr 660000000000000000000014)" = 660000000000000000001202 ] && [ "$(grep -c "^RECHECK	.*	1	yes$" "$2")" -eq 2 ]' _ "$RC" "$TMP/out"
+check "attr: the kept copies really hold attributes {} (BSON), backup holds the null copies with attributes null" \
+    bash -c '[ "$(msh <<JS | tr -d "\r"
+const c = connect("mongodb://localhost:27017/admin?directConnection=true").getSiblingDB("attr").getCollection("RtAssociation");
+print(c.countDocuments({ _id: { \$in: [ObjectId("660000000000000000001e02"), ObjectId("660000000000000000001202")] }, attributes: {} }));
+JS
+)" = 2 ] && [ "$(grep -c "\"attributes\":null" "$(ls "$1"/*.jsonl | head -1)")" -eq 2 ]' _ "$TMP/bk"
+run identity-association-duplicate-check --read-primary attr
+check "attr: check after cleanup: only the {} vs {a:1} group is left" \
+    bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^attr	" "$2")" -eq 1 ] && grep -q 660000000000000000000012 "$2"' _ "$RC" "$TMP/out"
 
 echo "$PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

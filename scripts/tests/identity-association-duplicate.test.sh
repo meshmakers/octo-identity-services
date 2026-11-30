@@ -68,13 +68,31 @@ assoc() { # assoc <id> <target> [rtState]
     printf '{"_id":{"$oid":"%s"},"associationRoleId":"%s","originCkTypeId":"System.Identity/Group","originRtId":{"$oid":"%s"},"targetCkTypeId":"System.Identity/Role","targetRtId":{"$oid":"%s"}%s}' \
         "$1" "$ROLE" "$G" "$2" "${3:+,\"rtState\":$3}"
 }
+# Tenant attr (AB#9803 --attributes-null-equals-empty): copies that differ in `attributes` (null, {}, non-empty, [] or
+# missing). E null/{}; F {}/{"a":1}; H null/{} plus rtState; I null/{}/{} (oldest {} is I2); J {}/null (the {} copy is
+# the oldest); K missing/{}; L null/[]; Z {}/{} (identical).
+E1=650000000000000000001e01; E2=660000000000000000001e02
+F1=650000000000000000001f01; F2=660000000000000000001f02
+H1=650000000000000000001101; H2=660000000000000000001102
+I1=650000000000000000001201; I2=660000000000000000001202; I3=670000000000000000001203
+J1=650000000000000000001301; J2=660000000000000000001302
+K1=650000000000000000001401; K2=660000000000000000001402
+L1=650000000000000000001501; L2=660000000000000000001502
+Z1=650000000000000000001601; Z2=660000000000000000001602
+TE=660000000000000000000011; TF=660000000000000000000012; TH=660000000000000000000013; TI=660000000000000000000014
+TJ=660000000000000000000015; TK=660000000000000000000016; TL=660000000000000000000017; TZ=660000000000000000000018
+assoc_a() { # assoc_a <id> <target> <attributes JSON | - for no field> [extra fields, starting with a comma]
+    printf '{"_id":{"$oid":"%s"},"associationRoleId":"%s","originCkTypeId":"System.Identity/Group","originRtId":{"$oid":"%s"},"targetCkTypeId":"System.Identity/Role","targetRtId":{"$oid":"%s"}%s%s}' \
+        "$1" "$ROLE" "$G" "$2" "$([ "$3" = - ] || printf ',"attributes":%s' "$3")" "${4:-}"
+}
 cat >"$TMP/fixture.json" <<EOF
 {
  "octosystem": {
   "RtEntity_SystemTenant": [
    {"_id":{"\$oid":"640000000000000000000001"},"attributes":{"tenantId":"acme","databaseName":"acme"}},
    {"_id":{"\$oid":"640000000000000000000002"},"attributes":{"tenantId":"clean"}},
-   {"_id":{"\$oid":"640000000000000000000003"},"attributes":{"tenantId":"gone","databaseName":"gone"}}
+   {"_id":{"\$oid":"640000000000000000000003"},"attributes":{"tenantId":"gone","databaseName":"gone"}},
+   {"_id":{"\$oid":"640000000000000000000004"},"attributes":{"tenantId":"attr","databaseName":"attr"}}
   ],
   "RtAssociation": [$(assoc 650000000000000000000e01 "$TA")]
  },
@@ -86,7 +104,19 @@ cat >"$TMP/fixture.json" <<EOF
    $(assoc 650000000000000000000d01 "$TD")
   ]
  },
- "clean": { "RtAssociation": [$(assoc 650000000000000000000f01 "$TA")] }
+ "clean": { "RtAssociation": [$(assoc 650000000000000000000f01 "$TA")] },
+ "attr": {
+  "RtAssociation": [
+   $(assoc_a "$E1" "$TE" null), $(assoc_a "$E2" "$TE" '{}'),
+   $(assoc_a "$F1" "$TF" '{}'), $(assoc_a "$F2" "$TF" '{"a":1}'),
+   $(assoc_a "$H1" "$TH" null), $(assoc_a "$H2" "$TH" '{}' ',"rtState":1'),
+   $(assoc_a "$I1" "$TI" null), $(assoc_a "$I3" "$TI" '{}'), $(assoc_a "$I2" "$TI" '{}'),
+   $(assoc_a "$J1" "$TJ" '{}'), $(assoc_a "$J2" "$TJ" null),
+   $(assoc_a "$K1" "$TK" -), $(assoc_a "$K2" "$TK" '{}'),
+   $(assoc_a "$L1" "$TL" null), $(assoc_a "$L2" "$TL" '[]'),
+   $(assoc_a "$Z1" "$TZ" '{}'), $(assoc_a "$Z2" "$TZ" '{}')
+  ]
+ }
 }
 EOF
 
@@ -361,6 +391,59 @@ check "abuse: code in an id -> exit 3 before kubectl" test "$RC" -eq 3 -a ! -s "
 { cat "$TMP/ab.tsv"; tail -1 "$TMP/ab.tsv"; } >"$TMP/twice.tsv"
 run "$CLEANUP" --tenant acme --input "$TMP/twice.tsv" --backup-dir "$BK"
 check "abuse: a group listed twice -> exit 3 before kubectl" test "$RC" -eq 3 -a ! -s "$FAKE_LOG"
+
+# --- 4. cleanup --attributes-null-equals-empty (AB#9803) --------------------------------------------------------------
+# Abuse cases first: without the option, and for every difference other than attributes null vs {}, nothing is deleted.
+row() { # row <target> <id>...: one input row of tenant attr, ids oldest first
+    local t="$1"; shift
+    printf 'attr\t%s\t%s\t%s\t%s\t%s\n' "$ROLE" "$G" "$t" "$#" "$(IFS=,; echo "$*")"
+}
+attr_unchanged() { cmp -s "$TMP/fixture.json" "$FAKE_DB"; }
+row "$TE" "$E1" "$E2" >"$TMP/attr-e.tsv"
+OPT=--attributes-null-equals-empty
+
+run "$CLEANUP" --tenant attr --input "$TMP/attr-e.tsv" --backup-dir "$BK" --apply
+check "abuse: attributes null vs {} WITHOUT the option -> refused as before (exit 3), nothing deleted" \
+    bash -c '[ "$1" -eq 3 ] && grep -q "copies differ in more than _id$" <<<"$2" && ! grep -q deleteOne <<<"$3" && cmp -s "$4" "$5"' \
+    _ "$RC" "$ERR" "$OPS" "$TMP/fixture.json" "$FAKE_DB"
+
+for case in "F|{} vs {\"a\":1}|$TF|$F1|$F2" "H|null vs {} plus rtState|$TH|$H1|$H2" "K|attributes missing vs {}|$TK|$K1|$K2" "L|null vs []|$TL|$L1|$L2"; do
+    IFS="|" read -r name what t id1 id2 <<<"$case"
+    row "$t" "$id1" "$id2" >"$TMP/attr-$name.tsv"
+    run "$CLEANUP" --tenant attr --input "$TMP/attr-$name.tsv" --backup-dir "$BK" --apply "$OPT"
+    check "abuse: $what WITH the option -> refused (exit 3), nothing deleted" \
+        bash -c '[ "$1" -eq 3 ] && grep -q "copies differ in more than _id and attributes null/{}" <<<"$2" && ! grep -q deleteOne <<<"$3" && cmp -s "$4" "$5"' \
+        _ "$RC" "$ERR" "$OPS" "$TMP/fixture.json" "$FAKE_DB"
+done
+
+# One refusing group refuses the whole run, also when the other groups qualify.
+{ cat "$TMP/attr-e.tsv"; cat "$TMP/attr-F.tsv"; } >"$TMP/attr-ef.tsv"
+run "$CLEANUP" --tenant attr --input "$TMP/attr-ef.tsv" --backup-dir "$BK" --apply "$OPT"
+check "abuse: a qualifying group next to a {} vs {\"a\":1} group -> whole run refused, nothing deleted" \
+    bash -c '[ "$1" -eq 3 ] && ! grep -q deleteOne <<<"$2" && cmp -s "$3" "$4"' _ "$RC" "$OPS" "$TMP/fixture.json" "$FAKE_DB"
+
+run "$CLEANUP" --tenant attr --input "$TMP/attr-e.tsv" --backup-dir "$BK" "$OPT"
+check "null-equals-empty dry run: keeps the {} copy (not the older null copy), reason column names the rule, nothing deleted" \
+    bash -c '[ "$1" -eq 0 ] && grep -q "^KEEP	.*	$3	.*	null-equals-empty$" <<<"$2" && grep -q "^DELETE	.*	$4	.*	null-equals-empty$" <<<"$2" && head -2 <<<"$2" | grep -q "^action	group	id	created	reason$" && ! grep -q deleteOne <<<"$5" && grep -q "Rule: --attributes-null-equals-empty" <<<"$6"' \
+    _ "$RC" "$OUT" "$E2" "$E1" "$OPS" "$ERR"
+
+{ row "$TE" "$E1" "$E2"; row "$TI" "$I1" "$I2" "$I3"; row "$TJ" "$J1" "$J2"; row "$TZ" "$Z1" "$Z2"; } >"$TMP/attr-ok.tsv"
+run "$CLEANUP" --tenant attr --input "$TMP/attr-ok.tsv" --backup-dir "$BK" --apply "$OPT"
+BACKUP_FILE="$(ls "$BK"/assoc-dup-backup-attr-*.jsonl 2>/dev/null | head -1)"
+check "null-equals-empty apply: exit 0, five deleted, re-check one remaining + kept present per group" \
+    bash -c '[ "$1" -eq 0 ] && [ "$(grep -c "^DELETED	" <<<"$2")" -eq 5 ] && [ "$(grep -c "^RECHECK	.*	1	yes$" <<<"$2")" -eq 4 ]' _ "$RC" "$OUT"
+check "null-equals-empty apply: null vs {} keeps the {} copy" test "$(ids_in_db attr "$TE")" = "$E2"
+check "null-equals-empty apply: null/{}/{} keeps the OLDEST {} copy" test "$(ids_in_db attr "$TI")" = "$I2"
+check "null-equals-empty apply: {} older than null keeps that {} copy" test "$(ids_in_db attr "$TJ")" = "$J1"
+check "null-equals-empty apply: an identical group next to it keeps its oldest copy, reason identical" \
+    bash -c '[ "$(ids_in_db attr "$1")" = "$2" ] && grep -q "^KEEP	.*	$2	.*	identical$" <<<"$3"' _ "$TZ" "$Z1" "$OUT"
+check "null-equals-empty apply: refused groups (F, H, K, L) untouched" \
+    bash -c '[ "$(ids_in_db attr "$1")" = "$2,$3" ] && [ "$(ids_in_db attr "$4")" = "$5,$6" ] && [ "$(ids_in_db attr "$7")" = "$8,$9" ]' \
+    _ "$TF" "$F1" "$F2" "$TH" "$H1" "$H2" "$TL" "$L1" "$L2"
+check "null-equals-empty apply: backup holds exactly the deleted documents, the null copies with attributes null" \
+    bash -c '[ "$(sed -n "s/^{\"_id\":{\"\$oid\":\"\([0-9a-f]*\)\"}.*/\1/p" "$1" | sort | paste -s -d, -)" = "$2,$3,$4,$5,$6" ] && grep "$3" "$1" | grep -q "\"attributes\":null"' \
+    _ "$BACKUP_FILE" "$I1" "$E1" "$J2" "$Z2" "$I3"
+rm -f "$BK"/*
 
 echo "$PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

@@ -8,7 +8,10 @@
 # Default is a dry run: it prints exactly which _ids it would keep and delete and changes nothing. --apply deletes:
 #   1. plan (read only): every group is read again from the database; the run is refused when a group no longer has
 #      more than one document, when its documents are not exactly the _ids of the input (stale input), when the copies
-#      differ in more than _id, or when the tenant or its database is not found;
+#      differ in more than _id, or when the tenant or its database is not found. Only with
+#      --attributes-null-equals-empty, copies that differ in nothing but `attributes` being null in some and an empty
+#      object {} in the others count as one association: the oldest {} copy is kept, the others are deleted (reason
+#      column "null-equals-empty"); any other difference still refuses;
 #   2. backup: the full canonical Extended JSON of every document to delete is written to a new local file
 #      (--backup-dir, mode 600, never overwritten) and read back; when it is incomplete nothing is deleted;
 #   3. apply: everything of step 1 is checked again, the documents to delete must equal the lines of the backup file
@@ -45,6 +48,10 @@ Keeps the oldest document of each duplicate association group of one tenant and 
   --tenant <id>           The one tenant to clean. Required. Only input rows of this tenant are used.
   --input <file>          Output of identity-association-duplicate-check.sh. Required.
   --apply                 Delete (after the backup). Without it: dry run.
+  --attributes-null-equals-empty
+                          Treat copies that differ ONLY in attributes null vs {} (empty, no keys) as identical; keep
+                          the oldest {} copy (current format) and delete the rest. Any other difference still
+                          refuses. Off by default.
   --backup-dir <dir>      Where the backup file is written (default: current directory).
   --max-delete <n>        Refuse when more documents would be deleted (default: 200).
   --max-time-ms <n>       maxTimeMS of every read (default: 30000).
@@ -85,6 +92,7 @@ cleanup_guard() {
 TENANT=""
 INPUT=""
 APPLY=false
+ATTR_NULL_EQUALS_EMPTY=false
 BACKUP_DIR="."
 MAX_DELETE=200
 MAX_TIME_MS=30000
@@ -96,6 +104,7 @@ while [ $# -gt 0 ]; do
         --tenant) [ $# -ge 2 ] || mongo_die "--tenant needs a value"; TENANT="$2"; shift 2 ;;
         --input) [ $# -ge 2 ] || mongo_die "--input needs a value"; INPUT="$2"; shift 2 ;;
         --apply) APPLY=true; shift ;;
+        --attributes-null-equals-empty) ATTR_NULL_EQUALS_EMPTY=true; shift ;;
         --backup-dir) [ $# -ge 2 ] || mongo_die "--backup-dir needs a value"; BACKUP_DIR="$2"; shift 2 ;;
         --max-delete) [ $# -ge 2 ] || mongo_die "--max-delete needs a value"; MAX_DELETE="$2"; shift 2 ;;
         --max-time-ms) [ $# -ge 2 ] || mongo_die "--max-time-ms needs a value"; MAX_TIME_MS="$2"; shift 2 ;;
@@ -163,8 +172,8 @@ done <"$INPUT"
 [ "$OTHER_ROWS" -eq 0 ] || echo "Note: $OTHER_ROWS input row(s) of other tenants ignored" >&2
 
 params() { # params <mode> <expect-delete-json>
-    printf 'const PARAMS = {"systemDb":"%s","tenant":"%s","mode":"%s","maxTimeMs":%s,"maxDelete":%s,"groups":[%s],"expectBackup":[%s]};' \
-        "$MONGO_SYSTEM_DB" "$TENANT" "$1" "$MAX_TIME_MS" "$MAX_DELETE" "$GROUPS_JSON" "$2"
+    printf 'const PARAMS = {"systemDb":"%s","tenant":"%s","mode":"%s","maxTimeMs":%s,"maxDelete":%s,"attrNullEqualsEmpty":%s,"groups":[%s],"expectBackup":[%s]};' \
+        "$MONGO_SYSTEM_DB" "$TENANT" "$1" "$MAX_TIME_MS" "$MAX_DELETE" "$ATTR_NULL_EQUALS_EMPTY" "$GROUPS_JSON" "$2"
 }
 cleanup_guard || mongo_die "guard refused the JavaScript -- not running anything"
 
@@ -172,6 +181,7 @@ mongo_setup assoc-dup-cleanup
 QUERY="readPreference=primary&w=majority&wtimeoutMS=30000"
 PLAN="$MONGO_WORK/plan.out"
 echo "Planning in $MONGO_CONTEXT ($MONGO_NAMESPACE/$MONGO_POD), tenant $TENANT, $NGROUPS group(s), read only ..." >&2
+[ "$ATTR_NULL_EQUALS_EMPTY" != true ] || echo "Rule: --attributes-null-equals-empty (attributes null vs {} count as identical; the oldest {} copy is kept)" >&2
 if ! mongo_run_js "$QUERY" "$(params plan '')" "$CLEANUP_JS" "$PLAN"; then
     mongo_show_error; MONGO_PW=""; mongo_die "plan failed -- nothing deleted"
 fi
@@ -183,7 +193,7 @@ if grep -q '^REFUSE	' "$PLAN"; then
 fi
 
 echo "# tenant $TENANT, database $(sed -n 's/^DB	[^	]*	//p' "$PLAN")"
-printf 'action\tgroup\tid\tcreated\n'
+printf 'action\tgroup\tid\tcreated\treason\n'
 grep -E '^(KEEP|DELETE)	' "$PLAN"
 sed -n 's/^DELETE	[^	]*	\([0-9a-f]*\)	.*/\1/p' "$PLAN" >"$MONGO_WORK/delete.ids"
 NDELETE="$(wc -l <"$MONGO_WORK/delete.ids" | tr -d ' ')"
@@ -234,5 +244,5 @@ if grep -q '^ABORT	' "$APPLY_OUT" || awk -F'\t' '$1 == "RECHECK" && ($3 != "1" |
     echo "Result: $NDELETED of $NDELETE deleted, re-check NOT clean (exit 2); backup $BACKUP" >&2
     exit 2
 fi
-echo "Result: $NDELETED document(s) deleted, every group has exactly its oldest document (exit 0); backup $BACKUP" >&2
+echo "Result: $NDELETED document(s) deleted, every group has exactly its kept document (exit 0); backup $BACKUP" >&2
 exit 0
