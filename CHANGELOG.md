@@ -5,6 +5,17 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10248 Fix (security): cross-tenant admin provisioning grants only the built-in roles the caller holds.
+  `ExternalTenantUserMapping.ProvisionAdmin-1`, `ProvisionAdminWithGroups-1` and `ProvisionCurrentUser-1` (REST
+  `POST adminProvisioning/{targetTenantId}`, `…/withGroups`, `…/provisionCurrentUser`) resolve every granted role in the
+  target tenant (mapped role ids, `TenantOwners` when they contain `TenantManagement`, the effective roles of the chosen
+  groups including nested groups, every role `ProvisionCurrentUser` gives on create or repair) and judge them with the
+  grant rule of the role change guard before any write (new `IRoleChangeGuard.EvaluateGrantOfRolesAsync`). A refusal is
+  `METHOD_FORBIDDEN` with `reason=role-not-held` (REST 403) and nothing is written. Before, a caller with only
+  `UserManagement` could give a mapping `TenantOwners` or make itself owner of a child tenant.
+  **Behaviour change:** a role id the target tenant does not know is now refused with `METHOD_VALIDATION_FAILED` on
+  `roleIds` (REST 400) instead of being stored. Callers that held only `TenantManagement` and `UserManagement` need every
+  built-in role they grant (a `TenantOwners` member has them).
 - AB#10233 Fix (security): creating or updating an explicit cross-tenant user mapping (`ExternalTenantUserMapping.CreateMapping`
   / `UpdateMapping` and the REST facades `POST` / `PUT externalTenantUserMappings`) also needs what adding a member to every
   group the mapped person's first login joins needs: the default group of each enabled Octo tenant provider for the

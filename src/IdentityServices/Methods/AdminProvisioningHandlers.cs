@@ -123,7 +123,8 @@ internal abstract class ExternalTenantUserMappingHandlerBase<TParameters, TResul
     protected AdminProvisioningService Provisioning => ActivatorUtilities.CreateInstance<AdminProvisioningService>(Services);
 
     /// <summary>The declared failure of a provisioning outcome, or <c>null</c> when it is a success.</summary>
-    protected static CkMethodFailure? FailureOf(AdminProvisioningOutcome outcome) => outcome.Status switch
+    protected static CkMethodFailure? FailureOf(IdentityMethodCall call, AdminProvisioningOutcome outcome) =>
+        outcome.Status switch
     {
         AdminProvisioningStatus.TenantNotFound => new CkMethodFailure(AdminProvisioningMethodErrors.TenantNotFound),
         AdminProvisioningStatus.SourceTenantNotAncestor =>
@@ -139,6 +140,10 @@ internal abstract class ExternalTenantUserMappingHandlerBase<TParameters, TResul
         AdminProvisioningStatus.MappingNotFound => new CkMethodFailure(AdminProvisioningMethodErrors.MappingNotFound),
         // AB#9903: no new error code (that would be a Major of System.Identity); REST answers 400.
         AdminProvisioningStatus.SourceUserNotFound => CrossTenantMethodSupport.ValidationFailed("sourceUserId"),
+        // AB#10248: the grant rule of the role change guard, judged in the target tenant (METHOD_FORBIDDEN, reason
+        // role-not-held); a role id the target does not know fails closed as a validation error (REST 400).
+        AdminProvisioningStatus.GrantRefused => call.Refuse(outcome.Decision!).Failure,
+        AdminProvisioningStatus.RoleIdUnknown => CrossTenantMethodSupport.ValidationFailed("roleIds"),
         _ => null
     };
 
@@ -174,7 +179,9 @@ internal abstract class ExternalTenantUserMappingHandlerBase<TParameters, TResul
 /// <remarks>
 ///     Before any write: the caller rule, the target-tenant rule (<c>tenant-out-of-scope</c>), the target tenant exists
 ///     (<c>TENANT_NOT_FOUND</c>), the source tenant is a registry ancestor of the target (<c>SOURCE_TENANT_NOT_ANCESTOR</c>)
-///     and no mapping exists for the source user (<c>MAPPING_ALREADY_EXISTS</c>, naming the existing one). Data access beyond
+///     and no mapping exists for the source user (<c>MAPPING_ALREADY_EXISTS</c>, naming the existing one); AB#10248: every
+///     role id names a role of the target (<c>METHOD_VALIDATION_FAILED</c> on <c>roleIds</c>) and the caller holds every
+///     built-in role the mapping gets there, <c>TenantOwners</c> included (<c>METHOD_FORBIDDEN</c>, <c>role-not-held</c>). Data access beyond
 ///     the call's tenant: the mapping, the <c>TenantOwners</c> membership and the identity provider in the target tenant,
 ///     written through the system context like the REST endpoint did; the target-tenant rule is the access rule for them.
 /// </remarks>
@@ -194,8 +201,9 @@ internal sealed class ExternalTenantUserMappingProvisionAdminHandler(IServicePro
 
         var outcome = await Provisioning.CreateAsync(parameters.TargetTenantId, parameters.SourceTenantId,
             parameters.SourceUserId, parameters.SourceUserName, parameters.RoleIds,
-            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false)).ConfigureAwait(false);
-        return FailureOf(outcome) is { } failure
+            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false), call.Caller,
+            cancellationToken).ConfigureAwait(false);
+        return FailureOf(call, outcome) is { } failure
             ? failure
             : new ExternalTenantUserMappingProvisionAdminResult
                 { Value = ToRecord(call, outcome.Mapping!, outcome.GroupNames ?? []) };
@@ -224,8 +232,9 @@ internal sealed class ExternalTenantUserMappingProvisionAdminWithGroupsHandler(I
 
         var outcome = await Provisioning.CreateWithGroupsAsync(parameters.TargetTenantId, parameters.SourceTenantId,
             parameters.SourceUserId, parameters.SourceUserName, parameters.GroupIds,
-            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false)).ConfigureAwait(false);
-        return FailureOf(outcome) is { } failure
+            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false), call.Caller,
+            cancellationToken).ConfigureAwait(false);
+        return FailureOf(call, outcome) is { } failure
             ? failure
             : new ExternalTenantUserMappingProvisionAdminWithGroupsResult
                 { Value = ToRecord(call, outcome.Mapping!, outcome.GroupNames ?? []) };
@@ -271,9 +280,9 @@ internal sealed class ExternalTenantUserMappingProvisionCurrentUserHandler(IServ
         }
 
         var (outcome, _) = await Provisioning.ProvisionCurrentUserAsync(parameters.TargetTenantId, userId, callerTenantId,
-            null, await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false),
+            null, await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false), call.Caller,
             cancellationToken).ConfigureAwait(false);
-        return FailureOf(outcome) is { } failure
+        return FailureOf(call, outcome) is { } failure
             ? failure
             : new ExternalTenantUserMappingProvisionCurrentUserResult
             {

@@ -545,6 +545,10 @@ Update and delete of `externalTenantUserMappings` stay REST (generic CRUD story 
   write; refused = `METHOD_FORBIDDEN`, `reason = tenant-out-of-scope`. Then: the target exists (`TENANT_NOT_FOUND`), the source tenant is a registry
   ancestor of the target (`SOURCE_TENANT_NOT_ANCESTOR`), the source tenant has a user with `sourceUserId` (else `METHOD_VALIDATION_FAILED`,
   `field` = `sourceUserId`, REST 400; AB#9903 - before, REST answered 201 and stored a mapping for nobody), no mapping exists for the source user (`MAPPING_ALREADY_EXISTS`, parameter `existingMappingId`).
+  AB#10248, still before any write: every role id names a role of the target (else `METHOD_VALIDATION_FAILED`, `field` = `roleIds`, REST 400; before,
+  an unknown id was stored), and the caller holds every built-in role the call grants in the target - the mapped roles, `TenantOwners` when they contain
+  `TenantManagement`, the effective roles of the chosen groups, everything `ProvisionCurrentUser` gives (else `METHOD_FORBIDDEN`, `reason` = `role-not-held`,
+  `roleNames`, REST 403; the grant rule of `docs/role-guards.md`).
   Data access beyond the call's tenant: the mapping, its `TenantOwners` / group membership and the `OctoTenantIdentityProvider` in the target tenant,
   written through the system context as before; the target-tenant rule is the access rule for them (no data permission of the target tenant is evaluated,
   as before).

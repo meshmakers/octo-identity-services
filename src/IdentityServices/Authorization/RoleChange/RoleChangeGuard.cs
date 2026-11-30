@@ -178,6 +178,15 @@ public interface IRoleChangeGuard
         CancellationToken cancellationToken = default, string? target = null);
 
     /// <summary>
+    ///     The grant rule of <see cref="EvaluateGrantAsync" /> for role entities the caller already resolved, e.g. in
+    ///     another tenant than the call's (AB#10248, cross-tenant admin provisioning): the roles are judged as given, by their
+    ///     <c>rtWellKnownName</c> and the platform role catalog, and never looked up again in the call's tenant, so a role
+    ///     the call's tenant does not know is still judged.
+    /// </summary>
+    Task<RoleChangeDecision> EvaluateGrantOfRolesAsync(RoleChangeCaller caller, IEnumerable<RtRole> addedRoles,
+        CancellationToken cancellationToken = default, string? target = null);
+
+    /// <summary>
     ///     Checks a change of the direct roles of a client (AB#8569), in the order of the user path: self-grant (a
     ///     client-credentials caller adds a role to its own client), then the grant rule of
     ///     <see cref="EvaluateGrantAsync" />. Removals are never judged.
@@ -254,6 +263,14 @@ internal sealed class RoleChangeGuard(
         return decision.IsAllowed ? LogAppRoleGrant(caller, decision, target ?? "unspecified") : decision;
     }
 
+    public Task<RoleChangeDecision> EvaluateGrantOfRolesAsync(RoleChangeCaller caller, IEnumerable<RtRole> addedRoles,
+        CancellationToken cancellationToken = default, string? target = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var decision = JudgeGrant(caller, addedRoles.Select(r => (r, r.Name ?? r.RtWellKnownName ?? r.RtId.ToString())));
+        return Task.FromResult(decision.IsAllowed ? LogAppRoleGrant(caller, decision, target ?? "unspecified") : decision);
+    }
+
     public async Task<RoleChangeDecision> EvaluateClientGrantAsync(RoleChangeCaller caller, RtClient target,
         IReadOnlyCollection<string> addedRoleNames, CancellationToken cancellationToken = default)
     {
@@ -276,15 +293,34 @@ internal sealed class RoleChangeGuard(
     private async Task<RoleChangeDecision> EvaluateGrantCoreAsync(RoleChangeCaller caller,
         IEnumerable<string> addedRoleNames, CancellationToken cancellationToken)
     {
-        var administersUsers = caller.Roles.Contains(CommonConstants.UserManagementRole, StringComparer.OrdinalIgnoreCase);
-        var refused = new List<string>();
-        var appRoles = new List<string>();
+        var roles = new List<(RtRole Role, string Name)>();
         foreach (var name in addedRoleNames)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var role = await roleManager.FindByNameAsync(name).ConfigureAwait(false);
-            // A role that does not exist is the caller's 404/ROLE_NOT_FOUND; a custom role has no well-known name.
-            if (role == null || string.IsNullOrEmpty(role.RtWellKnownName))
+            // A role that does not exist is the caller's 404/ROLE_NOT_FOUND.
+            if (role != null)
+            {
+                roles.Add((role, name));
+            }
+        }
+
+        return JudgeGrant(caller, roles);
+    }
+
+    /// <summary>
+    ///     The grant rule over resolved roles (<paramref name="roles" />: the role and the name to fall back on when it has
+    ///     none): a custom role (no <c>rtWellKnownName</c>) is free, a held one too, an app role is free for a holder of
+    ///     <c>UserManagement</c> (AB#8564), every other built-in role is refused.
+    /// </summary>
+    private RoleChangeDecision JudgeGrant(RoleChangeCaller caller, IEnumerable<(RtRole Role, string Name)> roles)
+    {
+        var administersUsers = caller.Roles.Contains(CommonConstants.UserManagementRole, StringComparer.OrdinalIgnoreCase);
+        var refused = new List<string>();
+        var appRoles = new List<string>();
+        foreach (var (role, name) in roles)
+        {
+            if (string.IsNullOrEmpty(role.RtWellKnownName))
             {
                 continue;
             }
