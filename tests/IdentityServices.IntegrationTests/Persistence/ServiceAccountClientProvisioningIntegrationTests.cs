@@ -495,11 +495,7 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
         var actorId = $"octo-ai-adapter-{Guid.NewGuid():N}";
         var otherId = $"octo-other-{Guid.NewGuid():N}";
         var actorDto = BuildActorClientDto(actorId);
-        if (variant == "agent-actor")
-        {
-            actorDto = actorDto with { AllowedScopes = ["octo_agent"] };
-        }
-        else if (variant == "public-actor")
+        if (variant == "public-actor")
         {
             // M3: a client without a secret is no confidential client and never an actor.
             actorDto = actorDto with { RequireClientSecret = false, ClientSecret = null };
@@ -509,6 +505,23 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
         {
             await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId)
             { Clients = [actorDto, BuildActorClientDto(otherId)] });
+            (await LoadClientAsync(actorId)).Should().NotBeNull("the actor exists, so only the rule under test refuses");
+        }
+
+        if (variant == "agent-actor")
+        {
+            // M3: an agent client never acts for another agent, even a confidential one with a secret. The bus path
+            // never creates such a client (a DTO with octo_agent is edges-only), so it is written directly.
+            var repo = _fixture.GetSystemContext().GetSystemTenantRepositoryAsAdmin();
+            using var session = await repo.GetSessionAsync();
+            session.StartTransaction();
+            var actor = (await LoadClientAsync(actorId))!;
+            actor.AllowedScopes = new AttributeStringValueList(["octo_agent"]);
+            await repo.ReplaceOneRtEntityByIdAsync(session, actor.RtId, actor, actor.RtVersion);
+            await session.CommitTransactionAsync();
+            var agentActor = (await LoadClientAsync(actorId))!;
+            agentActor.RequireClientSecret.Should().BeTrue();
+            agentActor.ClientSecrets.Should().NotBeNullOrEmpty();
         }
 
         var before = await CountMayActAsEdgesTowardsAsync(BuilderClientId);

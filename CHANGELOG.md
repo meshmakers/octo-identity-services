@@ -17,6 +17,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `IPlatformRoleCatalog` gains `IsPlatformRoleName` and `IsSeedReadable`; `IsPlatformRole` also counts a seed rtId whose
   well-known name was cleared.
 
+- AB#6062 Fix: a re-registration of a bus client keeps the operator's `AutoProvisionInChildTenants` and
+  `MirrorRoleNames` (before, the replace reset both).
 - AB#6062 New: edges-only identity data for agent clients (a `DistClientDto` asking for scope `octo_agent`, or naming an
   existing client with that scope, e.g. `system-ai-builder-agent`): it only adds the `MayActAs` edge from the AI
   service's client and never creates or changes the agent client; the allowed actor comes from identity's own
