@@ -179,7 +179,7 @@ internal sealed record IdentityProviderConfiguration(
         entity.Description = Description;
         entity.IsEnabled = Enabled ?? false;
         entity.AllowSelfRegistration = AllowSelfRegistration ?? true;
-        entity.DefaultGroupRtId = DefaultGroupRtId;
+        entity.DefaultGroupRtId = AutoGroupAssignmentRules.StoredGroupId(DefaultGroupRtId);
 
         if (!string.IsNullOrEmpty(ClientSecret))
         {
@@ -274,7 +274,8 @@ internal static class IdentityProviderMethodSupport
     ///     login schemes reload). <c>null</c> on success, else the declared failure; nothing is stored on a failure.
     /// </summary>
     public static async Task<CkMethodFailure?> StoreAsync(IdentityMethodCall call, Type providerType,
-        IdentityProviderConfiguration configuration, OctoObjectId rtId, RtIdentityProvider? existing)
+        IdentityProviderConfiguration configuration, OctoObjectId rtId, RtIdentityProvider? existing,
+        CancellationToken cancellationToken)
     {
         call.Details[IdentityProviderMethodErrors.ProviderTypeDetail] = providerType.Name;
         if (configuration.Validate(providerType, existing == null) is { } invalid)
@@ -285,6 +286,14 @@ internal static class IdentityProviderMethodSupport
         call.Details[IdentityCrudErrors.NameDetail] = configuration.Name!;
         call.Details[IdentityProviderMethodErrors.ClientSecretSetDetail] =
             (!string.IsNullOrEmpty(configuration.ClientSecret)).ToString().ToLowerInvariant();
+
+        // Users who register through the provider join its default group at their first login, so setting it is a
+        // deferred member change of that group (write data permission and the role change guard, AutoGroupAssignmentRules).
+        if (await AutoGroupAssignmentRules.CheckAssignmentAsync(call, "defaultGroupRtId", configuration.DefaultGroupRtId,
+                existing?.DefaultGroupRtId, cancellationToken).ConfigureAwait(false) is { } refused)
+        {
+            return refused;
+        }
 
         var store = call.Services.GetRequiredService<IOctoIdentityProviderStore>();
         if (providerType == typeof(RtOctoTenantIdentityProvider) &&
@@ -370,7 +379,7 @@ internal sealed class IdentityProviderCreateIdentityProviderHandler(IServiceProv
         var failure = await IdentityProviderMethodSupport.StoreAsync(call, providerType,
             new IdentityProviderConfiguration(p.Name, p.Enabled, p.Description, p.AllowSelfRegistration, p.DefaultGroupRtId,
                 p.ClientId, p.ClientSecret, p.TenantId, p.Authority, p.Host, p.Port, p.UseTls, p.UserBaseDn,
-                p.UserNameAttribute, p.ParentTenantId), rtId, null).ConfigureAwait(false);
+                p.UserNameAttribute, p.ParentTenantId), rtId, null, cancellationToken).ConfigureAwait(false);
         return failure != null
             ? CkMethodOutcome<IdentityProviderCreateIdentityProviderResult>.Fail(failure)
             : new IdentityProviderCreateIdentityProviderResult { Value = rtId.ToString() };
@@ -413,7 +422,7 @@ internal sealed class IdentityProviderUpdateIdentityProviderHandler(IServiceProv
                 // self-registration on. The REST facade always sends the DTO's value (its class default is true).
                 p.AllowSelfRegistration ?? existing.AllowSelfRegistration, p.DefaultGroupRtId,
                 p.ClientId, p.ClientSecret, p.TenantId, p.Authority, p.Host, p.Port, p.UseTls, p.UserBaseDn,
-                p.UserNameAttribute, p.ParentTenantId), targetRtId, existing).ConfigureAwait(false);
+                p.UserNameAttribute, p.ParentTenantId), targetRtId, existing, cancellationToken).ConfigureAwait(false);
         return failure != null ? CkMethodOutcome.Fail(failure) : CkMethodOutcome.Ok();
     }
 }
@@ -446,6 +455,13 @@ internal sealed class IdentityProviderDeleteIdentityProviderHandler(IServiceProv
 
         call.Details[IdentityCrudErrors.NameBeforeDetail] = existing.Name ?? string.Empty;
         call.Details[IdentityProviderMethodErrors.ProviderTypeDetail] = providerType.Name;
+        // The default group loses the users the provider would add, so the caller must be able to write it.
+        if (await AutoGroupAssignmentRules.CheckRemovalAsync(call, existing.DefaultGroupRtId, cancellationToken)
+                .ConfigureAwait(false) is { } refused)
+        {
+            return CkMethodOutcome.Fail(refused);
+        }
+
         await store.RemoveAsync(targetRtId).ConfigureAwait(false);
         await call.Services.GetRequiredService<IDistributionEventHubService>()
             .PublishAsync(new IdentityProviderUpdate(store.TenantId, Guid.NewGuid(), DateTime.Now)).ConfigureAwait(false);

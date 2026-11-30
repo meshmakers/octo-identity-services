@@ -109,6 +109,13 @@ public abstract record RoleGraphChange
 
     /// <summary>An external tenant user mapping is deleted.</summary>
     public sealed record MappingDeleted(string MappingId) : RoleGraphChange;
+
+    /// <summary>
+    ///     Users join the group automatically at their first login (the default group of an identity provider, the
+    ///     target group of an e-mail domain rule). It grants the group's effective roles to members nobody knows yet, like a
+    ///     <see cref="MemberAdded" /> of a user who is not the caller; it changes no existing member.
+    /// </summary>
+    public sealed record GroupAutoAssignment(string GroupId) : RoleGraphChange;
 }
 
 /// <summary>Answer of the guard: allowed, or the reason (and the refused role names).</summary>
@@ -353,6 +360,14 @@ internal sealed class RoleChangeGuard(
                 }
 
                 break;
+            case RoleGraphChange.GroupAutoAssignment unknown when !graph.Groups.ContainsKey(unknown.GroupId):
+                // Fail closed: a group the guard cannot see (deleted after the caller's existence check) could carry any
+                // role, and a group that later gets this rtId would receive users nobody judged.
+                return new RoleChangeDecision(RoleChangeReasons.RoleNotHeld, []);
+            case RoleGraphChange.GroupAutoAssignment auto:
+                // First logins only: the caller, an existing user or client, is never one of the users it adds.
+                granted.UnionWith(graph.EffectiveRoles(auto.GroupId));
+                break;
             case RoleGraphChange.MappingRoles mapping:
                 var old = mapping.MappingId != null && graph.Mappings.TryGetValue(mapping.MappingId, out var node)
                     ? node.Roles
@@ -403,6 +418,7 @@ internal sealed class RoleChangeGuard(
     {
         RoleGraphChange.GroupRoles roles => $"group {roles.GroupId}",
         RoleGraphChange.MemberAdded add => $"group {add.GroupId}, {add.Kind.ToString().ToLowerInvariant()} member {add.MemberId}",
+        RoleGraphChange.GroupAutoAssignment auto => $"group {auto.GroupId}, automatic assignment at first login",
         RoleGraphChange.MappingRoles { MappingId: not null } mapping => $"mapping {mapping.MappingId}",
         RoleGraphChange.MappingRoles mapping => $"new mapping {mapping.SourceTenantId}/{mapping.SourceUserName}",
         _ => change.GetType().Name

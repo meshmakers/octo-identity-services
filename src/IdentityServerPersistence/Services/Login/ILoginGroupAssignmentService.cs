@@ -18,8 +18,9 @@ public interface ILoginGroupAssignmentService
 
     /// <summary>
     /// Synchronizes external identity role claims (e.g., AD group names) with OctoMesh group memberships.
-    /// Matches role claims against existing OctoMesh groups by name and adds the user as a member.
-    /// Also removes the user from groups that no longer appear in the external claims.
+    /// Matches role claims against existing OctoMesh groups by name and adds the user as a member, but never to a group
+    /// whose effective roles (own and nested member groups) contain a role <see cref="IExternalClaimGroupRoleClassifier" />
+    /// refuses (in the identity service: a platform role). It only adds; it removes no membership.
     /// Called on every login to keep group memberships in sync with the external identity provider.
     /// </summary>
     Task SyncExternalGroupClaimsAsync(RtUser user, IReadOnlyList<Claim> externalClaims);
