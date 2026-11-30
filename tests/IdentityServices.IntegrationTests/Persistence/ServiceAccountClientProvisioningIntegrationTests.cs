@@ -669,6 +669,31 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
         reRegistered.MirrorRoleNames.Should().BeEquivalentTo(["DataModelManagement"]);
     }
 
+    [Fact]
+    public async Task ReRegistration_KeepsAnAdministratorsDisable()
+    {
+        // Services re-register their clients at every start (the AI service in every AI-enabled tenant). A client an
+        // administrator disabled stays disabled, so the agent exchange keeps refusing the tokens of that actor
+        // (RunScopedAgentTokenHttpTests.IX_ActorDisabledAfterTheDelegation_IsRefused); a new client starts enabled.
+        await ArrangeAsync();
+        var clientId = $"octo-disabled-{Guid.NewGuid():N}";
+        await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(clientId)] });
+        (await LoadClientAsync(clientId))!.Enabled.Should().BeTrue("a newly registered client starts enabled");
+        var repo = _fixture.GetSystemContext().GetSystemTenantRepositoryAsAdmin();
+        using (var session = await repo.GetSessionAsync())
+        {
+            session.StartTransaction();
+            var client = (await LoadClientAsync(clientId))!;
+            client.Enabled = false;
+            await repo.ReplaceOneRtEntityByIdAsync(session, client.RtId, client, client.RtVersion);
+            await session.CommitTransactionAsync();
+        }
+
+        await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(clientId)] });
+
+        (await LoadClientAsync(clientId))!.Enabled.Should().BeFalse("a re-registration never enables a disabled client");
+    }
+
     private string SystemTenantId => _fixture.GetSystemContext().TenantId;
 
     private static string NewClientId() => $"octo-pipeline-sa-{Guid.NewGuid():N}";

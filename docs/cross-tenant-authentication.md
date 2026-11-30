@@ -440,7 +440,9 @@ them over the bus):
 The actor has to exist in the run's tenant: the AI service registers its client in every tenant where AI is enabled
 (octo-ai-services `DefaultAiCreatorService.StartTenantAsync`, on EnableAi and at each start), never in other tenants.
 A re-registration of any client keeps a set `AutoProvisionInChildTenants` (the replace writes a fresh entity and used to
-drop it, so an operator's mirror flag vanished with the next registration).
+drop it, so an operator's mirror flag vanished with the next registration), and it never enables a client an
+administrator disabled: a disabled AI service client stays disabled across the AI service's restarts, and the agent
+exchange keeps refusing its run and confirm tokens; only an administrator enables it again.
 
 Tests: `ServiceAccountClientProvisioningIntegrationTests` (`EdgesOnly_*`, `ReRegistration_*`).
 

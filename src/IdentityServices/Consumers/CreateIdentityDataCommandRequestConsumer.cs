@@ -261,7 +261,10 @@ public class CreateIdentityDataCommandRequestConsumer(
 
         // A re-registration never drops the mirror settings an operator set (the replace below writes a fresh entity):
         // AutoProvisionInChildTenants and the mirror role allow-list MirrorRoleNames are kept, so the client's mirrors
-        // stay maintained with the roles they had.
+        // stay maintained with the roles they had. Nor does it turn a disabled client back on: services re-register
+        // their clients at every start, and a disable is how an administrator stops a client (the agent exchange
+        // refuses the tokens of a disabled actor); only an administrator enables it again.
+        rtClient.Enabled = existingClient?.Enabled ?? true;
         rtClient.AutoProvisionInChildTenants = existingClient?.AutoProvisionInChildTenants == true;
         if (existingClient != null)
         {
