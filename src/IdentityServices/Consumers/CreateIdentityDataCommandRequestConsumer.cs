@@ -174,7 +174,7 @@ public class CreateIdentityDataCommandRequestConsumer(
     }
 
     /// <summary>
-    ///     AB#6062: true when a <see cref="DistClientDto" /> is an <b>edges-only</b> request for an agent client: the
+    ///     True when a <see cref="DistClientDto" /> is an <b>edges-only</b> request for an agent client: the
     ///     request asks for the agent scope (<c>octo_agent</c>), or the client it names already exists with that scope. Agent
     ///     clients are owned by their blueprint (System.Ai.Builder seeds <c>system-ai-builder-agent</c>), so such a request
     ///     never creates, replaces or changes the client (name, description, scopes, grant types, secrets and roles stay the
@@ -257,9 +257,14 @@ public class CreateIdentityDataCommandRequestConsumer(
             rtClient.ClientSecrets = existingClient.ClientSecrets;
         }
 
-        // AB#6062: a re-registration never drops AutoProvisionInChildTenants an operator set (the replace below writes a
-        // fresh entity), so the client's mirrors stay maintained.
+        // A re-registration never drops the mirror settings an operator set (the replace below writes a fresh entity):
+        // AutoProvisionInChildTenants and the mirror role allow-list MirrorRoleNames are kept, so the client's mirrors
+        // stay maintained with the roles they had.
         rtClient.AutoProvisionInChildTenants = existingClient?.AutoProvisionInChildTenants == true;
+        if (existingClient != null)
+        {
+            rtClient.MirrorRoleNames = existingClient.MirrorRoleNames;
+        }
 
         OctoObjectId clientRtId;
         if (existingClient == null)
@@ -281,7 +286,7 @@ public class CreateIdentityDataCommandRequestConsumer(
     }
 
     /// <summary>
-    ///     AB#6062 edges-only mode for an agent client (<see cref="IsAgentClient" />): the AI service asks for the edge from
+    ///     Edges-only mode for an agent client (<see cref="IsAgentClient" />): the AI service asks for the edge from
     ///     its own client (the actor of the interactive runs) to the agent's client. Invariants: the client is never created,
     ///     replaced or changed; only one edge is added, from exactly one actor to exactly this client; the request may carry
     ///     nothing else (no roles, no secret); the actor must be the client identity's <b>own configuration</b> names

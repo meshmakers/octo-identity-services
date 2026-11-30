@@ -114,7 +114,7 @@ public class OctoIdentityServicesOptions
     public string? RefineryStudioUrl { get; set; }
 
     /// <summary>
-    ///     AB#6062: client id of the AI service's own confidential client (its <c>AiMcpAuth:ClientId</c>), the only client
+    ///     Client id of the AI service's own confidential client (its <c>AiMcpAuth:ClientId</c>), the only client
     ///     an edges-only identity-data request may name as the <c>MayActAs</c> actor of an agent client (scope
     ///     <c>octo_agent</c>). Read from identity's own configuration, never from the request. Default
     ///     <c>octo-ai-adapter</c>, the same default as MCP's <c>Mcp:AiServiceClientId</c>; empty refuses every edges-only

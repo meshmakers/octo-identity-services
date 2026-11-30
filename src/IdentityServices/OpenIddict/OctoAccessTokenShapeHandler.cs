@@ -103,7 +103,7 @@ public class OctoAccessTokenShapeHandler : IOpenIddictServerHandler<GenerateToke
         // A service-account token exchange issues a service token for the target tenant's shadow client, the
         // same shape as impersonation: client_id = the shadow client parked in sub, no sub, act = the source account. A
         // user exchange never carries act, so act tells the two apart.
-        // AB#5550: the agent exchange of a run-scoped delegated token issues a USER token (sub = the user, act = the
+        // The agent exchange of a run-scoped delegated token issues a USER token (sub = the user, act = the
         // agent, octo_run); it carries act too, so octo_run tells it apart (no service-account exchange issues it).
         // A confirm token (octo_proposal) is the same shape.
         var isRunDelegationExchange = descriptor != null &&

@@ -43,7 +43,7 @@ public static partial class AgentRunConstants
     public static bool IsWellFormed(string? value) =>
         !string.IsNullOrEmpty(value) && value.Length <= MaxRunIdLength && RunIdPattern().IsMatch(value);
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._:-]*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._:-]*\\z", RegexOptions.CultureInvariant)]
     private static partial Regex RunIdPattern();
 
     /// <summary>
@@ -71,6 +71,6 @@ public static partial class AgentRunConstants
     public static bool IsWellFormedProposal(string? value) =>
         !string.IsNullOrEmpty(value) && value.Length <= 129 && ProposalPattern().IsMatch(value);
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[0-9a-f]{64}\\z", RegexOptions.CultureInvariant)]
     private static partial Regex ProposalPattern();
 }

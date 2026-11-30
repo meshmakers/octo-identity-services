@@ -80,7 +80,7 @@ public class TokenEndpointController(
             return runRefusal;
         }
 
-        // AB#8480: octo_proposal (confirm token) only on on-behalf-of through an agent client, never with octo_run.
+        // octo_proposal (confirm token) only on on-behalf-of through an agent client, never with octo_run.
         var proposalRefusal = await RefuseProposalParameterAsync(request);
         if (proposalRefusal != null)
         {
@@ -252,7 +252,7 @@ public class TokenEndpointController(
     }
 
     /// <summary>
-    ///     AB#8480, the proposal-parameter rule: <c>octo_proposal</c> is accepted only on on-behalf-of through an agent
+    ///     The proposal-parameter rule: <c>octo_proposal</c> is accepted only on on-behalf-of through an agent
     ///     client (<c>requested_client_id</c> names an agent client other than the authenticated actor; the actor's
     ///     <c>MayActAs</c> edge is checked by <see cref="OnBehalfOfProcessor" />), never together with <c>octo_run</c>
     ///     (a run token never carries it), and only well-formed (<c>&lt;proposal id&gt;:&lt;sha256 hex&gt;</c>). Anything
@@ -563,7 +563,7 @@ public class TokenEndpointController(
     }
 
     /// <summary>
-    ///     AB#5550: the agent exchange of a run-scoped delegated agent token (invariant IX). The subject passed the claim
+    ///     The agent exchange of a run-scoped delegated agent token (invariant IX). The subject passed the claim
     ///     rules (<see cref="TenantExchangeProcessor.ReadRunDelegation" />); here the directory decides, at exchange time:
     ///     <list type="bullet">
     ///         <item>the client in <c>act</c> is an agent client of the tenant (allowed scopes contain <c>octo_agent</c>);</item>
@@ -581,7 +581,7 @@ public class TokenEndpointController(
     {
         var tenantId = outcome.TargetTenantId!;
         var userId = outcome.DelegatedUserSubjectId!;
-        // AB#8480: a confirm token names its proposal instead of a run; the log and audit name whichever it carries.
+        // A confirm token names its proposal instead of a run; the log and audit name whichever it carries.
         var runId = outcome.RunId ?? $"proposal {outcome.ProposalBinding}";
 
         async Task<IActionResult> RefuseAsync(string reason, string description)
@@ -723,7 +723,7 @@ public class TokenEndpointController(
             scopes = [AgentExchangeConstants.AgentScope];
         }
 
-        // AB#8480: a confirm token binds one proposal and its payload hash, carries only octo_agent and lives at most
+        // A confirm token binds one proposal and its payload hash, carries only octo_agent and lives at most
         // five minutes (RefuseProposalParameterAsync admitted octo_proposal only here and never with octo_run).
         if (proposalBinding != null)
         {

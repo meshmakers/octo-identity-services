@@ -353,7 +353,7 @@ Issued access token:
 No refresh token. A run token is never a subject of on-behalf-of again (last row above), and of the token exchange only
 in the one case below.
 
-**Agent exchange of a run-scoped delegated token** (AB#5550, invariant IX). MCP needs an `octo_api` token for the
+**Agent exchange of a run-scoped delegated token** (invariant IX). MCP needs an `octo_api` token for the
 downstream calls of an interactive run, so the agent exchange (presented only by `octo-mcpServices-agent-exchange`, in the
 subject's own tenant) also accepts a run-scoped delegated token. The claim rules (`TenantExchangeProcessor.ReadRunDelegation`):
 one well-formed `octo_run`, one flat `act` (no nested actor), a `client_id` (the actor) other than `act`, `amr=delegation`
@@ -378,7 +378,7 @@ Every other subject with a user and `octo_agent` (a plain user token, a nested o
 agent exchange is unchanged.
 
 Tests: `RunScopedAgentTokenHttpTests` (token endpoint, wire shape, every refusal; the `IX_*` tests cover the agent
-exchange of a delegated run token, abuse cases X1-X8 of AB#5550).
+exchange of a delegated run token, abuse cases X1-X8).
 
 ### Lifetime and lockout
 
@@ -405,7 +405,7 @@ client, with `octo_proposal=<proposal id>:<sha256 of the pinned call>` instead o
 
 Tests: `RunScopedAgentTokenHttpTests` (`M1_*`, `L3_*`, `P*_*`).
 
-### The AI service's `MayActAs` edge to the System Builder (edges-only, AB#6062)
+### The AI service's `MayActAs` edge to the System Builder (edges-only)
 
 The actor of every interactive run of the System Builder is the AI service's own client (`AiMcpAuth:ClientId`, the
 mirrored `octo-ai-adapter`), and the agent client `system-ai-builder-agent` belongs to the System.Ai.Builder blueprint.

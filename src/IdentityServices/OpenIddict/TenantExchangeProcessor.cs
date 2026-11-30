@@ -168,7 +168,7 @@ public class TenantExchangeProcessor(
                 TargetTenantId = tenantId };
 
         /// <summary>
-        ///     AB#5550: the subject was a run-scoped delegated agent token (on-behalf-of through the agent client
+        ///     The subject was a run-scoped delegated agent token (on-behalf-of through the agent client
         ///     <see cref="AgentClientId" /> by the actor <see cref="DelegationActorClientId" />, for the user
         ///     <see cref="DelegatedUserSubjectId" />, run <see cref="RunId" />). The token endpoint checks the directory
         ///     (agent client, MayActAs edge, user) and issues the downstream token on the user with the agent-and-user
@@ -330,10 +330,10 @@ public class TenantExchangeProcessor(
         // An agent token (scope octo_agent) is exchanged only by MCP's agent-exchange client, only in its own
         // tenant, and never through the service-account or user rules. The agent-exchange client exchanges
         // nothing else.
-        // AB#5550: a token bound to a run (octo_run) is a subject only of the agent exchange, and there only as a
+        // A token bound to a run (octo_run) is a subject only of the agent exchange, and there only as a
         // run-scoped agent token (scope octo_agent). Every other exchange of it - the downstream token of an agent
         // exchange, a token whose scope was swapped - would be a second hop that outlives the run (I4).
-        // AB#8480: the same holds for a confirm token (octo_proposal).
+        // The same holds for a confirm token (octo_proposal).
         var isRunSubject = claims.Any(c =>
             c.Type is AgentRunConstants.RunParameter or AgentRunConstants.ProposalParameter);
         if (isRunSubject && !HasScope(claims, AgentExchangeConstants.AgentScope))
@@ -624,18 +624,14 @@ public class TenantExchangeProcessor(
         RaiseExchangeFailureAsync(agentClientId, tenantId, tenantId, $"agent exchange: {reason}");
 
     /// <summary>
-    ///     True when the token carries <paramref name="scope" />, in either wire form: one claim per scope (the platform's
-    ///     access token shape) or one space-delimited claim.
-    /// </summary>
-    /// <summary>
-    ///     The shape of a run-scoped delegated agent token (AB#5550) as a subject of the agent exchange: an on-behalf-of
+    ///     The shape of a run-scoped delegated agent token as a subject of the agent exchange: an on-behalf-of
     ///     token through an agent client (<c>TokenEndpointController.HandleOnBehalfOfAsync</c>) carries <c>sub</c> = the
     ///     user, <c>client_id</c> = the actor, one flat <c>act</c> = the agent client, one well-formed <c>octo_run</c>,
     ///     <c>amr</c> = <see cref="DelegationConstants.AuthenticationMethod" /> and no scope but <c>octo_agent</c>.
     ///     <see cref="Refusal" /> names the first rule a subject breaks; the directory (agent client, MayActAs edge, user,
     ///     roles) is checked by the token endpoint.
     /// </summary>
-    /// <remarks>AB#8480: a confirm token has the same shape with one well-formed <c>octo_proposal</c> instead of the
+    /// <remarks>A confirm token has the same shape with one well-formed <c>octo_proposal</c> instead of the
     /// <c>octo_run</c>; a subject carrying both, or neither, is refused.</remarks>
     internal sealed record RunDelegationSubject(string? AgentClientId, string? ActorClientId, string? RunId,
         string? Refusal, string? ProposalBinding = null);
@@ -660,21 +656,18 @@ public class TenantExchangeProcessor(
         var scopes = claims.Where(c => c.Type == Claims.Scope)
             .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Distinct().ToList();
 
+        // The binding (exactly one well-formed octo_run, or exactly one well-formed octo_proposal) first; the shape
+        // rules below (act, actor, amr, scope) apply to both kinds of subject.
         string? refusal = null;
         if (runs.Count > 0 && proposals.Count > 0)
         {
             refusal = "both octo_run and octo_proposal";
         }
-        else if (proposals.Count > 0)
+        else if (proposals.Count > 0
+                     ? proposals.Count != 1 || !AgentRunConstants.IsWellFormedProposal(proposals[0])
+                     : runs.Count != 1 || !AgentRunConstants.IsWellFormed(runs[0]))
         {
-            if (proposals.Count != 1 || !AgentRunConstants.IsWellFormedProposal(proposals[0]))
-            {
-                refusal = "no single well-formed octo_proposal";
-            }
-        }
-        else if (runs.Count != 1 || !AgentRunConstants.IsWellFormed(runs[0]))
-        {
-            refusal = "no single well-formed octo_run";
+            refusal = proposals.Count > 0 ? "no single well-formed octo_proposal" : "no single well-formed octo_run";
         }
         else if (acts.Count != 1 || IsNestedAct(acts[0]))
         {
@@ -710,6 +703,10 @@ public class TenantExchangeProcessor(
             ? RaiseExchangeFailureAsync(subjectId, sourceTenantId, targetTenantId, reason)
             : RaiseFailureAsync(subjectId, sourceTenantId, targetTenantId, reason);
 
+    /// <summary>
+    ///     True when the token carries <paramref name="scope" />, in either wire form: one claim per scope (the platform's
+    ///     access token shape) or one space-delimited claim.
+    /// </summary>
     internal static bool HasScope(IEnumerable<Claim> claims, string scope) =>
         claims.Where(c => c.Type == Claims.Scope)
             .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))

@@ -392,7 +392,7 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
 
     // ---------- helpers ----------
 
-    // ---- AB#6062: edges-only mode for the blueprint-owned System Builder client --------------------------------
+    // ---- Edges-only mode for the blueprint-owned System Builder client --------------------------------
 
     private const string BuilderClientId = "system-ai-builder-agent";
 
@@ -599,10 +599,11 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
     }
 
     [Fact]
-    public async Task ReRegistration_KeepsTheAutoProvisionFlag()
+    public async Task ReRegistration_KeepsTheMirrorSettings()
     {
-        // AB#6062: the replace of a re-registration writes a fresh entity; it never drops AutoProvisionInChildTenants
-        // an operator set (SetClientAutoProvision), so the client's mirrors stay maintained.
+        // The replace of a re-registration writes a fresh entity; it never drops AutoProvisionInChildTenants
+        // (SetClientAutoProvision) or the mirror role allow-list MirrorRoleNames an operator set, so the client's
+        // mirrors stay maintained with the roles they had.
         await ArrangeAsync();
         var clientId = $"octo-flagged-{Guid.NewGuid():N}";
         await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(clientId)] });
@@ -612,13 +613,16 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
             session.StartTransaction();
             var client = (await LoadClientAsync(clientId))!;
             client.AutoProvisionInChildTenants = true;
+            client.MirrorRoleNames = new AttributeStringValueList(["DataModelManagement"]);
             await repo.ReplaceOneRtEntityByIdAsync(session, client.RtId, client, client.RtVersion);
             await session.CommitTransactionAsync();
         }
 
         await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(clientId)] });
 
-        (await LoadClientAsync(clientId))!.AutoProvisionInChildTenants.Should().BeTrue();
+        var reRegistered = (await LoadClientAsync(clientId))!;
+        reRegistered.AutoProvisionInChildTenants.Should().BeTrue();
+        reRegistered.MirrorRoleNames.Should().BeEquivalentTo(["DataModelManagement"]);
     }
 
     private string SystemTenantId => _fixture.GetSystemContext().TenantId;

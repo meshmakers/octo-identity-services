@@ -293,7 +293,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
 
         status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
         body["error"]!.GetValue<string>().Should().Be("unauthorized_client",
-            "a run-scoped delegated token is exchanged only by MCP's agent-exchange client (AB#5550)");
+            "a run-scoped delegated token is exchanged only by MCP's agent-exchange client");
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
@@ -483,7 +483,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
-    // ---------- IX (AB#5550): MCP's agent exchange of a run-scoped delegated token ----------
+    // ---------- IX: MCP's agent exchange of a run-scoped delegated token ----------
 
     [Fact]
     public async Task IX_RunToken_AgentExchange_IssuesAShortLivedApiTokenOfTheUser_WithTheIntersection()
@@ -769,7 +769,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         AssertRefused(status, body);
     }
 
-    // ---------- AB#8480: confirm tokens (octo_proposal) ----------
+    // ---------- Confirm tokens (octo_proposal) ----------
 
     private const string Proposal = "6751a0c2a9e3b1d4c5f60789:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
