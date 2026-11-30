@@ -317,8 +317,8 @@ access token carries it as the claim `octo_run` (access token only). MCP uses it
 
 **Where `octo_run` is accepted.** On exactly two requests; on every other request it is refused with `invalid_request`
 (audited as `Token Exchange Failure`, reason `octo_run on a request that issues no run-scoped agent token`), except an
-impersonation or on-behalf-of that names an agent client, which the agent-client rule refuses first with
-`unauthorized_client`:
+impersonation or on-behalf-of that names an agent client, or a request of an agent client by any grant type but
+client_credentials, which the agent-client rule refuses first with `unauthorized_client`:
 
 | Request | Token |
 |---|---|

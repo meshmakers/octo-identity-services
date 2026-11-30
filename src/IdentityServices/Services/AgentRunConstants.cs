@@ -20,7 +20,8 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Services;
 ///         </list>
 ///         Every other request carrying it (token exchange, refresh token, authorization code, device code,
 ///         impersonation, ...) is refused (<see cref="GrantMayCarryRun" />): with <c>invalid_request</c>, or with
-///         <c>unauthorized_client</c> when it names an agent client, which the agent-client rule refuses first. A token that
+///         <c>unauthorized_client</c> when it names an agent client or an agent client sends it by any grant type but
+///         client_credentials, which the agent-client rule refuses first. A token that
 ///         carries <c>octo_run</c> or <c>octo_proposal</c> is never accepted as an on-behalf-of <c>subject_token</c>; the
 ///         one exchange that accepts such a subject is MCP's agent exchange (client
 ///         <c>octo-mcpServices-agent-exchange</c>), whose 5-minute downstream token is never exchanged again.
