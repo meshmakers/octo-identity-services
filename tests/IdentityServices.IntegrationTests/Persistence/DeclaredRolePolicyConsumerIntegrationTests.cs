@@ -442,6 +442,7 @@ public class DeclaredRolePolicyConsumerIntegrationTests : IClassFixture<Identity
     {
         var consumer = new CreateIdentityDataCommandRequestConsumer(
             NullLogger<CreateIdentityDataCommandRequestConsumer>.Instance, _fixture.GetSystemContext(),
+            Microsoft.Extensions.Options.Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions()),
             TestDeclaredRolePolicy.Real);
         var context = new RecordingContext(request);
         await consumer.ConsumeAsync(context);

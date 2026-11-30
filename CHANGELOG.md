@@ -45,6 +45,40 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `IPlatformRoleCatalog` gains `IsPlatformRoleName` and `IsSeedReadable`; `IsPlatformRole` also counts a seed rtId whose
   well-known name was cleared.
 
+- AB#6062 Fix: a re-registration of a bus client keeps the operator's `AutoProvisionInChildTenants` and
+  `MirrorRoleNames` (before, the replace reset both), and it no longer enables a client an administrator disabled
+  (before, every re-registration, e.g. at each start of the registering service, wrote `Enabled = true`).
+- AB#6062 New: edges-only identity data for agent clients (a `DistClientDto` asking for scope `octo_agent`, or naming an
+  existing client with that scope, e.g. `system-ai-builder-agent`): it only adds the `MayActAs` edge from the AI
+  service's client and never creates or changes the agent client; the allowed actor comes from identity's own
+  configuration `Identity:AiServiceClientId` (default `octo-ai-adapter`) and must be an existing confidential, non-agent
+  client; any other shape is refused and logged. Whether the named client is an agent client is decided by the stored
+  client only: a request asking for `octo_agent` for an existing client without that scope is refused and adds no edge.
+  Docs: `docs/cross-tenant-authentication.md`, "The AI service's MayActAs edge to the System Builder".
+- AB#6062 Fix: MCP's agent exchange of a run or confirm token refuses the token once its actor (the subject's
+  `client_id`) is disabled or gone, not only when its `MayActAs` edge is removed. `octo_run` and `octo_proposal` stay
+  refused on every grant type but client_credentials/on-behalf-of (`octo_run`) and on-behalf-of (`octo_proposal`), now
+  one rule (`AgentRunConstants.GrantMayCarryRun`/`GrantMayCarryProposal`). Every on-behalf-of, also a plain one without
+  `octo_run`, refuses a locked-out user (documented).
+- AB#8480 New: confirm tokens. On-behalf-of through an agent client accepts `octo_proposal=<proposal id>:<sha256>`
+  instead of `octo_run` and issues a five-minute token on the user (`act` = the agent, roles = agent and user
+  intersected, scope `octo_agent` only, no refresh token); never together with `octo_run`, never on another request,
+  never a `subject_token` of on-behalf-of. MCP's agent exchange keeps the claim. Run tokens now live 15 minutes (set on
+  every run token, not the presenting client's lifetime), and on-behalf-of refuses a locked-out user. Docs:
+  `docs/cross-tenant-authentication.md`, "Confirm tokens".
+- AB#5550 New: MCP's agent exchange accepts a run-scoped delegated token (on-behalf-of through an agent client with
+  `octo_run`) and issues a five-minute `octo_api` token on the user: `act` = the agent client, `octo_run`, roles = agent
+  client ∩ user recomputed at the exchange, `amr=agent_exchange`, no refresh token. The actor must still hold the
+  `MayActAs` edge, the agent client must be an agent client of the tenant and the user must be able to sign in. A subject
+  carrying `octo_run` without `octo_agent` is refused by every token exchange (no second hop). Docs:
+  `docs/cross-tenant-authentication.md`, "Agent exchange of a run-scoped delegated token".
+- AB#8459 New: run-scoped agent tokens. The token request parameter `octo_run` names an agent run and is copied into
+  the access token. It is accepted only on `client_credentials` of an agent client and on on-behalf-of through an agent
+  client by an actor with a `MayActAs` edge; that delegation (refused before) now issues a token on the user with the
+  agent-and-user role intersection, `act` = the agent, `octo_run` and no scope but `octo_agent`. Every other request
+  with `octo_run`, a malformed or repeated value, a delegation through an agent without `octo_run` or with another
+  scope, and a run token presented as `subject_token` again are refused. Docs: `docs/cross-tenant-authentication.md`,
+  "Run-scoped agent tokens".
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh
   adapter's cross-tenant guard took the 400 for a refusal of the target, so a consolidation with `onRefused: Report`

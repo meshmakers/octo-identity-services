@@ -176,6 +176,7 @@ public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServic
     {
         var logger = new CapturingLogger<CreateIdentityDataCommandRequestConsumer>();
         var consumer = new CreateIdentityDataCommandRequestConsumer(logger, _fixture.GetSystemContext(),
+            Microsoft.Extensions.Options.Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions()),
             TestDeclaredRolePolicy.Real);
         var context = new RecordingContext(new CreateIdentityDataCommandRequest(tenantId)
         {
