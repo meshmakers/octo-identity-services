@@ -180,6 +180,55 @@ public class DeclaredRolePolicyTests
         _policy.Evaluate("UserManagement", [Role("UserManagement", "UserManagement")]).BlocksRemoval.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("UserManagement", "UserManagement")]
+    [InlineData("UserManagement", null)]
+    [InlineData("PolicyRenamed", "TenantManagement")]
+    public void EdgeTarget_ThatIsAPlatformRoleOutsideTheBaseline_IsARefusedPlatformRole(string name, string? wellKnownName)
+    {
+        _policy.IsRefusedPlatformRole(Role(name, wellKnownName)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void EdgeTarget_WithAPlatformNameOnlyAsLookupKey_IsARefusedPlatformRole()
+    {
+        var disguised = Role("PipelineHelper", null);
+        disguised.NormalizedName = "USERMANAGEMENT";
+
+        _policy.IsRefusedPlatformRole(disguised).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("CommunicationManagement", "CommunicationManagement")]
+    [InlineData("FileManagement", "FileManagement")]
+    [InlineData("AccountingManagement", "AccountingManagement")]
+    [InlineData("MyCustomRole", null)]
+    public void EdgeTarget_BaselineAppOrCustomRole_IsNotARefusedPlatformRole(string name, string? wellKnownName)
+    {
+        _policy.IsRefusedPlatformRole(Role(name, wellKnownName)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void EdgeTarget_HeldAppRole_WhoseLookupKeyALookAlikeShares_IsNotARefusedPlatformRole()
+    {
+        // The look-alike (Name UserManagement under the app role's lookup key) is judged on its own entity; the held app
+        // role's edge points at the app role itself.
+        var app = Role("AccountingManagement", "AccountingManagement");
+        var disguised = Role("UserManagement", null);
+        disguised.NormalizedName = "ACCOUNTINGMANAGEMENT";
+
+        _policy.IsRefusedPlatformRole(app).Should().BeFalse();
+        _policy.IsRefusedPlatformRole(disguised).Should().BeTrue();
+    }
+
+    [Fact]
+    public void EdgeTarget_WithAnUnreadableCatalog_IsNeverARefusedPlatformRole()
+    {
+        new DeclaredRolePolicy(new EmptyCatalog())
+            .IsRefusedPlatformRole(Role("UserManagement", "UserManagement")).Should().BeFalse(
+                "a broken seed must not take anything away");
+    }
+
     private static RtRole Role(string name, string? wellKnownName) => new()
     {
         RtId = OctoObjectId.GenerateNewId(),

@@ -82,6 +82,47 @@ public class DeclaredRolePolicyConsumerIntegrationTests : IClassFixture<Identity
     }
 
     [Fact]
+    public async Task B_EscalatedPlatformEdge_IsRemoved_EvenWhenTheDeclarationHasAnUnknownName()
+    {
+        // An unknown name blocks the removal of every other undeclared edge (seed pending), but not of an escalated
+        // platform role edge: it is judged on its own target role, which no declaration can grant on this path.
+        await ArrangeAsync();
+        var appRole = $"PolicyKept{Guid.NewGuid():N}";
+        var appId = await InsertRoleAsync(appRole, wellKnownName: appRole);
+        var clientId = NewClientId();
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, appRole]));
+        var tenantManagementId = await RoleIdAsync(TenantManagement);
+        await AddRoleEdgeAsync(clientId, tenantManagementId);
+        (await GetAssignedRoleIdsAsync(clientId)).Should().Contain([appId, tenantManagementId],
+            "precondition: the held app role and the escalated state the code before this rule produced");
+        var unknown = $"PolicyUnknown{Guid.NewGuid():N}";
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, TenantManagement, unknown]));
+
+        var held = await GetAssignedRoleIdsAsync(clientId);
+        held.Should().NotContain(tenantManagementId, "an escalated platform edge must not survive a pass with an unknown name");
+        held.Should().Contain(appId, "an unknown name still keeps every undeclared edge that is not a refused platform role");
+        (await GetAssignedRoleNamesAsync(clientId)).Should().Contain(
+            [CommunicationManagement, FileManagement, StreamDataReader], "the baseline is never removed");
+    }
+
+    [Fact]
+    public async Task B_EscalatedPlatformEdge_NotDeclaredAnyMore_IsRemoved_InAPassWithAnUnknownName()
+    {
+        await ArrangeAsync();
+        var clientId = NewClientId();
+        await ConsumeAsync(Request(clientId, [CommunicationManagement]));
+        var userManagementId = await RoleIdAsync(UserManagement, wellKnownOnly: true);
+        await AddRoleEdgeAsync(clientId, userManagementId);
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, $"PolicyUnknown{Guid.NewGuid():N}"]));
+
+        (await GetAssignedRoleIdsAsync(clientId)).Should().NotContain(userManagementId);
+        (await GetAssignedRoleNamesAsync(clientId)).Should().BeEquivalentTo(
+            [CommunicationManagement, FileManagement, StreamDataReader]);
+    }
+
+    [Fact]
     public async Task C_CustomRoleWithAPlatformName_NextToTheRealOne_IsRefusedWhicheverTheStoreReturnsFirst()
     {
         await ArrangeAsync();
@@ -389,7 +430,7 @@ public class DeclaredRolePolicyConsumerIntegrationTests : IClassFixture<Identity
                     AllowedCorsOrigins = [],
                     AllowedScopes = [CommonConstants.OctoApiFullAccess],
                     AllowOfflineAccess = false,
-                    ClientSecret = "plaintext-secret-10127",
+                    ClientSecret = "plaintext-secret-declared-role-policy",
                     RequireClientSecret = true,
                     AssignedRoleNames = assignedRoleNames
                 }

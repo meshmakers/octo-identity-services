@@ -17,7 +17,8 @@ public static class DeclaredRoleRefusalReasons
 
     /// <summary>
     ///     The declared name (not a platform name) resolves to more than one role entity, so which one to grant is not
-    ///     decidable. Nothing is granted and, as for an unknown name, the declarative sync removes nothing in this pass.
+    ///     decidable. Nothing is granted and, as for an unknown name, the declarative sync removes in this pass only the
+    ///     edges to refused platform roles (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />).
     /// </summary>
     public const string AmbiguousName = "ambiguous-name";
 }
@@ -27,7 +28,8 @@ public static class DeclaredRoleRefusalReasons
 /// <param name="Role">The role entity to grant when allowed.</param>
 /// <param name="BlocksRemoval">
 ///     <c>true</c> when the declaration could not be judged completely (an ambiguous name, or the platform role set could not
-///     be read): the declarative sync must not remove edges in this pass, as for an unknown role name.
+///     be read): the declarative sync must not remove edges in this pass, as for an unknown role name, except the edges to
+///     refused platform roles (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />).
 /// </param>
 public sealed record DeclaredRoleDecision(string? Reason, RtRole? Role, bool BlocksRemoval = false)
 {
@@ -60,7 +62,9 @@ public sealed record DeclaredRoleDecision(string? Reason, RtRole? Role, bool Blo
 ///     When the platform role set could not be read, every name outside the baseline is refused and the refusal blocks the
 ///     removal of existing edges, so a broken seed takes nothing away. A refusal over several roles of a name that is not
 ///     itself a refused platform name blocks the removal too, so a role that only shares the lookup key cannot take a
-///     legitimately held edge away.
+///     legitimately held edge away. Such a blocked pass still removes the account's edges to refused platform roles,
+///     judged on the edge's own target role (<see cref="IsRefusedPlatformRole" />), so an escalation from before this rule
+///     does not survive a declaration with an unknown or ambiguous name.
 ///     Extension point: an initiator field on <c>DistClientDto</c> (octo-common-services and the controller) would allow
 ///     the guard's "the caller holds it" exception; until then there is none.
 /// </remarks>
@@ -139,6 +143,27 @@ public sealed class DeclaredRolePolicy(IPlatformRoleCatalog platformRoles)
         return matches.Count == 1
             ? new DeclaredRoleDecision(null, matches[0])
             : new DeclaredRoleDecision(DeclaredRoleRefusalReasons.AmbiguousName, null, BlocksRemoval: true);
+    }
+
+    /// <summary>
+    ///     <c>true</c> when an existing edge to <paramref name="role" /> must go on the declarative sync of a pipeline service
+    ///     account even in a pass that removes nothing else (an unknown, ambiguous or look-alike name in the declaration):
+    ///     the role entity itself carries a platform role's name outside the baseline as its <c>Name</c> or
+    ///     <c>NormalizedName</c>, or it is a platform role entity that is not the baseline platform role of its own name.
+    ///     The edge's own target is judged, not a name lookup, so a role that only shares the lookup key of a held role
+    ///     never takes that held edge away. Always <c>false</c> when the platform role set could not be read.
+    /// </summary>
+    public bool IsRefusedPlatformRole(RtRole role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        if (!platformRoles.IsSeedReadable)
+        {
+            return false;
+        }
+
+        var byName = new[] { role.Name, role.NormalizedName }.Any(name =>
+            !string.IsNullOrEmpty(name) && !IsBaselineName(name) && platformRoles.IsPlatformRoleName(name));
+        return byName || (platformRoles.IsPlatformRole(role) && !IsBaselinePlatformRole(role));
     }
 
     /// <summary>Counts one refusal.</summary>

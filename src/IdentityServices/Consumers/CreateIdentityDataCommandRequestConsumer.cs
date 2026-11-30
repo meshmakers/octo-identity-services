@@ -395,7 +395,9 @@ public class CreateIdentityDataCommandRequestConsumer(
     ///     outside the pipeline baseline, by name or by entity, or an ambiguous name) is refused: logged, counted, not
     ///     written. A decided refusal counts as resolved but not declared, so the declarative sync removes an edge to it
     ///     that exists already; an ambiguous name, or an unreadable platform role set, blocks the removal like an unknown
-    ///     name.
+    ///     name. A pass whose removal is blocked (unknown, ambiguous or look-alike names) still removes the account's edges
+    ///     to refused platform roles, judged on each edge's own target role
+    ///     (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />); only an unreadable platform role set removes nothing.
     ///     </para>
     /// </summary>
     private async Task EnsureAssignedRolesAsync(IOctoSession session, ITenantRepository tenantRepository,
@@ -515,13 +517,19 @@ public class CreateIdentityDataCommandRequestConsumer(
         }
 
         var removedCount = 0;
-        if (isDeclarativeSync && allDeclaredRolesResolved)
+        if (isDeclarativeSync)
         {
-            // AB#5111: the declaration is complete and fully resolvable — edges outside it go. Skipped
-            // while any name is unresolvable (seed pending): removing the known-good edges because the
-            // seed has not landed would take a working service account down for a transient reason.
-            foreach (var association in currentAssociations.Items
-                         .Where(a => !declaredRoleIds.Contains(a.TargetRtId.ToString())))
+            // AB#5111: the declaration is complete and fully resolvable — edges outside it go. While any name is
+            // unresolvable (seed pending) or undecided, only the edges to refused platform roles go: removing the
+            // known-good edges because the seed has not landed would take a working service account down for a transient
+            // reason, but an escalated platform role edge must not survive the pass (no declaration can grant it here).
+            var undeclared = currentAssociations.Items
+                .Where(a => !declaredRoleIds.Contains(a.TargetRtId.ToString()))
+                .ToList();
+            var toRemove = allDeclaredRolesResolved
+                ? undeclared
+                : await RefusedPlatformRoleEdgesAsync(session, tenantRepository, undeclared);
+            foreach (var association in toRemove)
             {
                 removedCount++;
                 updates.Add(AssociationUpdateInfo.CreateDelete(
@@ -548,6 +556,30 @@ public class CreateIdentityDataCommandRequestConsumer(
         logger.LogInformation(
             "Synced roles of client '{ClientId}' in tenant '{TenantId}': {AddedCount} added, {RemovedCount} removed",
             distClientDto.ClientId, tenantRepository.TenantId, updates.Count - removedCount, removedCount);
+    }
+
+    /// <summary>
+    ///     Of <paramref name="associations" />, the edges whose own target role is a refused platform role
+    ///     (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />). The target entity is judged, never a name lookup, so a
+    ///     role that only shares the lookup key of a held role cannot take that edge away; nothing when the platform role set
+    ///     could not be read.
+    /// </summary>
+    private async Task<IReadOnlyList<RtAssociation>> RefusedPlatformRoleEdgesAsync(IOctoSession session,
+        ITenantRepository tenantRepository, IReadOnlyList<RtAssociation> associations)
+    {
+        if (associations.Count == 0)
+        {
+            return [];
+        }
+
+        var targetIds = associations.Select(a => a.TargetRtId).Distinct().ToList();
+        var roles = await tenantRepository.GetRtEntitiesByIdAsync<RtRole>(session, targetIds,
+            RtEntityQueryOptions.Create());
+        var refusedIds = roles.Items
+            .Where(declaredRolePolicy.IsRefusedPlatformRole)
+            .Select(role => role.RtId.ToString())
+            .ToHashSet();
+        return associations.Where(a => refusedIds.Contains(a.TargetRtId.ToString())).ToList();
     }
 
     /// <summary>

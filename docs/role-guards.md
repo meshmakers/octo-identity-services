@@ -240,15 +240,21 @@ name of every client, prefixed or not, and for every baseline role it grants a p
 3. **Baseline:** `CommunicationManagement` (the controller's default declaration), `StreamDataReader` and `FileManagement` pass; with several
    roles of that name the baseline platform role itself (name and `rtWellKnownName` equal) is granted.
 4. **Everything else** (app roles of blueprints, custom roles) passes when the name resolves to exactly one role. Several roles of a
-   non-platform name are `ambiguous-name`: nothing is granted and, as for an unknown name, the declarative sync removes no edge in this pass.
+   non-platform name are `ambiguous-name`: nothing is granted and, as for an unknown name, the declarative sync removes no edge in this pass
+   except the edges to refused platform roles (below).
 
 A refused role is not written, is logged as a warning (client id, tenant, role name, reason) and counted in
 `identity.service_account.declared_role.refused` (meter `Meshmakers.Octo.Identity`, label `reason` = `platform-role` | `ambiguous-name`; never a
 tenant, client id or role name). A refused platform role counts as decided, so the declarative sync of an `octo-pipeline-sa-` account removes an
 edge to it that an earlier reconcile wrote; an additive client (custom client id) keeps edges it already has. A refusal over several roles of a
 name that is not itself a refused platform name (a look-alike sharing the lookup key of an app or baseline role) grants nothing and removes
-nothing in that pass, so the look-alike cannot take a legitimately held edge away. When the Bootstrap seed cannot be read
-(`IPlatformRoleCatalog.IsSeedReadable` is false), every name outside the baseline is refused and the refusal removes nothing.
+nothing in that pass, so the look-alike cannot take a legitimately held edge away. Such a pass (an unknown, ambiguous or look-alike name in
+the declaration) still removes the account's edges to refused platform roles: each existing edge outside the declaration is judged on its own
+target role (`DeclaredRolePolicy.IsRefusedPlatformRole`: a platform role's name outside the baseline as `Name` or `NormalizedName`, or a
+platform entity other than the baseline platform role of its own name), never through a name lookup, so a look-alike sharing the lookup key of
+a held role cannot take that edge away, and an escalation from before this rule does not survive a declaration with an unknown name. When the
+Bootstrap seed cannot be read (`IPlatformRoleCatalog.IsSeedReadable` is false), every name outside the baseline is refused and the pass removes
+nothing.
 
 The declarations shipped by today's blueprints stay allowed (regression tests): an accounting blueprint's
 `[AccountingManagement, FileManagement, AccountingPipelineReader]`, the pipeline service account default `[CommunicationManagement]`, and the
@@ -261,5 +267,5 @@ the guard's exception for a declaring principal that holds the role. **Not cover
 **Tests:** `Authorization/DeclaredRolePolicyTests` (unit: baseline, platform name by name in both store orders, a platform `Name` under another
 `NormalizedName`, renamed platform entity, app and custom roles, ambiguous name, unreadable catalog), `Persistence/DeclaredRolePolicyConsumerIntegrationTests`
 (consumer on real MongoDB: one test per abuse case, renamed entity, mismatched name and lookup key for a declared and for a baseline role,
-a held app role next to a platform-named look-alike, ambiguous name, the shipped declarations with a second pass that removes no edge), `Infrastructure/PlatformRoleCatalogSeedTests` (a seed rtId
+a held app role next to a platform-named look-alike, an escalated platform edge removed in a pass with an unknown name, ambiguous name, the shipped declarations with a second pass that removes no edge), `Infrastructure/PlatformRoleCatalogSeedTests` (a seed rtId
 without its well-known name is still a platform role).
