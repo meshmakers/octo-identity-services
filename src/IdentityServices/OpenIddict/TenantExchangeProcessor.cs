@@ -179,16 +179,19 @@ public class TenantExchangeProcessor(
         /// <summary>The actor (<c>client_id</c> of the subject token) that delegated through the agent client.</summary>
         public string? DelegationActorClientId { get; init; }
 
-        /// <summary>The run id (<c>octo_run</c>) of a run-scoped delegated subject.</summary>
+        /// <summary>The run id (<c>octo_run</c>) of a run-scoped delegated subject; null for a confirm token.</summary>
         public string? RunId { get; init; }
 
+        /// <summary>The proposal binding (<c>octo_proposal</c>) of a confirm token; null for a run-scoped subject.</summary>
+        public string? ProposalBinding { get; init; }
+
         public static ExchangeOutcome SucceededForRunDelegation(string agentClientId, string actorClientId,
-            string userSubjectId, string runId, string tenantId) =>
+            string userSubjectId, string? runId, string tenantId, string? proposalBinding = null) =>
             new()
             {
                 AgentClientId = agentClientId, SourceClientId = agentClientId, SourceTenantId = tenantId,
                 TargetTenantId = tenantId, DelegatedUserSubjectId = userSubjectId,
-                DelegationActorClientId = actorClientId, RunId = runId
+                DelegationActorClientId = actorClientId, RunId = runId, ProposalBinding = proposalBinding
             };
 
         public static ExchangeOutcome SucceededForServiceAccount(RtClient shadowClient, IReadOnlySet<string> roleNames,
@@ -330,10 +333,12 @@ public class TenantExchangeProcessor(
         // AB#5550: a token bound to a run (octo_run) is a subject only of the agent exchange, and there only as a
         // run-scoped agent token (scope octo_agent). Every other exchange of it - the downstream token of an agent
         // exchange, a token whose scope was swapped - would be a second hop that outlives the run (I4).
-        var isRunSubject = claims.Any(c => c.Type == AgentRunConstants.RunParameter);
+        // AB#8480: the same holds for a confirm token (octo_proposal).
+        var isRunSubject = claims.Any(c =>
+            c.Type is AgentRunConstants.RunParameter or AgentRunConstants.ProposalParameter);
         if (isRunSubject && !HasScope(claims, AgentExchangeConstants.AgentScope))
         {
-            const string runReason = "subject token carries octo_run but is no agent token (second hop)";
+            const string runReason = "subject token carries octo_run or octo_proposal but is no agent token (second hop)";
             logger.LogWarning("Token exchange rejected: subject '{SubjectId}' of tenant '{SourceTenantId}': {Reason}",
                 subjectId, sourceTenantId, runReason);
             await RaiseExchangeOrUserFailureAsync(isServiceAccountSubject, subjectId, sourceTenantId, targetTenantId,
@@ -353,11 +358,12 @@ public class TenantExchangeProcessor(
         if (runDelegation is { Refusal: null })
         {
             logger.LogInformation(
-                "Token exchange: run-scoped delegated agent token of user '{UserSubjectId}' through agent client '{AgentClientId}' (actor '{ActorClientId}', run '{RunId}') of tenant '{TenantId}' passed the agent rules; the directory checks follow",
+                "Token exchange: run-scoped delegated agent token of user '{UserSubjectId}' through agent client '{AgentClientId}' (actor '{ActorClientId}', run '{RunId}', proposal '{ProposalBinding}') of tenant '{TenantId}' passed the agent rules; the directory checks follow",
                 sourceUserId, runDelegation.AgentClientId, runDelegation.ActorClientId, runDelegation.RunId,
-                sourceTenantId);
+                runDelegation.ProposalBinding, sourceTenantId);
             return ExchangeOutcome.SucceededForRunDelegation(runDelegation.AgentClientId!,
-                runDelegation.ActorClientId!, sourceUserId!, runDelegation.RunId!, sourceTenantId);
+                runDelegation.ActorClientId!, sourceUserId!, runDelegation.RunId, sourceTenantId,
+                runDelegation.ProposalBinding);
         }
 
         if (HasScope(claims, AgentExchangeConstants.AgentScope))
@@ -629,8 +635,10 @@ public class TenantExchangeProcessor(
     ///     <see cref="Refusal" /> names the first rule a subject breaks; the directory (agent client, MayActAs edge, user,
     ///     roles) is checked by the token endpoint.
     /// </summary>
+    /// <remarks>AB#8480: a confirm token has the same shape with one well-formed <c>octo_proposal</c> instead of the
+    /// <c>octo_run</c>; a subject carrying both, or neither, is refused.</remarks>
     internal sealed record RunDelegationSubject(string? AgentClientId, string? ActorClientId, string? RunId,
-        string? Refusal);
+        string? Refusal, string? ProposalBinding = null);
 
     /// <summary>
     ///     Reads a user-subject agent token as a run-scoped delegated subject; <c>null</c> for a client token or a token
@@ -645,6 +653,7 @@ public class TenantExchangeProcessor(
         }
 
         var runs = claims.Where(c => c.Type == AgentRunConstants.RunParameter).Select(c => c.Value).ToList();
+        var proposals = claims.Where(c => c.Type == AgentRunConstants.ProposalParameter).Select(c => c.Value).ToList();
         var acts = claims.Where(c => c.Type == DelegationConstants.ActClaimType).ToList();
         var actor = claims.FirstOrDefault(c => c.Type == Claims.ClientId)?.Value;
         var amr = claims.Where(c => c.Type == Claims.AuthenticationMethodReference).Select(c => c.Value).ToList();
@@ -652,7 +661,18 @@ public class TenantExchangeProcessor(
             .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Distinct().ToList();
 
         string? refusal = null;
-        if (runs.Count != 1 || !AgentRunConstants.IsWellFormed(runs[0]))
+        if (runs.Count > 0 && proposals.Count > 0)
+        {
+            refusal = "both octo_run and octo_proposal";
+        }
+        else if (proposals.Count > 0)
+        {
+            if (proposals.Count != 1 || !AgentRunConstants.IsWellFormedProposal(proposals[0]))
+            {
+                refusal = "no single well-formed octo_proposal";
+            }
+        }
+        else if (runs.Count != 1 || !AgentRunConstants.IsWellFormed(runs[0]))
         {
             refusal = "no single well-formed octo_run";
         }
@@ -674,7 +694,8 @@ public class TenantExchangeProcessor(
         }
 
         return refusal == null
-            ? new RunDelegationSubject(acts[0].Value, actor, runs[0], null)
+            ? new RunDelegationSubject(acts[0].Value, actor, runs.Count == 1 ? runs[0] : null, null,
+                proposals.Count == 1 ? proposals[0] : null)
             : new RunDelegationSubject(null, null, null, refusal);
     }
 

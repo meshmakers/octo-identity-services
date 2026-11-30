@@ -105,10 +105,13 @@ public class OctoAccessTokenShapeHandler : IOpenIddictServerHandler<GenerateToke
         // user exchange never carries act, so act tells the two apart.
         // AB#5550: the agent exchange of a run-scoped delegated token issues a USER token (sub = the user, act = the
         // agent, octo_run); it carries act too, so octo_run tells it apart (no service-account exchange issues it).
+        // A confirm token (octo_proposal) is the same shape.
         var isRunDelegationExchange = descriptor != null &&
-                                      (descriptor.Subject?.HasClaim(c => c.Type == AgentRunConstants.RunParameter) ==
-                                       true ||
-                                       descriptor.Claims?.ContainsKey(AgentRunConstants.RunParameter) == true);
+                                      (descriptor.Subject?.HasClaim(c =>
+                                           c.Type is AgentRunConstants.RunParameter
+                                               or AgentRunConstants.ProposalParameter) == true ||
+                                       descriptor.Claims?.ContainsKey(AgentRunConstants.RunParameter) == true ||
+                                       descriptor.Claims?.ContainsKey(AgentRunConstants.ProposalParameter) == true);
         var isServiceAccountExchange = context.Request?.IsTokenExchangeGrantType() == true && descriptor != null &&
                                        !isRunDelegationExchange &&
                                        (descriptor.Subject?.HasClaim(c => c.Type == DelegationConstants.ActClaimType) ==

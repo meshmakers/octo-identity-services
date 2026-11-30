@@ -380,6 +380,31 @@ agent exchange is unchanged.
 Tests: `RunScopedAgentTokenHttpTests` (token endpoint, wire shape, every refusal; the `IX_*` tests cover the agent
 exchange of a delegated run token, abuse cases X1-X8 of AB#5550).
 
+### Lifetime and lockout
+
+A run token (on-behalf-of with `octo_run`) lives 15 minutes (`AgentRunConstants.RunTokenLifetime`: the AI service's
+10-minute turn deadline plus a margin), whatever access-token lifetime the presenting client has configured. The first
+on-behalf-of refuses a locked-out user, like the agent exchange.
+
+### Confirm tokens (`octo_proposal`)
+
+A person confirms a proposal of an agent run (a write the agent's Propose mandate turned into a stored
+`System.Ai/ActionRecord`). The AI service then asks for a **confirm token**: the same on-behalf-of through the agent
+client, with `octo_proposal=<proposal id>:<sha256 of the pinned call>` instead of `octo_run`. Rules:
+
+- Accepted only on on-behalf-of through an agent client by an actor holding the `MayActAs` edge to it; on any other
+  request, together with `octo_run`, malformed or repeated it is refused (`invalid_request`, or `unauthorized_client`
+  when without a well-formed value the request is just an on-behalf-of naming an agent client).
+- The issued token: `sub` = the user, `act` = the agent client, `octo_proposal`, roles = agent and user intersected,
+  scope `octo_agent` only, lifetime 5 minutes (`AgentRunConstants.ProposalTokenLifetime`), no refresh token, no
+  `octo_run`.
+- It is never the `subject_token` of an on-behalf-of. MCP's agent exchange accepts it like a run token and keeps the
+  claim on its 5-minute `octo_api` token, which is never exchanged again; a subject carrying both claims is refused.
+- Identity does not know proposals: the MCP service executes with the token only the stored call whose id and hash the
+  claim names, and the stored proposal's state change makes it single use (octo-mcp-service, `docs/agent-tools.md`).
+
+Tests: `RunScopedAgentTokenHttpTests` (`M1_*`, `L3_*`, `P*_*`).
+
 ## Delegation / On-Behalf-Of Grant
 
 A service-account `Client` authenticates with its own client credentials **and** presents a user's

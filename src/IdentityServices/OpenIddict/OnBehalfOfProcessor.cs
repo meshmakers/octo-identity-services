@@ -249,15 +249,16 @@ public class OnBehalfOfProcessor(
         // (c1a) An agent token is never a subject: a token with the run claim or the agent scope (a run-scoped
         //       delegated token, or an agent's own client token) cannot be delegated again. Without this a run could
         //       turn its own token into a fresh one, outliving the run it was bound to.
-        if (claims.Any(c => c.Type == AgentRunConstants.RunParameter) || HasAgentScope(claims))
+        if (claims.Any(c => c.Type is AgentRunConstants.RunParameter or AgentRunConstants.ProposalParameter) ||
+            HasAgentScope(claims))
         {
             logger.LogWarning(
                 "Delegation rejected: the subject_token of '{UserSubjectId}' (tenant '{TenantId}') is an agent token",
                 userSubjectId, subjectTenantId);
             await RaiseFailureAsync(actorClientId, userSubjectId, targetTenantId,
-                "subject token is an agent token (octo_run or octo_agent)");
+                "subject token is an agent token (octo_run, octo_proposal or octo_agent)");
             return DelegationOutcome.Failed(Errors.InvalidGrant,
-                "an agent token (octo_run or octo_agent) cannot be used as subject_token");
+                "an agent token (octo_run, octo_proposal or octo_agent) cannot be used as subject_token");
         }
 
         // (c2) AB#5114: when requested_client_id names a service account other than the

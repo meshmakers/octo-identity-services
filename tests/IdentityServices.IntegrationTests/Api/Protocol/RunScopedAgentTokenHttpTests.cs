@@ -734,6 +734,236 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
             .BeEquivalentTo([SharedRole, AgentOnlyRole]);
     }
 
+    // ---------- Security Office conditions on the run token (M1, L3) ----------
+
+    /// <summary>M1: a run token lives at most 15 minutes, whatever lifetime the presenting client has configured.</summary>
+    [Fact]
+    public async Task M1_RunToken_LifetimeIsCappedAt15Minutes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var token = new JsonWebToken(await IssueRunTokenAsync(ct));
+
+        (token.ValidTo - token.IssuedAt).Should().BeLessThanOrEqualTo(TimeSpan.FromMinutes(15));
+        (token.ValidTo - token.IssuedAt).Should().BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(10),
+            "the run token must outlive the 10-minute turn deadline");
+    }
+
+    /// <summary>L3: a locked-out user gets no run token (the first on-behalf-of checks lockout like the exchange).</summary>
+    [Fact]
+    public async Task L3_OnBehalfOfThroughAgent_LockedOutUser_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        await LockOutUserAsync();
+
+        var (status, body) = await DelegateThroughAgentAsync(MintUserToken(), ct);
+
+        AssertRefused(status, body);
+    }
+
+    // ---------- AB#8480: confirm tokens (octo_proposal) ----------
+
+    private const string Proposal = "6751a0c2a9e3b1d4c5f60789:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// <summary>P3/P4: a confirm token binds the proposal, runs on the user through the agent, lives at most 5 minutes.</summary>
+    [Fact]
+    public async Task P_OnBehalfOfThroughAgent_WithProposal_IsAConfirmTokenOfTheUser()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await DelegateThroughAgentAsync(MintUserToken(), ct, runId: null, proposal: Proposal);
+
+        status.Should().Be(HttpStatusCode.OK, "{0}", body.ToJsonString());
+        body.ContainsKey("refresh_token").Should().BeFalse("P4: no refresh token");
+        var token = new JsonWebToken(body["access_token"]!.GetValue<string>());
+        token.GetClaim("sub").Value.Should().Be(_userRtId.ToString());
+        token.GetClaim("act").Value.Should().Be(AgentClientId);
+        token.GetClaim("octo_proposal").Value.Should().Be(Proposal);
+        token.TryGetPayloadValue<string>("octo_run", out _).Should().BeFalse("P7: a confirm token is no run token");
+        Scopes(token).Should().BeEquivalentTo([AgentScope]);
+        token.Claims.Where(c => c.Type == "role").Select(c => c.Value).Should().BeEquivalentTo([SharedRole]);
+        (token.ValidTo - token.IssuedAt).Should().BeLessThanOrEqualTo(TimeSpan.FromMinutes(5), "P4: at most 5 minutes");
+    }
+
+    /// <summary>P7: octo_run and octo_proposal are never on one request.</summary>
+    [Fact]
+    public async Task P7_ProposalTogetherWithRun_IsRefused_InvalidRequest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await DelegateThroughAgentAsync(MintUserToken(), ct, runId: RunId, proposal: Proposal);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_request");
+    }
+
+    /// <summary>P1: an agent's own client_credentials never carry a proposal binding.</summary>
+    [Fact]
+    public async Task P1_AgentClientCredentials_WithProposal_IsRefused_InvalidRequest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await PostAsync(new()
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = AgentClientId,
+            ["client_secret"] = AgentSecret,
+            ["scope"] = AgentScope,
+            ["octo_proposal"] = Proposal
+        }, ct);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_request");
+    }
+
+    /// <summary>P1: on-behalf-of through a service account that is no agent client gets no confirm token.</summary>
+    [Fact]
+    public async Task P1_OnBehalfOfThroughANonAgent_WithProposal_IsRefused_InvalidRequest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await PostAsync(new()
+        {
+            ["grant_type"] = OnBehalfOf,
+            ["client_id"] = PlainServiceAccountId,
+            ["client_secret"] = PlainServiceAccountSecret,
+            ["subject_token"] = MintUserToken(),
+            ["subject_token_type"] = AccessTokenType,
+            ["scope"] = ApiScope,
+            ["octo_proposal"] = Proposal
+        }, ct);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_request");
+    }
+
+    /// <summary>P1: without the MayActAs edge (the AI service's) no client obtains a confirm token.</summary>
+    [Fact]
+    public async Task P1_OnBehalfOfThroughAgent_WithProposal_WithoutMayActAsEdge_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: false);
+
+        var (status, body) = await DelegateThroughAgentAsync(MintUserToken(), ct, runId: null, proposal: Proposal);
+
+        AssertRefused(status, body);
+    }
+
+    [Theory]
+    [InlineData("6751a0c2a9e3b1d4c5f60789")]
+    [InlineData("6751a0c2a9e3b1d4c5f60789:0123")]
+    [InlineData("6751a0c2a9e3b1d4c5f60789:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData(":0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    public async Task P3_MalformedProposal_IsRefused(string proposal)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await DelegateThroughAgentAsync(MintUserToken(), ct, runId: null, proposal: proposal);
+
+        // Without a well-formed binding the request is an on-behalf-of naming an agent client, which the agent-client
+        // rule refuses first (unauthorized_client); the proposal rule would answer invalid_request. Either way no token.
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().BeOneOf("unauthorized_client", "invalid_request");
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    /// <summary>P6: a confirm token is never the subject of another on-behalf-of.</summary>
+    [Fact]
+    public async Task P6_ConfirmToken_AsSubjectOfOnBehalfOf_IsRefused_InvalidGrant()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var confirmToken = await IssueConfirmTokenAsync(ct);
+
+        var (status, body) = await DelegateThroughAgentAsync(confirmToken, ct, runId: null, proposal: Proposal);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_grant");
+    }
+
+    /// <summary>P6: a confirm token is exchanged only by MCP's agent exchange client.</summary>
+    [Fact]
+    public async Task P6_ConfirmToken_PresentedByAnotherClientThanMcpsExchangeClient_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var confirmToken = await IssueConfirmTokenAsync(ct);
+
+        var (status, body) = await AgentExchangeAsync(confirmToken, ct, ExchangeClientId, ExchangeSecret);
+
+        AssertRefused(status, body);
+    }
+
+    /// <summary>P3: MCP's agent exchange keeps the proposal binding on a 5-minute octo_api token of the user.</summary>
+    [Fact]
+    public async Task P_ConfirmToken_AgentExchange_KeepsTheBinding_AndIsADeadEnd()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var confirmToken = await IssueConfirmTokenAsync(ct);
+
+        var (status, body) = await AgentExchangeAsync(confirmToken, ct);
+
+        status.Should().Be(HttpStatusCode.OK, "{0}", body.ToJsonString());
+        var downstream = body["access_token"]!.GetValue<string>();
+        var token = new JsonWebToken(downstream);
+        token.GetClaim("sub").Value.Should().Be(_userRtId.ToString());
+        token.GetClaim("act").Value.Should().Be(AgentClientId);
+        token.GetClaim("octo_proposal").Value.Should().Be(Proposal);
+        token.TryGetPayloadValue<string>("octo_run", out _).Should().BeFalse();
+        Scopes(token).Should().BeEquivalentTo([ApiScope]);
+        (token.ValidTo - token.IssuedAt).Should().BeLessThanOrEqualTo(TimeSpan.FromMinutes(5));
+
+        var (againStatus, againBody) = await AgentExchangeAsync(downstream, ct);
+        AssertRefused(againStatus, againBody);
+    }
+
+    /// <summary>P7: a forged delegated token carrying both claims is refused by the agent exchange.</summary>
+    [Fact]
+    public async Task P7_DelegatedTokenWithRunAndProposal_IsRefused_ByTheAgentExchange()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = _userRtId!.Value.ToString(),
+            ["tenant_id"] = NormalizedSystemTenantId,
+            ["client_id"] = ActorClientId,
+            ["act"] = AgentClientId,
+            ["amr"] = "delegation",
+            ["scope"] = AgentScope,
+            ["octo_run"] = RunId,
+            ["octo_proposal"] = Proposal
+        };
+
+        var (status, body) = await AgentExchangeAsync(MintToken(claims), ct);
+
+        AssertRefused(status, body);
+    }
+
+    private async Task<string> IssueConfirmTokenAsync(CancellationToken ct)
+    {
+        var (status, body) = await DelegateThroughAgentAsync(MintUserToken(), ct, runId: null, proposal: Proposal);
+        status.Should().Be(HttpStatusCode.OK, "the confirm token could not be issued: {0}", body.ToJsonString());
+        return body["access_token"]!.GetValue<string>();
+    }
+
+    private async Task LockOutUserAsync()
+    {
+        using var scope = _host.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
+        var user = await userManager.FindByIdAsync(_userRtId!.Value.ToString());
+        await userManager.SetLockoutEnabledAsync(user!, true);
+        (await userManager.SetLockoutEndDateAsync(user!, DateTimeOffset.UtcNow.AddHours(1))).Succeeded.Should().BeTrue();
+    }
+
     private static void AssertRefused(HttpStatusCode status, JsonObject body)
     {
         status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
@@ -830,7 +1060,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
     }
 
     private Task<(HttpStatusCode Status, JsonObject Body)> DelegateThroughAgentAsync(string subjectToken,
-        CancellationToken ct, string? runId = RunId, string? scope = null)
+        CancellationToken ct, string? runId = RunId, string? scope = null, string? proposal = null)
     {
         var form = new Dictionary<string, string>
         {
@@ -844,6 +1074,11 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         if (runId != null)
         {
             form["octo_run"] = runId;
+        }
+
+        if (proposal != null)
+        {
+            form["octo_proposal"] = proposal;
         }
 
         if (scope != null)

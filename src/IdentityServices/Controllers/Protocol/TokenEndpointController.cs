@@ -80,6 +80,13 @@ public class TokenEndpointController(
             return runRefusal;
         }
 
+        // AB#8480: octo_proposal (confirm token) only on on-behalf-of through an agent client, never with octo_run.
+        var proposalRefusal = await RefuseProposalParameterAsync(request);
+        if (proposalRefusal != null)
+        {
+            return proposalRefusal;
+        }
+
         if (request.IsClientCredentialsGrantType())
         {
             return await HandleClientCredentialsAsync(request);
@@ -135,7 +142,8 @@ public class TokenEndpointController(
             var requestedClientId = (string?)request[ImpersonationConstants.RequestedClientIdParameter];
             var isRunScopedDelegation =
                 string.Equals(request.GrantType, DelegationConstants.OnBehalfOfGrantType, StringComparison.Ordinal) &&
-                AgentRunConstants.IsWellFormed(ReadRunParameter(request)) &&
+                (AgentRunConstants.IsWellFormed(ReadRunParameter(request)) ||
+                 AgentRunConstants.IsWellFormedProposal(ReadProposalParameter(request))) &&
                 !string.Equals(requestedClientId, request.ClientId, StringComparison.Ordinal);
             if (!string.IsNullOrEmpty(requestedClientId) && !isRunScopedDelegation &&
                 IsAgentClient(await clientStore.FindRtClientByIdAsync(requestedClientId)))
@@ -242,6 +250,61 @@ public class TokenEndpointController(
 
         return null;
     }
+
+    /// <summary>
+    ///     AB#8480, the proposal-parameter rule: <c>octo_proposal</c> is accepted only on on-behalf-of through an agent
+    ///     client (<c>requested_client_id</c> names an agent client other than the authenticated actor; the actor's
+    ///     <c>MayActAs</c> edge is checked by <see cref="OnBehalfOfProcessor" />), never together with <c>octo_run</c>
+    ///     (a run token never carries it), and only well-formed (<c>&lt;proposal id&gt;:&lt;sha256 hex&gt;</c>). Anything
+    ///     else is refused with <c>invalid_request</c> and audited. Returns <c>null</c> when the request carries no
+    ///     <c>octo_proposal</c> or may go on.
+    /// </summary>
+    private async Task<IActionResult?> RefuseProposalParameterAsync(OpenIddictRequest request)
+    {
+        if (request[AgentRunConstants.ProposalParameter] is null)
+        {
+            return null;
+        }
+
+        async Task<IActionResult> RefuseAsync(string auditClientId, string reason, string description)
+        {
+            logger.LogWarning("Token request of client {ClientId} refused: {Reason}", request.ClientId ?? "(none)",
+                reason);
+            await AuditAgentRefusalAsync(request, auditClientId, reason);
+            return ForbidWithError(Errors.InvalidRequest, description);
+        }
+
+        if (request[AgentRunConstants.RunParameter] is not null)
+        {
+            return await RefuseAsync(request.ClientId ?? "(none)", "octo_proposal together with octo_run",
+                "octo_proposal and octo_run are never carried by the same token");
+        }
+
+        var subjectClientId = string.Equals(request.GrantType, DelegationConstants.OnBehalfOfGrantType,
+            StringComparison.Ordinal)
+            ? await RunScopedClientIdAsync(request)
+            : null;
+        if (subjectClientId == null)
+        {
+            return await RefuseAsync(request.ClientId ?? "(none)",
+                $"octo_proposal on a request that issues no confirm token ({request.GrantType})",
+                "octo_proposal is accepted only on on-behalf-of through an agent client");
+        }
+
+        if (!AgentRunConstants.IsWellFormedProposal(ReadProposalParameter(request)))
+        {
+            return await RefuseAsync(subjectClientId, "malformed octo_proposal",
+                "octo_proposal must be one value '<proposal id>:<sha256 as 64 lowercase hex digits>'");
+        }
+
+        return null;
+    }
+
+    /// <summary>The single string value of <c>octo_proposal</c>; <c>null</c> when absent or repeated.</summary>
+    private static string? ReadProposalParameter(OpenIddictRequest request) =>
+        request[AgentRunConstants.ProposalParameter] is { } parameter && parameter.GetRawValue() is string single
+            ? single
+            : null;
 
     /// <summary>The single string value of <c>octo_run</c>; <c>null</c> when absent or not one string (repeated).</summary>
     private static string? ReadRunParameter(OpenIddictRequest request) =>
@@ -518,7 +581,8 @@ public class TokenEndpointController(
     {
         var tenantId = outcome.TargetTenantId!;
         var userId = outcome.DelegatedUserSubjectId!;
-        var runId = outcome.RunId!;
+        // AB#8480: a confirm token names its proposal instead of a run; the log and audit name whichever it carries.
+        var runId = outcome.RunId ?? $"proposal {outcome.ProposalBinding}";
 
         async Task<IActionResult> RefuseAsync(string reason, string description)
         {
@@ -562,7 +626,15 @@ public class TokenEndpointController(
         var identity = CreateIdentity();
         await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId);
         OnBehalfOfProcessor.ApplyDelegationClaims(identity, agentClient.ClientId!, delegation.EffectiveRoleNames);
-        identity.SetClaim(AgentRunConstants.RunParameter, runId);
+        if (outcome.ProposalBinding != null)
+        {
+            identity.SetClaim(AgentRunConstants.ProposalParameter, outcome.ProposalBinding);
+        }
+        else
+        {
+            identity.SetClaim(AgentRunConstants.RunParameter, outcome.RunId);
+        }
+
         identity.SetClaim(Claims.AuthenticationMethodReference, AgentExchangeConstants.AuthenticationMethod);
 
         string[] scopes = [AgentExchangeConstants.IssuedScope];
@@ -586,7 +658,8 @@ public class TokenEndpointController(
         // token is an agent token and carries no scope but octo_agent, so every OctoMesh API but the MCP agent endpoint
         // refuses it. Checked before any lookup.
         var runId = ReadRunParameter(request);
-        if (runId != null && request.GetScopes().Any(scope =>
+        var proposalBinding = ReadProposalParameter(request);
+        if ((runId != null || proposalBinding != null) && request.GetScopes().Any(scope =>
                 !string.Equals(scope, AgentExchangeConstants.AgentScope, StringComparison.Ordinal)))
         {
             var requestedAgentClientId = (string?)request[ImpersonationConstants.RequestedClientIdParameter] ?? "(none)";
@@ -617,7 +690,8 @@ public class TokenEndpointController(
         }
 
         var user = await userManager.FindByIdAsync(outcome.UserSubjectId);
-        if (user == null || !await signInManager.CanSignInAsync(user))
+        // A locked-out user gets no delegated token either (the agent exchange checks the same, Security Office L3).
+        if (user == null || !await signInManager.CanSignInAsync(user) || await userManager.IsLockedOutAsync(user))
         {
             return ForbidWithError(Errors.InvalidGrant,
                 "the subject_token does not identify a user in this tenant");
@@ -649,11 +723,38 @@ public class TokenEndpointController(
             scopes = [AgentExchangeConstants.AgentScope];
         }
 
+        // AB#8480: a confirm token binds one proposal and its payload hash, carries only octo_agent and lives at most
+        // five minutes (RefuseProposalParameterAsync admitted octo_proposal only here and never with octo_run).
+        if (proposalBinding != null)
+        {
+            identity.SetClaim(AgentRunConstants.ProposalParameter, proposalBinding);
+            scopes = [AgentExchangeConstants.AgentScope];
+        }
+
         identity.SetScopes(scopes);
         identity.SetResources(await tokenClaimsService.ResolveAudiencesAsync(scopes));
         identity.SetDestinations(OctoClaimsDestinations.Resolve);
 
-        return SignIn(new ClaimsPrincipal(identity), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        var signInPrincipal = new ClaimsPrincipal(identity);
+        if (runId != null)
+        {
+            // Security Office M1: a run token never outlives the turn by much, whatever lifetime the presenting
+            // client has configured.
+            signInPrincipal.SetIssuedTokenLifetime(AgentRunConstants.RunTokenLifetime);
+            signInPrincipal.SetAccessTokenLifetime(AgentRunConstants.RunTokenLifetime);
+        }
+
+        if (proposalBinding != null)
+        {
+            signInPrincipal.SetIssuedTokenLifetime(AgentRunConstants.ProposalTokenLifetime);
+            signInPrincipal.SetAccessTokenLifetime(AgentRunConstants.ProposalTokenLifetime);
+            logger.LogInformation(
+                "Confirm token: issued for user '{UserSubjectId}' through agent client '{AgentClientId}' (actor '{ActorClientId}', proposal '{ProposalBinding}') of tenant '{TenantId}' with {RoleCount} role(s)",
+                outcome.UserSubjectId, outcome.ServiceAccountClientId, request.ClientId, proposalBinding,
+                outcome.TenantId, outcome.EffectiveRoleNames!.Count);
+        }
+
+        return SignIn(signInPrincipal, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
     private async Task<IActionResult> HandleImpersonationAsync(OpenIddictRequest request)

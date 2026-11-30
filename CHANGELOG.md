@@ -5,6 +5,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#8480 New: confirm tokens. On-behalf-of through an agent client accepts `octo_proposal=<proposal id>:<sha256>`
+  instead of `octo_run` and issues a five-minute token on the user (`act` = the agent, roles = agent and user
+  intersected, scope `octo_agent` only, no refresh token); never together with `octo_run`, never on another request,
+  never a `subject_token` of on-behalf-of. MCP's agent exchange keeps the claim. Run tokens now live 15 minutes whatever
+  the presenting client's lifetime, and the first on-behalf-of refuses a locked-out user. Docs:
+  `docs/cross-tenant-authentication.md`, "Confirm tokens".
 - AB#5550 New: MCP's agent exchange accepts a run-scoped delegated token (on-behalf-of through an agent client with
   `octo_run`) and issues a five-minute `octo_api` token on the user: `act` = the agent client, `octo_run`, roles = agent
   client ∩ user recomputed at the exchange, `amr=agent_exchange`, no refresh token. The actor must still hold the
