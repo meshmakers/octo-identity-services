@@ -35,6 +35,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
 
     private readonly List<OctoObjectId> _createdGroups = [];
     private readonly List<RtRole> _createdRoles = [];
+    private readonly List<RtUser> _createdUsers = [];
 
     public ExternalGroupClaimSyncTests(CustomWebApplicationFactory factory) : base(factory)
     {
@@ -43,7 +44,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
     [Fact]
     public async Task Claims_NamingTenantOwners_OrANestedPlatformGroup_AreRefused_AppAndCustomRoleGroupsSync()
     {
-        var user = await CreateTestUserAsync(NewName("xgc"));
+        var user = await NewUserAsync(NewName("xgc"));
         var groups = await NewGroupSetAsync();
         // RoleManager refuses this name while the seeded TenantManagement exists; a blueprint seed writes past it. The role
         // lives in the shared test tenant, so it is removed again whatever the outcome (case-insensitive role lookups).
@@ -96,7 +97,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var userName = NewName("xgl");
-        var user = await CreateTestUserAsync(userName);
+        var user = await NewUserAsync(userName);
         var groups = await NewGroupSetAsync();
         const string scheme = "Ldap:xgc-ldap";
         var providerKey = NewName("key");
@@ -137,7 +138,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
     public async Task OAuthCallback_WithClaimsNamingPlatformGroups_JoinsOnlyTheAppAndCustomRoleGroups()
     {
         var ct = TestContext.Current.CancellationToken;
-        var user = await CreateTestUserAsync(NewName("xgo"));
+        var user = await NewUserAsync(NewName("xgo"));
         var groups = await NewGroupSetAsync();
         const string scheme = "xgc-oidc";
         var subject = NewName("sub");
@@ -178,11 +179,30 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
             .Be("PlatformRoleExternalClaimClassifier");
     }
 
-    /// <summary>Removes the groups (with their memberships) and roles the test created, so none outlives it.</summary>
+    /// <summary>
+    ///     Removes the users, groups (with their memberships) and roles the test created, so none outlives it. A test user
+    ///     must not stay in the real TenantOwners group (if the fix regresses) nor in the tenant.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         using var scope = CreateScope();
         var groups = scope.ServiceProvider.GetRequiredService<IGroupStore>();
+        var owners = await groups.FindByNameAsync(TenantOwners.ToUpperInvariant());
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
+        foreach (var user in _createdUsers)
+        {
+            if (owners != null &&
+                (await groups.GetMemberUserIdsAsync(owners.RtId)).Contains(user.RtId.ToString()))
+            {
+                await groups.RemoveMemberUserAsync(owners.RtId, user.RtId.ToString());
+            }
+
+            if (await users.FindByIdAsync(user.RtId.ToString()) is { } stored)
+            {
+                await users.DeleteAsync(stored);
+            }
+        }
+
         foreach (var groupId in _createdGroups)
         {
             await groups.RemoveAsync(groupId);
@@ -252,6 +272,13 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
         });
         _createdGroups.Add(group.RtId);
         return group;
+    }
+
+    private async Task<RtUser> NewUserAsync(string userName)
+    {
+        var user = await CreateTestUserAsync(userName);
+        _createdUsers.Add(user);
+        return user;
     }
 
     private async Task<bool> IsMemberAsync(string groupName, RtUser user)

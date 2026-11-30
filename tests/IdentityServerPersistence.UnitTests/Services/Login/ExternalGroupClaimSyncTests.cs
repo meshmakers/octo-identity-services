@@ -98,6 +98,17 @@ public class ExternalGroupClaimSyncTests
     }
 
     [Fact]
+    public async Task AMemberGroupIdThatCannotBeParsed_RefusesTheGroup()
+    {
+        var outer = Group("Outer", Role("Plant operators", builtIn: false));
+        _children[outer.RtId] = ["not-an-object-id"];
+
+        await SyncAsync("Outer");
+
+        await ShouldNotJoinAsync(outer);
+    }
+
+    [Fact]
     public async Task NestingDeeperThanTheLimit_RefusesTheGroup()
     {
         var top = Group("Top");

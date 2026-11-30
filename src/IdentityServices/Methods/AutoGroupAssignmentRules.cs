@@ -77,6 +77,54 @@ internal static class AutoGroupAssignmentRules
     }
 
     /// <summary>
+    ///     Checks the write of an identity provider that admits new users (<paramref name="admitsNewUsers" />: enabled with
+    ///     self-registration). Every new user of the provider also joins the target group of each e-mail domain rule whose
+    ///     domain matches the e-mail the provider sends, unverified, so a provider the caller points at an identity provider
+    ///     they control is a deferred member change of every rule target: each existing target group needs write data
+    ///     permission and the role change guard, like the provider's own default group. <c>null</c> when allowed.
+    /// </summary>
+    /// <remarks>
+    ///     A target group is not named by the caller, so a refusal is always <c>METHOD_FORBIDDEN</c> (data permission) or
+    ///     the guard's reason; it does not tell which rule refused. A target group that does not exist grants nothing.
+    /// </remarks>
+    public static async Task<CkMethodFailure?> CheckRuleTargetsAsync(IdentityMethodCall call, bool admitsNewUsers,
+        CancellationToken cancellationToken)
+    {
+        if (!admitsNewUsers)
+        {
+            return null;
+        }
+
+        var rules = await call.Services.GetRequiredService<IEmailDomainGroupRuleStore>().GetAllAsync()
+            .ConfigureAwait(false);
+        var targets = rules.Select(r => Normalize(r.TargetGroupRtId)).OfType<string>().Select(CanonicalId)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var target in targets)
+        {
+            if (!await GroupExistsAsync(call, target).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            if ((await EvaluateWriteAsync(call, target, cancellationToken).ConfigureAwait(false)).Decision !=
+                RtDataPermissionDecision.Allowed)
+            {
+                return call.NotPermitted().Failure;
+            }
+
+            var decision = await call.Services.GetRequiredService<IRoleChangeGuard>()
+                .EvaluateAsync(call.Caller, new RoleGraphChange.GroupAutoAssignment(target), cancellationToken)
+                .ConfigureAwait(false);
+            if (!decision.IsAllowed)
+            {
+                return call.Refuse(decision).Failure;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     ///     Checks the removal of an automatic assignment to <paramref name="storedGroupRtId" /> (delete of the provider or rule).
     ///     <c>null</c> when allowed or when nothing was assigned.
     /// </summary>

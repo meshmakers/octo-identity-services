@@ -7,7 +7,9 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 - AB#10134 Fix: a role or group claim of an external login (OAuth/OIDC, Entra ID, LDAP / AD) no longer adds the user to a
   group whose effective roles (own and nested member groups) contain a platform role, e.g. `TenantOwners`; such a group is
-  skipped with a warning, and an unreadable role or nesting skips it too. App roles of installed blueprints and custom roles
+  skipped with a warning, and an unreadable role or nesting skips it too. This includes the viewer roles of the seed
+  (`DashboardViewer`, `ReportingViewer`, `FileViewer`, `StreamDataReader`): mappings onto groups that carry them stop
+  syncing. App roles of installed blueprints and custom roles
   still sync; a custom role named like a platform role, in any case, counts as one. The sync only adds memberships, so
   operators should review the existing members of groups that carry platform roles (e.g. `TenantOwners`) and the existing
   provider default groups and e-mail domain rule targets. Details: `docs/login-and-providers.md`, "AD Group-to-OctoMesh
@@ -19,6 +21,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   Every create or update that names the group runs these checks, also one that keeps the group (the pattern, self-registration
   or authority decide who joins), and the group must exist (`METHOD_VALIDATION_FAILED` "not found", REST 400).
   Details: `docs/identity-methods.md`, "Automatic group assignments".
+- AB#10134 Fix: creating or updating an identity provider that admits new users (enabled, self-registration on) also
+  runs the write check and the role change guard for the target group of every e-mail domain rule, because its new users
+  join them through the unverified e-mail the provider sends; this holds also when the provider has no default group
+  (`METHOD_FORBIDDEN` `role-not-held` or `data-permission`, REST 403). A provider with self-registration off is not
+  affected. Details: `docs/identity-methods.md`, "Automatic group assignments".
 - AB#9361 Fix: e-mail domain group rules respect the data permission of their target group. Create and update (`EmailDomainGroupRule.*` methods and
   the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on
   the group the rule leaves: unreadable group `METHOD_VALIDATION_FAILED` (REST 400), read-only `METHOD_FORBIDDEN` (REST 403).
