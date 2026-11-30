@@ -879,7 +879,9 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
     /// <summary>
     ///     AB#10248 B7 (regression): a caller who holds every granted role (a TenantOwners member) still provisions on all
-    ///     three methods.
+    ///     three methods, and each method grants exactly what it names: <c>ProvisionAdmin</c> the given role and (because it
+    ///     is <c>TenantManagement</c>) TenantOwners, <c>ProvisionAdminWithGroups</c> the chosen group and no direct role,
+    ///     <c>ProvisionCurrentUser</c> TenantOwners and, through it or the role list, every target role but AiBudgetAdmin.
     /// </summary>
     [Fact]
     public async Task B7_ACallerHoldingEveryGrantedRole_StillProvisions_OnAllThreeMethods()
@@ -889,17 +891,19 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         var first = await CreateTestUserAsync(NewName("b7a"));
         var second = await CreateTestUserAsync(NewName("b7b"));
         var self = await CreateTestUserAsync(NewName("b7c"));
+        var tenantManagement = await RoleIdAsync(target, TenantManagement);
 
         var withRoles = await DispatchAsync(host, Admin(),
             SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,
             new ExternalTenantUserMappingProvisionAdminParameters
             {
                 TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = first.RtId.ToString(),
-                SourceUserName = first.UserName!, RoleIds = [await RoleIdAsync(target, TenantManagement)]
+                SourceUserName = first.UserName!, RoleIds = [tenantManagement]
             });
         withRoles.Success.Should().BeTrue($"{withRoles.Error?.Code}: {string.Join(" | ", _errors)}");
-        (await GroupNamesAsync(target, (await MappingAsync(target, first.RtId.ToString()))!)).Should()
-            .Contain("TenantOwners");
+        var firstMapping = (await MappingAsync(target, first.RtId.ToString()))!;
+        firstMapping.MappedRoleIds.Should().Equal(tenantManagement);
+        (await GroupNamesAsync(target, firstMapping)).Should().Equal(CommonConstants.TenantOwnersGroup);
 
         var withGroups = await DispatchAsync(host, Admin(),
             SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminWithGroupsMethodId,
@@ -909,13 +913,50 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
                 SourceUserName = second.UserName!, GroupIds = [await TenantOwnersGroupIdAsync(target)]
             });
         withGroups.Success.Should().BeTrue($"{withGroups.Error?.Code}: {string.Join(" | ", _errors)}");
+        var secondMapping = (await MappingAsync(target, second.RtId.ToString()))!;
+        (secondMapping.MappedRoleIds?.ToList() ?? []).Should().BeEmpty("the chosen group carries the roles");
+        (await GroupNamesAsync(target, secondMapping)).Should().Equal(CommonConstants.TenantOwnersGroup);
 
         var current = await DispatchAsync(host, Admin() with { SubjectId = self.RtId.ToString() },
             SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
             new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
         current.Success.Should().BeTrue($"{current.Error?.Code}: {string.Join(" | ", _errors)}");
+        var selfMapping = (await MappingAsync(target, self.RtId.ToString()))!;
+        (await GroupNamesAsync(target, selfMapping)).Should().Equal(CommonConstants.TenantOwnersGroup);
+        (await GrantedRoleNamesAsync(target, selfMapping)).Should()
+            .BeEquivalentTo(await RoleNamesAsync(target), "every target role but AiBudgetAdmin");
 
         (await MappingCountAsync(target)).Should().Be(3);
+    }
+
+    /// <summary>
+    ///     AB#10248 B7b (positive, least privilege): a caller who holds exactly what it grants - <c>UserManagement</c> to
+    ///     administer and <c>SecretManagement</c>, nothing else - provisions a mapping with only <c>SecretManagement</c>. The
+    ///     grant rule judges what is granted, not a fixed owner role set; the mapping gets that role and no group.
+    /// </summary>
+    [Fact]
+    public async Task B7b_ACallerHoldingExactlyTheGrantedRole_Provisions_AndTheMappingGetsOnlyThatRole()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var user = await CreateTestUserAsync(NewName("b7d"));
+        var secretManagement = await RoleIdAsync(target, "SecretManagement");
+        var caller = new CkMethodPrincipal(OctoObjectId.GenerateNewId().ToString(), [UserManagement, "SecretManagement"],
+            ["octo_api"]) { TokenTenantId = target };
+
+        var provisioned = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,
+            new ExternalTenantUserMappingProvisionAdminParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId,
+                SourceUserId = user.RtId.ToString(), SourceUserName = user.UserName!, RoleIds = [secretManagement]
+            }, target);
+
+        provisioned.Success.Should().BeTrue($"{provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        var mapping = (await MappingAsync(target, user.RtId.ToString()))!;
+        mapping.MappedRoleIds.Should().Equal(secretManagement);
+        (await GroupNamesAsync(target, mapping)).Should().BeEmpty("SecretManagement does not join TenantOwners");
+        (await MappingCountAsync(target)).Should().Be(1);
     }
 
     #endregion
@@ -1159,6 +1200,38 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         };
         await repo.InsertOneRtEntityAsync(session, mapping);
         return mapping;
+    }
+
+    /// <summary>
+    ///     The names of the roles a mapping grants: its own role list and the roles of the groups it is a member of.
+    /// </summary>
+    private async Task<List<string>> GrantedRoleNamesAsync(string tenantId, RtExternalTenantUserMapping mapping)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        var roleIds = new HashSet<OctoObjectId>((mapping.MappedRoleIds?.ToList() ?? []).Select(id => new OctoObjectId(id)));
+        var memberships = await repo.GetRtAssociationsAsync(session, mapping.ToRtEntityId(),
+            RtAssociationExtendedQueryOptions.Create(GraphDirections.Inbound,
+                roleId: IdentityServerPersistence.IdentityAssociationConstants.GroupMemberId));
+        foreach (var membership in memberships.Items)
+        {
+            var roleEdges = await repo.GetRtAssociationsAsync(session,
+                new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), membership.OriginRtId),
+                RtAssociationExtendedQueryOptions.Create(GraphDirections.Outbound,
+                    roleId: IdentityServerPersistence.IdentityAssociationConstants.AssignedRoleId));
+            roleIds.UnionWith(roleEdges.Items.Select(e => e.TargetRtId));
+        }
+
+        var names = new List<string>();
+        foreach (var roleId in roleIds)
+        {
+            if (await repo.GetRtEntityByRtIdAsync<RtRole>(session, roleId) is { Name: { } name })
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
     }
 
     private async Task<List<string>> GroupNamesAsync(string tenantId, RtExternalTenantUserMapping mapping)
