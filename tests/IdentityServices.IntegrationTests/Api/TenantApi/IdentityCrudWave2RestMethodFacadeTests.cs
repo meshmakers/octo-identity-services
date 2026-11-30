@@ -1241,6 +1241,37 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         holder.Success.Should().BeTrue(holder.Error?.Code);
     }
 
+    [Fact]
+    public async Task IdentityProvider_AdmittingNewUsers_WhileARuleTargetsAGroupTheCallerMayNotWrite_IsForbidden_DisabledPasses()
+    {
+        var target = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(target, RtDataPermissionDecision.NotPermitted));
+        await NewRuleAsync(target);
+        var openName = NewName("dp");
+        var disabledName = NewName("dp");
+
+        var open = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            new IdentityProviderCreateIdentityProviderParameters
+            {
+                Name = openName, Enabled = true, AllowSelfRegistration = true, Description = "A provider",
+                ClientId = "google-client", ClientSecret = "s"
+            });
+        // a disabled provider admits nobody, also with self-registration on
+        var disabled = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            new IdentityProviderCreateIdentityProviderParameters
+            {
+                Name = disabledName, Enabled = false, AllowSelfRegistration = true, Description = "A provider",
+                ClientId = "google-client", ClientSecret = "s"
+            });
+
+        open.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        open.Error.Parameters.Should().Contain("reason", "data-permission");
+        (await ProviderNamedAsync(openName)).Should().BeNull();
+        disabled.Success.Should().BeTrue(disabled.Error?.Code);
+    }
+
     /// <summary>
     ///     A group that does not exist cannot be judged by the guard, so it cannot be an automatic assignment target: a
     ///     group that later gets that rtId would otherwise receive users nobody checked.

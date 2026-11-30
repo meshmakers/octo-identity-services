@@ -457,6 +457,10 @@ members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignm
   rule target as well (`CheckRuleTargetsAsync`): a target with a built-in role the caller does not hold is
   `METHOD_FORBIDDEN` (`role-not-held`), a target the caller may not write `METHOD_FORBIDDEN` (`data-permission`), even
   when the provider has no default group. A provider with self-registration off admits nobody new and is not affected.
+  Limit: a rule written after a self-registering provider is judged only for the rule's writer, not against the
+  providers that already exist, so the earlier provider feeds the new rule's group with the e-mail it sends. Review the
+  self-registering providers (who configured them, which identity provider they trust) before adding a rule into a
+  group with built-in roles.
 
 Nothing is stored on a refusal. Without an enforcing data policy every group is writable; the guard applies always.
 The effective roles of a group include those of its nested member groups, so a group that gets a built-in role only

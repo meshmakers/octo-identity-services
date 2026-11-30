@@ -12,7 +12,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   syncing. App roles of installed blueprints and custom roles
   still sync; a custom role named like a platform role, in any case, counts as one. The sync only adds memberships, so
   operators should review the existing members of groups that carry platform roles (e.g. `TenantOwners`) and the existing
-  provider default groups and e-mail domain rule targets. Details: `docs/login-and-providers.md`, "AD Group-to-OctoMesh
+  provider default groups, e-mail domain rule targets and self-registering providers (a rule written after such a
+  provider is not judged against it, see `docs/identity-methods.md`). Details: `docs/login-and-providers.md`, "AD Group-to-OctoMesh
   Group Synchronization".
 - AB#10121 Fix: the default group of an identity provider and the target group of an e-mail domain rule can only be set to a
   group whose membership the administrator could change themselves. Setting the default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role

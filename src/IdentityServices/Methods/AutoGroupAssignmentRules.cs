@@ -34,6 +34,12 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
 ///         guard cannot judge would add users to whatever group later gets that rtId. The assignment applies to first logins
 ///         only, so the caller (an existing user) is never one of the members it adds: no self-grant case.
 ///     </para>
+///     <para>
+///         <b>Limit.</b> A provider write judges the rule targets that exist at that time (<see cref="CheckRuleTargetsAsync" />);
+///         a rule written later is judged only for its own writer. A self-registering provider created before a rule
+///         therefore feeds that rule's group with the unverified e-mail it sends. Closing this needs rules bound to a
+///         provider or verified e-mail; until then operators review self-registering providers when they add a rule.
+///     </para>
 /// </remarks>
 internal static class AutoGroupAssignmentRules
 {
