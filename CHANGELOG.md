@@ -23,6 +23,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on
   the group the rule leaves: unreadable group `METHOD_VALIDATION_FAILED` (REST 400), read-only `METHOD_FORBIDDEN` (REST 403).
   Without an enforcing data policy nothing changes. Details: `docs/identity-methods.md`.
+- AB#9803 New: `scripts/identity-association-duplicate-cleanup.sh --attributes-null-equals-empty` (opt-in). A
+  duplicate group whose copies differ only in `attributes` being `null` vs `{}` (empty, no keys) counts as identical:
+  the oldest `{}` copy (current format) is kept, the others are deleted with the usual backup and re-checks. Any other
+  difference still refuses; without the option nothing changes. The plan output has a new `reason` column
+  (`identical` / `null-equals-empty`). Runbook in `docs/tenant-provisioning.md`.
 - AB#8967 Docs: `docs/authentication.md` names both answers to a changed OIDC tenant marker. A code or refresh token
   whose client does not exist or does not authenticate in the marker's tenant fails with `invalid_client` (401), because
   client authentication fails first; when the client authenticates there it fails with `invalid_grant`

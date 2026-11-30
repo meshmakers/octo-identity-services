@@ -101,21 +101,31 @@ pod, password on stdin only, the same connection options).
    aggregation operator outside that list and any `allowDiskUse` other than `false`. Before its results it warns when the
    MongoDB user has write privileges (`connectionStatus`).
 2. `scripts/identity-association-duplicate-cleanup.sh` takes that output (edited down to the groups to clean if
-   needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group and deletes the others
-   by `_id`. Without `--apply` it is a dry run that prints which `_id`s it keeps and deletes. With `--apply` it reads
+   needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group (with
+   `--attributes-null-equals-empty`: the oldest `{}` copy, see below) and deletes the others by `_id`. Without `--apply` it is a dry run that prints which `_id`s it keeps and deletes. With `--apply` it reads
    every group again, writes the full canonical Extended JSON of every document to delete into a new local file
    (`--backup-dir`, `assoc-dup-backup-<tenant>-<UTC>.jsonl`, mode 600, never overwritten) and reads it back, checks
    everything again, deletes, and prints a re-check (remaining documents per group, kept document present). Exit 0 =
    dry run or clean result, 3 = refused (nothing deleted), 2 = stopped or re-check not clean, 1 = error.
+   `--attributes-null-equals-empty` (opt-in, off by default) also accepts a group whose copies differ in nothing but
+   `attributes` being `null` in some copies and an empty object `{}` in the others (`identical` = `no:attributes` in
+   the check). Both read the same (the reader returns an empty dictionary for `null`); every write since 2026-09-08 stores
+   `{}`, and `null` only breaks a later `$set attributes.<name>`. In such a group it keeps the **oldest copy with
+   `attributes: {}`** (the current format) and deletes the others, including older `null` copies. The plan's `reason`
+   column says which rule applied per group: `identical` or `null-equals-empty`. A non-empty `attributes`, a missing
+   `attributes` field, any other value (`[]`, a date) or any other differing field still refuses, also with the option.
 
 Invariant of the cleanup: in the tenant's own database it deletes a document of `RtAssociation` only when its group
-in the database is exactly the `_id`s of the input, still has at least two documents, all equal apart from `_id`;
-when it is not the oldest of the group, the oldest exists right before the delete, and it is in the backup file byte for byte (canonical Extended JSON).
+in the database is exactly the `_id`s of the input, still has at least two documents, all equal apart from `_id`
+(with `--attributes-null-equals-empty`: or equal apart from `_id` and an `attributes` that is `null` or `{}`, both
+present); when it is not the kept document (the oldest of the group, under that rule the oldest `{}` copy), the kept
+document exists right before the delete, and it is in the backup file byte for byte (canonical Extended JSON).
 Any violation refuses the whole run before the first delete; the delete filter names `_id`, origin, role and target.
 Abuse cases, each covered by `scripts/tests/identity-association-duplicate.test.sh`: wrong tenant (no input row of it,
 or unknown in the system database), stale input (a copy deleted or added since the check, or the same input run
 twice), a copy added or changed between plan and apply, the kept copy deleted during apply (stops, never deletes the last copy),
-copies that differ, a backup that cannot be written (missing directory, existing file) or is incomplete, more than `--max-delete` (default 200) documents,
+copies that differ (also `null` vs `{}` without the option, and with it `{}` vs a non-empty object, `null` vs `{}`
+plus another field, a missing `attributes` or `null` vs `[]`), a backup that cannot be written (missing directory, existing file) or is incomplete, more than `--max-delete` (default 200) documents,
 malformed input (count and ids disagree, invalid ids, a group listed twice), a write call or an output stage planted in
 either JavaScript, also aliased (`const put = coll.insertOne`, `const { insertOne: put } = coll`, `.call`/`.bind`),
 as a bare name or inside a `with (...)` statement, a
@@ -135,11 +145,14 @@ a MongoDB user that may delete in the tenant database):
 scripts/identity-association-duplicate-check.sh --context <ctx> > dup.tsv           # all tenants, read-only
 scripts/identity-association-duplicate-cleanup.sh --context <ctx> --tenant <t> --input dup.tsv   # dry run
 scripts/identity-association-duplicate-cleanup.sh --context <ctx> --tenant <t> --input dup.tsv --apply --backup-dir <dir>
+# groups that differ only in attributes null vs {} (identical = no:attributes): add --attributes-null-equals-empty to
+# the dry run and the apply; check the reason column of the dry run before --apply
 scripts/identity-association-duplicate-check.sh --context <ctx> --read-primary <t>   # expect exit 0 (primary: no stale secondary)
 ```
 
 A group whose copies differ (`identical` = `no:<fields>`) is refused; remove its row from the input and decide it by
-hand. To restore, insert each line of the backup file again with mongosh (`EJSON.parse(line)` into
+hand -- except `no:attributes` groups whose only difference is `null` vs `{}`, which `--attributes-null-equals-empty`
+cleans (the dry run refuses every other `no:attributes` group, so a refusal there means: decide by hand). To restore, insert each line of the backup file again with mongosh (`EJSON.parse(line)` into
 `getSiblingDB("<db>").getCollection("RtAssociation").insertOne(...)`). Run the cleanup when no role or permission
 changes run in the tenant: a concurrent revoke of the kept copy between the last check and a delete stops the run, but
 the window is not closed by a transaction. When the revoke lands right before the last delete of a group, the group
