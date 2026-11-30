@@ -96,8 +96,10 @@ pod, password on stdin only, the same connection options).
    the full documents). Exit
    0 = none, 2 = duplicates, 1 = incomplete (a tenant without database, a read error, more than `--max-groups` groups).
    One aggregation per tenant (stages `$group`, `$match`, `$sort`, `$limit`), `allowDiskUse: false`, `maxTimeMS` on
-   every query and the aggregation (`--max-time-ms`, default 60 s; the database and collection listings take none), `readPreference=secondaryPreferred`. Its guard refuses a delete, an
-   output stage (`$out`, `$merge`) and any aggregation operator outside that list.
+   every query and the aggregation (`--max-time-ms`, default 60 s; the database and collection listings take none), `readPreference=secondaryPreferred`
+   (`--read-primary` reads the primary). Its guard refuses a delete, an output stage (`$out`, `$merge`), any
+   aggregation operator outside that list and any `allowDiskUse` other than `false`. At start it warns when the MongoDB
+   user has write privileges (`connectionStatus`).
 2. `scripts/identity-association-duplicate-cleanup.sh` takes that output (edited down to the groups to clean if
    needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group and deletes the others
    by `_id`. Without `--apply` it is a dry run that prints which `_id`s it keeps and deletes. With `--apply` it reads
@@ -115,14 +117,16 @@ or unknown in the system database), stale input (a copy deleted or added since t
 twice), a copy added or changed between plan and apply, the kept copy deleted during apply (stops, never deletes the last copy),
 copies that differ, a backup that cannot be written (missing directory, existing file) or is incomplete, more than `--max-delete` (default 200) documents,
 malformed input (count and ids disagree, invalid ids, a group listed twice), a write call or an output stage planted in
-either JavaScript, also aliased (`const put = coll.insertOne`, `const { insertOne: put } = coll`, `.call`/`.bind`), a
+either JavaScript, also aliased (`const put = coll.insertOne`, `const { insertOne: put } = coll`, `.call`/`.bind`),
+as a bare name or inside a `with (...)` statement, a
 collection or database opened by a computed name, the delete handle rebound to another collection, a concurrent revoke
 of the kept copy right before the last delete (reported: re-check 0, exit 2), and a write concern timeout (exit 1).
 
-The guards read the JavaScript as text; they are a second line. The first line is the MongoDB user: run the check with
-a user that may only read (`--mongo-user`, `--secret` or `--password-file`), and the cleanup with a user whose only write
-right is removing documents in the tenant database, never the cluster admin where such users exist. The scripts do not
-check the user's roles.
+The guards read the JavaScript as text; they are a second line. The first line is the MongoDB user: a read-only user
+is preferred for the check (`--mongo-user` with `--secret` or `--password-file`); the check prints a warning when the
+user it connects with has write privileges. The cleanup needs write rights anyway: use a user whose only write right is
+removing documents in the tenant database where such a user exists. The scripts report the user's rights but do not
+enforce them: on the clusters only the admin secret exists.
 
 Runbook (shared clusters only with the developer's go for that cluster, via breakglass or Semaphore; the cleanup needs
 a MongoDB user that may delete in the tenant database):
@@ -131,7 +135,7 @@ a MongoDB user that may delete in the tenant database):
 scripts/identity-association-duplicate-check.sh --context <ctx> > dup.tsv           # all tenants, read-only
 scripts/identity-association-duplicate-cleanup.sh --context <ctx> --tenant <t> --input dup.tsv   # dry run
 scripts/identity-association-duplicate-cleanup.sh --context <ctx> --tenant <t> --input dup.tsv --apply --backup-dir <dir>
-scripts/identity-association-duplicate-check.sh --context <ctx> <t>                  # expect exit 0
+scripts/identity-association-duplicate-check.sh --context <ctx> --read-primary <t>   # expect exit 0 (primary: no stale secondary)
 ```
 
 A group whose copies differ (`identical` = `no:<fields>`) is refused; remove its row from the input and decide it by

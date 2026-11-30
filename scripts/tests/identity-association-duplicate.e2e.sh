@@ -89,6 +89,7 @@ check "check: group A oldest first with ObjectId creation times, identical" \
     grep -q -x -F "$(printf 'acme\tSystem.Identity/AssignedRole\t660000000000000000000040\t660000000000000000000001\t2\t650000000000000000000a01,660000000000000000000a02\t2023-09-12T06:06:56.000Z,2024-03-24T10:27:12.000Z\tyes')" "$TMP/check.tsv"
 check "check: group C reported as differing in rtState" grep -q -E "$(printf '\t650000000000000000000c01,660000000000000000000c02\t.*\tno:rtState$')" "$TMP/check.tsv"
 check "check: real replica set, secondaryPreferred" grep -q 'replicaSet=rs0 members=1, readPreference=secondaryPreferred' "$TMP/err"
+check "check: real connectionStatus, admin user -> write-privilege warning" grep -q 'WARNING: MongoDB user .* has write privileges (roles .*root@admin' "$TMP/err"
 check "check: password never in the output" bash -c '! grep -q -F -f "$1" "$2" "$3"' _ "$TMP/pw" "$TMP/out" "$TMP/err"
 
 grep -v -F "$(printf '\tno:')" "$TMP/check.tsv" >"$TMP/ab.tsv"
@@ -130,9 +131,9 @@ run identity-association-duplicate-cleanup --tenant acme --input "$KEEP_INPUT" -
 check "same input again: refused (stale), nothing deleted" \
     bash -c '[ "$1" -eq 3 ] && [ "$(ids acme 660000000000000000000002)" = 650000000000000000000b01 ] && [ "$(ids acme 660000000000000000000001)" = 650000000000000000000a01,660000000000000000000a02 ]' _ "$RC"
 
-run identity-association-duplicate-check acme
-check "check after cleanup: only the restored A and the differing C are left (exit 2, 2 groups)" \
-    bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^acme	" "$2")" -eq 2 ] && ! grep -q 660000000000000000000002 "$2"' _ "$RC" "$TMP/out"
+run identity-association-duplicate-check --read-primary acme
+check "check --read-primary after cleanup: primary read; only the restored A and the differing C are left (exit 2, 2 groups)" \
+    bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^acme	" "$2")" -eq 2 ] && ! grep -q 660000000000000000000002 "$2" && grep -q "readPreference=primary$" "$3"' _ "$RC" "$TMP/out" "$TMP/err"
 run identity-association-duplicate-check clean octosystem
 check "check of the clean tenants: exit 0" test "$RC" -eq 0
 

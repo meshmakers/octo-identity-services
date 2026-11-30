@@ -13,7 +13,7 @@
 // FAKE_APPLY_MUTATE=<json { db, target, set }> (fields set on every copy before an apply run), FAKE_REVOKE=<hex>@<hex>
 // (the first document is deleted right before the deleteOne of the second), FAKE_WC_TIMEOUT=1 (deleteOne applies, then throws a
 // write concern timeout), FAKE_CORRUPT_BACKUP=1
-// (EJSON.stringify returns a broken document).
+// (EJSON.stringify returns a broken document), FAKE_PRIVS=write (connectionStatus reports a user with write rights).
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import vm from "node:vm";
 
@@ -137,7 +137,19 @@ function collection(dbName, name) {
     });
 }
 const mongo = strict("mongo", { getDBNames: () => Object.keys(data) });
+// connectionStatus only (the prelude's privilege report): FAKE_PRIVS=write gives the user insert/remove rights, the
+// default is a read-only user.
+const connectionStatus = cmd => {
+    if (!cmd || cmd.connectionStatus !== 1 || cmd.showPrivileges !== true) throw new Error("runCommand: only connectionStatus with showPrivileges");
+    op("privileges connectionStatus showPrivileges");
+    const write = process.env.FAKE_PRIVS === "write";
+    return { ok: 1, authInfo: {
+        authenticatedUserRoles: [{ role: write ? "root" : "readAnyDatabase", db: "admin" }],
+        authenticatedUserPrivileges: [{ resource: { db: "", collection: "" }, actions: write ? ["find", "insert", "remove"] : ["find", "listCollections"] }]
+    } };
+};
 const database = name => strict("db", {
+    runCommand: connectionStatus,
     getCollection: c => collection(name, c),
     getCollectionNames: () => Object.keys(data[name] || {}),
     getMongo: () => mongo

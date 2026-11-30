@@ -1,4 +1,4 @@
-// identity-association-duplicate-cleanup.js -- removes the extra copies of duplicate associations in ONE tenant.
+// identity-association-duplicate-cleanup.js -- deletes the extra copies of duplicate associations in ONE tenant.
 //
 // Run by identity-association-duplicate-cleanup.sh inside mongosh, twice: mode "plan" (reads only, prints the plan and
 // the full documents to back up) and, with --apply, mode "apply" (checks everything again, then deletes). Expects the
@@ -17,16 +17,16 @@
 //       the documents to delete are exactly the documents of the backup.
 // One violated condition anywhere refuses the whole run before the first delete. The delete filter names the _id and
 // the group's origin, role and target, so it cannot hit another document. It never touches another collection or
-// database. The only write call is the one deleteOne below; the shell script's guard refuses every other one.
+// database. The only write call is the one delete call below; the shell script's guard refuses every other one.
 //
-// Output: "KEEP|DELETE<TAB>group<TAB>id<TAB>created" per document, "BACKUP<TAB>id<TAB><canonical EJSON>" per document
+// Output: "KEEP|DELETE<TAB>group<TAB>id<TAB>since" per document, "BACKUP<TAB>id<TAB><canonical EJSON>" per document
 // to delete (plan), "REFUSE<TAB>reason" (nothing deleted), "DELETED<TAB>id", "ABORT<TAB>reason" (apply stopped after
 // some deletes), "RECHECK<TAB>group<TAB>remaining<TAB>kept present", then "END".
 
 const clean = s => String(s).split(/[\t\r\n]/).join(" ");
 const out = (tag, cols) => print(tag + "\t" + cols.map(clean).join("\t"));
 const hex = id => String(id).toLowerCase();
-const created = id => (id && typeof id.getTimestamp === "function") ? id.getTimestamp().toISOString() : "-";
+const bornAt = id => (id && typeof id.getTimestamp === "function") ? id.getTimestamp().toISOString() : "-";
 const opts = { maxTimeMS: PARAMS.maxTimeMs };
 const refusals = [];
 const refuse = reason => refusals.push(reason);
@@ -96,8 +96,8 @@ if (refusals.length) {
 } else {
     out("DB", [PARAMS.tenant, dbName]);
     for (const p of plan) {
-        out("KEEP", [label(p.g), hex(p.keep._id), created(p.keep._id)]);
-        p.extra.forEach(d => out("DELETE", [label(p.g), hex(d._id), created(d._id)]));
+        out("KEEP", [label(p.g), hex(p.keep._id), bornAt(p.keep._id)]);
+        p.extra.forEach(d => out("DELETE", [label(p.g), hex(d._id), bornAt(d._id)]));
     }
     if (PARAMS.mode === "plan") {
         plan.forEach(p => p.extra.forEach(d => out("BACKUP", [hex(d._id), EJSON.stringify(d, { relaxed: false })])));
@@ -113,7 +113,7 @@ if (refusals.length) {
                 }
                 const res = associations.deleteOne(Object.assign({ _id: d._id }, keyOf(p.g)), { writeConcern: { w: "majority", wtimeout: 30000 } });
                 if (!res || res.deletedCount !== 1) {
-                    out("ABORT", [label(p.g) + ": delete of " + hex(d._id) + " removed " + (res ? res.deletedCount : "?") + " documents, stopping"]);
+                    out("ABORT", [label(p.g) + ": delete of " + hex(d._id) + " deleted " + (res ? res.deletedCount : "?") + " documents, stopping"]);
                     aborted = true;
                     break;
                 }

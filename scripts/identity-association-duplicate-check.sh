@@ -9,13 +9,14 @@
 # identity-association-duplicate-cleanup.sh.
 #
 # Data source: the cluster's MongoDB, read directly with mongosh inside the MongoDB pod (scripts/lib/identity-mongo.sh),
-# readPreference=secondaryPreferred. No octo-cli, no token. Bounded: every query and the aggregation carry maxTimeMS (--max-time-ms),
+# readPreference=secondaryPreferred (--read-primary: primary, for the check right after a cleanup). No octo-cli, no token. Bounded: every query and the aggregation carry maxTimeMS (--max-time-ms),
 # the aggregation runs with allowDiskUse false and reports at most --max-groups groups per tenant.
 #
 # It writes nothing: the JavaScript (identity-association-duplicate-check.js) uses read operations only, and a guard
 # refuses to run it when it contains a write-capable call, an output stage or an aggregation operator outside a short
 # allow list (--self-check runs the guard alone; scripts/tests/identity-association-duplicate.test.sh proves that it
-# trips). The password handling is the one of identity-bootstrap-seed-check.sh (stdin only, never argv or output).
+# trips). It warns when the MongoDB user has write privileges (connectionStatus; reported, not enforced: on clusters
+# only the admin secret exists). The password handling is the one of identity-bootstrap-seed-check.sh (stdin only, never argv or output).
 #
 # Access: kubectl access to the namespace of the MongoDB pods (get secret, list pods, exec) -- on shared clusters via
 # breakglass or Semaphore (agent-operating-rules), never through extra RBAC rights.
@@ -40,6 +41,8 @@ Read-only count of duplicate associations (same origin, role and target) per ten
                           <system-db>.RtEntity_SystemTenant.
   --max-time-ms <n>       maxTimeMS of every MongoDB operation (default: 60000).
   --max-groups <n>        Duplicate groups reported per tenant at most (default: 10000); more = LIMIT, exit 1.
+  --read-primary          Read the primary instead of a secondary (use it for the check right after a cleanup: a
+                          secondary may lag up to 90 s and still show, or hide, a copy).
 $(mongo_options_help)
   --self-check            Only run the guard over the JavaScript and exit (0 = clean, 1 = refused).
   -h, --help              This help.
@@ -70,7 +73,11 @@ check_guard() {
             *) echo "refusing: $(basename "$CHECK_JS") uses $tok, which is not in the aggregation allow list" >&2; refused=1 ;;
         esac
     done
-    # The aggregation must stay bounded.
+    # The aggregation must stay bounded: allowDiskUse is never true, and every occurrence of it is "allowDiskUse: false".
+    if grep -n -E 'allowDiskUse[[:space:]]*:[[:space:]]*true' "$CHECK_JS" >&2 \
+        || [ "$(grep -o -E 'allowDiskUse' "$CHECK_JS" | wc -l)" -ne "$(grep -o -F 'allowDiskUse: false' "$CHECK_JS" | wc -l)" ]; then
+        echo "refusing: $(basename "$CHECK_JS") sets allowDiskUse to something other than false" >&2; refused=1
+    fi
     if grep -q -E '\.aggregate[[:space:]]*\(' "$CHECK_JS"; then
         grep -q 'allowDiskUse: false' "$CHECK_JS" || { echo "refusing: aggregation without allowDiskUse: false" >&2; refused=1; }
         grep -q 'maxTimeMS: PARAMS.maxTimeMs' "$CHECK_JS" || { echo "refusing: aggregation without maxTimeMS" >&2; refused=1; }
@@ -81,6 +88,7 @@ check_guard() {
 MAX_TIME_MS=60000
 MAX_GROUPS=10000
 SELF_CHECK=false
+READ_PREF="secondaryPreferred&maxStalenessSeconds=90"
 TENANTS=()
 while [ $# -gt 0 ]; do
     mongo_take_opt "$@"
@@ -89,6 +97,7 @@ while [ $# -gt 0 ]; do
         --max-time-ms) [ $# -ge 2 ] || mongo_die "--max-time-ms needs a value"; MAX_TIME_MS="$2"; shift 2 ;;
         --max-groups) [ $# -ge 2 ] || mongo_die "--max-groups needs a value"; MAX_GROUPS="$2"; shift 2 ;;
         --self-check) SELF_CHECK=true; shift ;;
+        --read-primary) READ_PREF="primary"; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) mongo_die "unknown option $1" ;;
         *) IFS=',' read -r -a _parts <<<"$1"; for p in "${_parts[@]}"; do [ -n "$p" ] && TENANTS+=("$p"); done; shift ;;
@@ -116,7 +125,7 @@ check_guard || mongo_die "guard refused the JavaScript -- not running anything"
 mongo_setup assoc-dup-check
 echo "Reading MongoDB in $MONGO_CONTEXT ($MONGO_NAMESPACE/$MONGO_POD), system DB $MONGO_SYSTEM_DB, read-only ..." >&2
 OUT="$MONGO_WORK/check.out"
-if ! mongo_run_js "readPreference=secondaryPreferred&maxStalenessSeconds=90" "$PARAMS_JS" "$CHECK_JS" "$OUT"; then
+if ! mongo_run_js "readPreference=$READ_PREF" "$PARAMS_JS" "$CHECK_JS" "$OUT"; then
     mongo_show_error
     MONGO_PW=""
     mongo_die "check failed"
@@ -124,7 +133,13 @@ fi
 MONGO_PW=""
 grep -q '^END$' "$OUT" || mongo_die "check output incomplete (no END marker)"
 
-echo "# connection: $(sed -n 's/^CONN //p' "$OUT" | head -1), readPreference=secondaryPreferred" >&2
+PRIV="$(sed -n 's/^PRIV //p' "$OUT" | head -1)"
+case "$PRIV" in
+    read\ *) ;;
+    write\ *) echo "WARNING: MongoDB user $MONGO_USER has write privileges (roles ${PRIV#write }). The check only reads, but a read-only user is preferred (--mongo-user with --secret or --password-file)." >&2 ;;
+    *) echo "WARNING: could not read the privileges of MongoDB user $MONGO_USER (connectionStatus); a read-only user is preferred." >&2 ;;
+esac
+echo "# connection: $(sed -n 's/^CONN //p' "$OUT" | head -1), readPreference=${READ_PREF%%&*}" >&2
 printf 'tenant\trole\torigin\ttarget\tcount\tids\tcreated\tidentical\n'
 sed -n 's/^GROUP	//p' "$OUT"
 

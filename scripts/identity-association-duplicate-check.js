@@ -4,15 +4,15 @@
 // readPreference=secondaryPreferred) and `PARAMS` ({ systemDb, tenants: string[], maxTimeMs, maxGroups }).
 // Uses read operations only: one aggregation per tenant (stages group, match, sort and limit; never an output stage),
 // find() with a projection, estimatedDocumentCount(), toArray(), getCollectionNames() and getDBNames(). Every
-// query and the aggregation carry maxTimeMS (the two metadata listings do not take it); the aggregation runs with allowDiskUse false. The shell script refuses to run this file
+// query and the aggregation carry maxTimeMS (the two metadata listings do not take it); the aggregation runs with allowDiskUse: false. The shell script refuses to run this file
 // when it contains a write-capable call or an aggregation operator outside its allow list (see the guard there).
 //
-// Why: concurrent tenant seed imports could write an association twice. A revoke deletes only one copy, so the
-// other keeps the grant. This check groups ALL associations of a tenant by (originRtId, associationRoleId, targetRtId)
+// Why: concurrent tenant seed imports could write an association twice. Revoking deletes only one copy, so the
+// other keeps the permission. This check groups ALL associations of a tenant by (originRtId, associationRoleId, targetRtId)
 // and reports every group with more than one document, not only the seed associations.
 //
-// Output: "GROUP<TAB>tenant<TAB>role<TAB>origin<TAB>target<TAB>count<TAB>ids<TAB>created<TAB>identical" per duplicate
-// group (ids oldest first, comma separated; created = the ObjectId creation time of each id, same order; identical =
+// Output: "GROUP<TAB>tenant<TAB>role<TAB>origin<TAB>target<TAB>count<TAB>ids<TAB>since<TAB>identical" per duplicate
+// group (ids oldest first, comma separated; since = the ObjectId creation time of each id, same order; identical =
 // "yes" when the copies are equal in every mapped association field but _id, otherwise "no:<fields that differ>";
 // the cleanup compares the full documents),
 // "ERROR<TAB>tenant<TAB>message" when a tenant cannot be read completely, "LIMIT<TAB>tenant<TAB>maxGroups" when the
@@ -22,7 +22,7 @@
 const clean = s => String(s).split(/[\t\r\n]/).join(" ");
 const out = (tag, cols) => print(tag + "\t" + cols.map(clean).join("\t"));
 const hex = id => String(id).toLowerCase();
-const created = id => (id && typeof id.getTimestamp === "function") ? id.getTimestamp().toISOString() : "-";
+const bornAt = id => (id && typeof id.getTimestamp === "function") ? id.getTimestamp().toISOString() : "-";
 const opts = { maxTimeMS: PARAMS.maxTimeMs };
 
 // Canonical text of a value: canonical Extended JSON (every BSON type keeps its type) with sorted keys, so two copies
@@ -96,7 +96,7 @@ for (const t of selected) {
             if (docs.length < 2) continue;
             const diff = differingFields(docs);
             out("GROUP", [t.tenantId, g._id.r, hex(g._id.o), hex(g._id.t), docs.length,
-                docs.map(x => hex(x._id)).join(","), docs.map(x => created(x._id)).join(","),
+                docs.map(x => hex(x._id)).join(","), docs.map(x => bornAt(x._id)).join(","),
                 diff.length ? "no:" + diff.join("+") : "yes"]);
             extra += docs.length - 1;
             reported++;

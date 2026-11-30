@@ -109,6 +109,18 @@ const conn = seedHello.setName
         "&" + MONGO_QUERY)
     : seedConn;
 print("CONN " + (seedHello.setName ? "replicaSet=" + seedHello.setName + " members=" + seedHello.hosts.length : "standalone"));
+// The connected user's rights (reported, not enforced): PRIV write|read|unknown <roles>.
+try {
+    const status = seedConn.getSiblingDB("admin").runCommand({ connectionStatus: 1, showPrivileges: true });
+    const info = (status && status.authInfo) || {};
+    const writeActions = ["insert", "update", "remove", "dropCollection", "dropDatabase", "createCollection",
+        "createIndex", "dropIndex", "renameCollectionSameDB", "applyOps", "bypassDocumentValidation"];
+    const canWrite = (info.authenticatedUserPrivileges || []).some(p => (p.actions || []).some(a => writeActions.indexOf(a) >= 0));
+    const roles = (info.authenticatedUserRoles || []).map(r => r.role + "@" + r.db).join(",") || "-";
+    print("PRIV " + (canWrite ? "write" : "read") + " " + roles);
+} catch (e) {
+    print("PRIV unknown -");
+}
 JS
     # Only this short runner crosses the exec request: password (first stdin line) into a shell variable, the rest of
     # stdin (the JavaScript) into a private temporary file, mongosh gets the password on stdin via printf (a builtin).
@@ -136,11 +148,15 @@ mongo_show_error() {
 # access by string literal or computed key (obj["insertOne"], obj[k]), which would hide a call from the other patterns.
 # A write method is refused as a member name at all, called or not (so `const put = coll.insertOne` cannot alias it),
 # and as a key in an object pattern or literal (so `const { insertOne: put } = coll` cannot either); `.call`, `.apply`
-# and `.bind` are refused, and so is `getDB(`. Comments are scanned too. Each script removes nothing from this list; it
-# adds what it refuses beyond it and names the one call it allows (see the guard of each script).
+# and `.bind` are refused, and so is `getDB(`. A write method name is refused as a bare word too (no dot before it), and
+# so is the `with (...)` statement, which would bring a collection's methods into scope as bare names. Comments are
+# scanned too. Each script removes nothing from this list; it adds what it refuses beyond it and names the one call it
+# allows (see the guard of each script).
 MONGO_WRITE_NAMES='insert|update|replace|save|drop|create|rename|remove|deleteMany|bulkWrite|initializeOrderedBulkOp|initializeUnorderedBulkOp|findAndModify|findOneAnd|mapReduce|watch|runCommand|adminCommand|grant|revoke|setProfilingLevel|fsync|shutdown|killOp|compact|reIndex|hideIndex|unhideIndex|convertToCapped|getCollectionWriteable|changeUserPassword|ensureIndex|reconfig|stepDown|setFeatureCompatibilityVersion'
 MONGO_DENY_PATTERNS=(
     "\\.[[:space:]]*($MONGO_WRITE_NAMES)[A-Za-z]*([^A-Za-z0-9_\$]|\$)"
+    "(^|[^A-Za-z0-9_\$.])($MONGO_WRITE_NAMES|deleteOne)[A-Za-z]*([^A-Za-z0-9_\$]|\$)"
+    '(^|[^A-Za-z0-9_$.])with[[:space:]]*\('
     "[{,][[:space:]]*($MONGO_WRITE_NAMES|delete|aggregate)[A-Za-z]*[[:space:]]*[:,}]"
     '\.[[:space:]]*(call|apply|bind|getDB)[[:space:]]*\('
     '\$(out|merge)'

@@ -139,6 +139,9 @@ CHECK_PLANTED=(
     'const n = "RtEntity_SystemIdentityClient"; d.getCollection(n).find({}, { _id: 1 });'
     'const gc = d.getCollection;'
     'conn.getMongo().getDB("admin");'
+    'with (d) { getCollectionNames(); }'
+    'insertOne({});'
+    'd.getCollection("RtAssociation").aggregate([], { maxTimeMS: PARAMS.maxTimeMs, allowDiskUse: true });'
 )
 i=0
 for call in "${CHECK_PLANTED[@]}"; do
@@ -173,6 +176,8 @@ CLEANUP_PLANTED=(
     'associations = conn.getSiblingDB(PARAMS.systemDb).getCollection("RtEntity_SystemTenant");'
     'const n = "RtAssociation"; conn.getSiblingDB("admin").getCollection(n);'
     'const f = associations.findOne.bind(associations);'
+    'with (associations) { find({}); }'
+    'deleteMany({});'
 )
 i=0
 for call in "${CLEANUP_PLANTED[@]}"; do
@@ -209,6 +214,14 @@ check "check: every find carries maxTimeMS and a projection" bash -c '! grep -E 
 check "check: no write operation" bash -c '! grep -q -E "deleteOne|insert|update" <<<"$1"' _ "$OPS"
 check "check: replica set read with secondaryPreferred" grep -q 'replicaSet=rs0&readPreference=secondaryPreferred&maxStalenessSeconds=90' <<<"$OPS"
 check "check: password only on stdin" no_secret_leak
+check "check: read-only user -> no privilege warning" bash -c '! grep -q WARNING <<<"$1" && grep -q "connectionStatus showPrivileges" <<<"$2"' _ "$ERR" "$OPS"
+
+run "$CHECK" --read-primary acme
+check "check --read-primary (after a cleanup): replica set read with readPreference=primary, never a secondary" \
+    bash -c '[ "$1" -eq 2 ] && grep -q "replicaSet=rs0&readPreference=primary$" <<<"$2" && ! grep "replicaSet=" <<<"$2" | grep -q secondary && grep -q "readPreference=primary$" <<<"$3"' _ "$RC" "$OPS" "$ERR"
+FAKE_PRIVS=write run "$CHECK" acme
+check "check: user with write privileges -> warning at start (read-only user preferred), check still runs" \
+    bash -c '[ "$1" -eq 2 ] && grep -q "WARNING: MongoDB user .* has write privileges (roles root@admin).*read-only user is preferred" <<<"$2"' _ "$RC" "$ERR"
 
 run "$CHECK" clean
 check "check: tenant without duplicates -> exit 0, header only" test "$RC" -eq 0 -a "$OUT" = "$HEADER"
