@@ -28,13 +28,19 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   existing client with that scope, e.g. `system-ai-builder-agent`): it only adds the `MayActAs` edge from the AI
   service's client and never creates or changes the agent client; the allowed actor comes from identity's own
   configuration `Identity:AiServiceClientId` (default `octo-ai-adapter`) and must be an existing confidential, non-agent
-  client; any other shape is refused and logged. Docs:
-  `docs/cross-tenant-authentication.md`, "The AI service's MayActAs edge to the System Builder".
+  client; any other shape is refused and logged. Whether the named client is an agent client is decided by the stored
+  client only: a request asking for `octo_agent` for an existing client without that scope is refused and adds no edge.
+  Docs: `docs/cross-tenant-authentication.md`, "The AI service's MayActAs edge to the System Builder".
+- AB#6062 Fix: MCP's agent exchange of a run or confirm token refuses the token once its actor (the subject's
+  `client_id`) is disabled or gone, not only when its `MayActAs` edge is removed. `octo_run` and `octo_proposal` stay
+  refused on every grant type but client_credentials/on-behalf-of (`octo_run`) and on-behalf-of (`octo_proposal`), now
+  one rule (`AgentRunConstants.GrantMayCarryRun`/`GrantMayCarryProposal`). Every on-behalf-of, also a plain one without
+  `octo_run`, refuses a locked-out user (documented).
 - AB#8480 New: confirm tokens. On-behalf-of through an agent client accepts `octo_proposal=<proposal id>:<sha256>`
   instead of `octo_run` and issues a five-minute token on the user (`act` = the agent, roles = agent and user
   intersected, scope `octo_agent` only, no refresh token); never together with `octo_run`, never on another request,
-  never a `subject_token` of on-behalf-of. MCP's agent exchange keeps the claim. Run tokens now live 15 minutes whatever
-  the presenting client's lifetime, and the first on-behalf-of refuses a locked-out user. Docs:
+  never a `subject_token` of on-behalf-of. MCP's agent exchange keeps the claim. Run tokens now live 15 minutes (set on
+  every run token, not the presenting client's lifetime), and on-behalf-of refuses a locked-out user. Docs:
   `docs/cross-tenant-authentication.md`, "Confirm tokens".
 - AB#5550 New: MCP's agent exchange accepts a run-scoped delegated token (on-behalf-of through an agent client with
   `octo_run`) and issues a five-minute `octo_api` token on the user: `act` = the agent client, `octo_run`, roles = agent

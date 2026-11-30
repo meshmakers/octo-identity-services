@@ -227,7 +227,7 @@ public class TokenEndpointController(
     /// </summary>
     private async Task<string?> RunScopedClientIdAsync(OpenIddictRequest request)
     {
-        if (string.IsNullOrEmpty(request.ClientId))
+        if (string.IsNullOrEmpty(request.ClientId) || !AgentRunConstants.GrantMayCarryRun(request.GrantType))
         {
             return null;
         }
@@ -280,8 +280,7 @@ public class TokenEndpointController(
                 "octo_proposal and octo_run are never carried by the same token");
         }
 
-        var subjectClientId = string.Equals(request.GrantType, DelegationConstants.OnBehalfOfGrantType,
-            StringComparison.Ordinal)
+        var subjectClientId = AgentRunConstants.GrantMayCarryProposal(request.GrantType)
             ? await RunScopedClientIdAsync(request)
             : null;
         if (subjectClientId == null)
@@ -567,7 +566,8 @@ public class TokenEndpointController(
     ///     rules (<see cref="TenantExchangeProcessor.ReadRunDelegation" />); here the directory decides, at exchange time:
     ///     <list type="bullet">
     ///         <item>the client in <c>act</c> is an agent client of the tenant (allowed scopes contain <c>octo_agent</c>);</item>
-    ///         <item>the actor (<c>client_id</c> of the subject) still holds the <c>MayActAs</c> edge to it;</item>
+    ///         <item>the actor (<c>client_id</c> of the subject) still exists, is enabled and holds the <c>MayActAs</c>
+    ///         edge to it (a disabled actor's run and confirm tokens stop working at once);</item>
     ///         <item>the user exists in the tenant and may sign in (not disabled or locked out);</item>
     ///         <item>roles = agent client's roles ∩ user's roles, recomputed now (never the user's full roles).</item>
     ///     </list>
@@ -598,6 +598,16 @@ public class TokenEndpointController(
         {
             return await RefuseAsync("the client in act is no agent client",
                 "the subject_token does not act as an agent client of this tenant");
+        }
+
+        // The actor authenticated when the run or confirm token was issued, not now: a client disabled since then
+        // must not keep delegating through tokens it already holds (Security Office, review of PR 350).
+        var actorClient = await clientStore.FindRtClientByIdAsync(outcome.DelegationActorClientId!);
+        if (actorClient is not { Enabled: true } ||
+            !string.Equals(actorClient.ClientId, outcome.DelegationActorClientId, StringComparison.Ordinal))
+        {
+            return await RefuseAsync("the actor client does not exist or is disabled",
+                "the delegating client does not exist or is disabled");
         }
 
         var edge = await impersonatedIdentityResolver.AuthorizeActorAsync(outcome.DelegationActorClientId!,

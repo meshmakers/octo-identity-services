@@ -358,8 +358,10 @@ downstream calls of an interactive run, so the agent exchange (presented only by
 subject's own tenant) also accepts a run-scoped delegated token. The claim rules (`TenantExchangeProcessor.ReadRunDelegation`):
 one well-formed `octo_run`, one flat `act` (no nested actor), a `client_id` (the actor) other than `act`, `amr=delegation`
 and no scope but `octo_agent`. The directory rules, checked at exchange time (`TokenEndpointController`): the client in
-`act` is an agent client of the tenant, the actor still holds the `MayActAs` edge to it, the user exists and may sign in
-(not disabled or locked out). Issued token:
+`act` is an agent client of the tenant, the actor (the subject's `client_id`) still exists, is enabled and holds the
+`MayActAs` edge to it (a disabled actor's run and confirm tokens stop working at once), the user exists and may sign in
+(not disabled or locked out). Revoking the actor's secret does not end tokens it already holds; they end with their
+lifetime (15 and 5 minutes). Issued token:
 
 | Claim | Value |
 |---|---|
@@ -371,9 +373,9 @@ and no scope but `octo_agent`. The directory rules, checked at exchange time (`T
 | `scope` | `octo_api` only; lifetime 5 minutes; no refresh token |
 
 Every other subject with a user and `octo_agent` (a plain user token, a nested or missing `act`, a missing or malformed
-`octo_run`, another `amr`) is refused with `invalid_grant`. Never a second hop: a subject that carries `octo_run` but not
-`octo_agent` (the downstream token above) is refused by every token exchange (`invalid_grant`, audited as
-`subject token carries octo_run but is no agent token (second hop)`). Every refusal is audited as `Token Exchange Failure`
+`octo_run`, another `amr`) is refused with `invalid_grant`. Never a second hop: a subject that carries `octo_run` or
+`octo_proposal` but not `octo_agent` (the downstream token above) is refused by every token exchange (`invalid_grant`,
+audited as `subject token carries octo_run or octo_proposal but is no agent token (second hop)`) and by on-behalf-of. Every refusal is audited as `Token Exchange Failure`
 (`agent exchange: …`); the log names user, agent client and run id, never a token. The client-credentials path of the
 agent exchange is unchanged.
 
@@ -383,8 +385,13 @@ exchange of a delegated run token, abuse cases X1-X8).
 ### Lifetime and lockout
 
 A run token (on-behalf-of with `octo_run`) lives 15 minutes (`AgentRunConstants.RunTokenLifetime`: the AI service's
-10-minute turn deadline plus a margin), whatever access-token lifetime the presenting client has configured. The first
-on-behalf-of refuses a locked-out user, like the agent exchange.
+10-minute turn deadline plus a margin); the lifetime is set on every run token, not taken from the presenting client.
+An agent client's own client_credentials token with `octo_run` keeps the client's configured lifetime. Every
+on-behalf-of refuses a locked-out user, like the agent exchange - also a plain on-behalf-of without `octo_run` (a
+pipeline service account delegating for a locked-out user gets no token).
+
+`octo_run` and `octo_proposal` are refused (`invalid_request`) on every other grant type: token exchange, refresh token,
+authorization code, device code and impersonation (`AgentRunConstants.GrantMayCarryRun` / `GrantMayCarryProposal`).
 
 ### Confirm tokens (`octo_proposal`)
 

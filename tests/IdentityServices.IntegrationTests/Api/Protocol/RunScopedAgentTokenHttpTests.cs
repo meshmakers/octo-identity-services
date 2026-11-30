@@ -192,7 +192,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
 
     /// <summary>A8e: the issued run token is an agent token for every OctoMesh API (403 AgentTokenNotAccepted).</summary>
     [Fact]
-    public async Task RunToken_IsRefusedAsAnAgentToken_ByEveryNonMcpApi()
+    public async Task RunToken_IsClassifiedAsAnAgentToken_ByThePlatformRule()
     {
         var ct = TestContext.Current.CancellationToken;
         await ArrangeAsync(withMayActAsEdge: true);
@@ -480,6 +480,34 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!.AsObject();
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_request");
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    /// <summary>P3: a repeated octo_proposal never binds one confirm token to two proposals.</summary>
+    [Fact]
+    public async Task P3_RepeatedProposal_IsRefused_InvalidRequest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        using var http = _host.CreateClient();
+        var response = await http.PostAsync("/connect/token", new FormUrlEncodedContent(
+        [
+            new KeyValuePair<string, string>("grant_type", OnBehalfOf),
+            new KeyValuePair<string, string>("client_id", ActorClientId),
+            new KeyValuePair<string, string>("client_secret", ActorSecret),
+            new KeyValuePair<string, string>("requested_client_id", AgentClientId),
+            new KeyValuePair<string, string>("subject_token", MintUserToken()),
+            new KeyValuePair<string, string>("subject_token_type", AccessTokenType),
+            new KeyValuePair<string, string>("acr_values", $"tenant:{NormalizedSystemTenantId}"),
+            new KeyValuePair<string, string>("octo_proposal", Proposal),
+            new KeyValuePair<string, string>("octo_proposal", OtherProposal)
+        ]), ct);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!.AsObject();
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_request");
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
@@ -742,7 +770,10 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
 
     // ---------- Security Office conditions on the run token (M1, L3) ----------
 
-    /// <summary>M1: a run token lives at most 15 minutes, whatever lifetime the presenting client has configured.</summary>
+    /// <summary>
+    ///     M1: a run token lives at most 15 minutes. The token endpoint sets that lifetime on every run token
+    ///     (<c>AgentRunConstants.RunTokenLifetime</c>); this test runs with the server's default client lifetime.
+    /// </summary>
     [Fact]
     public async Task M1_RunToken_LifetimeIsCappedAt15Minutes()
     {
@@ -769,9 +800,35 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         AssertRefused(status, body);
     }
 
+    /// <summary>A plain on-behalf-of (no octo_run, a pipeline service account) refuses a locked-out user as well.</summary>
+    [Fact]
+    public async Task L3_PlainOnBehalfOf_LockedOutUser_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: false);
+        await LockOutUserAsync();
+
+        var (status, body) = await PostAsync(new()
+        {
+            ["grant_type"] = OnBehalfOf,
+            ["client_id"] = PlainServiceAccountId,
+            ["client_secret"] = PlainServiceAccountSecret,
+            ["subject_token"] = MintUserToken(),
+            ["subject_token_type"] = AccessTokenType,
+            ["scope"] = ApiScope
+        }, ct);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_grant");
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
     // ---------- Confirm tokens (octo_proposal) ----------
 
     private const string Proposal = "6751a0c2a9e3b1d4c5f60789:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    private const string OtherProposal =
+        "6751a0c2a9e3b1d4c5f60790:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
     /// <summary>P3/P4: a confirm token binds the proposal, runs on the user through the agent, lives at most 5 minutes.</summary>
     [Fact]
@@ -952,6 +1009,160 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         var (status, body) = await AgentExchangeAsync(MintToken(claims), ct);
 
         AssertRefused(status, body);
+    }
+
+    // ---------- Security Office review of PR 350: abuse cases 2-5 ----------
+
+    /// <summary>A13 (identity side): a run token never mints a confirm token as on-behalf-of subject.</summary>
+    [Fact]
+    public async Task A13_RunToken_AsSubjectOfAConfirmRequest_IsRefused_InvalidGrant()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var runToken = await IssueRunTokenAsync(ct);
+
+        var (status, body) = await DelegateThroughAgentAsync(runToken, ct, runId: null, proposal: Proposal);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_grant");
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    /// <summary>A13 (identity side): an agent's own client_credentials token never mints a confirm token.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A13_AgentClientCredentialsToken_AsSubjectOfAConfirmRequest_IsRefused(bool withRun)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = AgentClientId,
+            ["client_secret"] = AgentSecret
+        };
+        if (withRun)
+        {
+            form["octo_run"] = RunId;
+        }
+
+        var (agentStatus, agent) = await PostAsync(form, ct);
+        agentStatus.Should().Be(HttpStatusCode.OK, "{0}", agent.ToJsonString());
+
+        var (status, body) = await DelegateThroughAgentAsync(agent["access_token"]!.GetValue<string>(), ct,
+            runId: null, proposal: Proposal);
+
+        AssertRefused(status, body);
+    }
+
+    /// <summary>
+    ///     The agent exchange's downstream token (octo_api with octo_run or octo_proposal) is never the subject of an
+    ///     on-behalf-of: not through the agent client (run or confirm request), not through a plain service account.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IX_X5_DownstreamToken_AsSubjectOfOnBehalfOf_IsRefused(bool fromConfirmToken)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var subject = fromConfirmToken ? await IssueConfirmTokenAsync(ct) : await IssueRunTokenAsync(ct);
+        var (exchangeStatus, exchanged) = await AgentExchangeAsync(subject, ct);
+        exchangeStatus.Should().Be(HttpStatusCode.OK, "{0}", exchanged.ToJsonString());
+        var downstream = exchanged["access_token"]!.GetValue<string>();
+
+        var (runStatus, runBody) = await DelegateThroughAgentAsync(downstream, ct);
+        AssertRefused(runStatus, runBody);
+
+        var (confirmStatus, confirmBody) = await DelegateThroughAgentAsync(downstream, ct, runId: null,
+            proposal: Proposal);
+        AssertRefused(confirmStatus, confirmBody);
+
+        var (plainStatus, plainBody) = await PostAsync(new()
+        {
+            ["grant_type"] = OnBehalfOf,
+            ["client_id"] = PlainServiceAccountId,
+            ["client_secret"] = PlainServiceAccountSecret,
+            ["subject_token"] = downstream,
+            ["subject_token_type"] = AccessTokenType,
+            ["scope"] = ApiScope
+        }, ct);
+        plainStatus.Should().Be(HttpStatusCode.BadRequest, "{0}", plainBody.ToJsonString());
+        plainBody["error"]!.GetValue<string>().Should().Be("invalid_grant");
+        plainBody.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    /// <summary>
+    ///     octo_run and octo_proposal are refused on the token exchange (a valid request that reaches the token
+    ///     endpoint). For refresh token, authorization code and device code OpenIddict refuses an invalid grant before
+    ///     the endpoint, so their rule is pinned by the unit test <c>AgentRunGrantRuleTests</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("octo_run", RunId)]
+    [InlineData("octo_proposal", Proposal)]
+    public async Task RunOrProposal_OnTheTokenExchange_IsRefused_InvalidRequest(string parameter, string value)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await PostAsync(new()
+        {
+            ["grant_type"] = TokenExchange,
+            ["client_id"] = McpExchangeClientId,
+            ["client_secret"] = McpExchangeSecret,
+            ["subject_token"] = await IssueRunTokenAsync(ct),
+            ["subject_token_type"] = AccessTokenType,
+            ["scope"] = ApiScope,
+            [parameter] = value
+        }, ct);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_request");
+        body.ContainsKey("access_token").Should().BeFalse();
+    }
+
+    /// <summary>
+    ///     An actor disabled after it obtained a run or confirm token can no longer use it: the agent exchange checks
+    ///     that the actor exists and is enabled at exchange time.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IX_ActorDisabledAfterTheDelegation_IsRefused(bool confirmToken)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var subject = confirmToken ? await IssueConfirmTokenAsync(ct) : await IssueRunTokenAsync(ct);
+        using (var scope = _host.Services.CreateScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IOctoClientStore>();
+            (await store.MutateAsync(ActorClientId, client =>
+            {
+                client.Enabled = false;
+                return true;
+            }))!.Enabled.Should().BeFalse();
+        }
+
+        var (status, body) = await AgentExchangeAsync(subject, ct);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_grant");
+        body.ContainsKey("access_token").Should().BeFalse();
+        await _audit.Received().StoreFailureAsync(Arg.Any<string>(),
+            Arg.Is<string>(m => m.Contains("the actor client does not exist or is disabled")));
+    }
+
+    /// <summary>The same exchange succeeds while the actor is enabled (the refusal above is the disable, nothing else).</summary>
+    [Fact]
+    public async Task IX_ActorEnabled_ConfirmToken_IsExchanged()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+
+        var (status, body) = await AgentExchangeAsync(await IssueConfirmTokenAsync(ct), ct);
+
+        status.Should().Be(HttpStatusCode.OK, "{0}", body.ToJsonString());
     }
 
     private async Task<string> IssueConfirmTokenAsync(CancellationToken ct)
