@@ -17,7 +17,7 @@ using Xunit;
 namespace IdentityServices.IntegrationTests.Persistence;
 
 /// <summary>
-///     AB#10148 invariant: a revoked role has no remaining copy. A role assignment (group or client -> role) that is stored
+///     Invariant: a revoked role has no remaining copy. A role assignment (group or client -> role) that is stored
 ///     twice - written before the store enforced uniqueness, as found on a production tenant - must be revoked
 ///     completely by the identity stores, so the role is no longer effective. The second copy is planted with a raw
 ///     MongoDB write after dropping the unique association index, because no repository write path can store it.
@@ -47,6 +47,8 @@ public class AssociationDuplicateRevokeIntegrationTests : IClassFixture<Identity
         await groupStore.AddMemberClientAsync(groupRtId, clientRtId.ToString());
         await PlantSecondCopyAsync(groupRtId, roleRtId);
         (await CountAsync(groupRtId, roleRtId)).Should().Be(2);
+        (await clientRoleStore.GetEffectiveRoleNamesAsync(clientRtId)).Should().Contain(roleName,
+            "the member client holds the role through the group before the revoke");
 
         await groupStore.SetRoleIdsAsync(groupRtId, []);
 
@@ -67,6 +69,8 @@ public class AssociationDuplicateRevokeIntegrationTests : IClassFixture<Identity
         var clientRtId = await CreateClientAsync(repo, NewId("cDupR"));
         await clientRoleStore.AddRoleAsync(clientRtId, roleName);
         await PlantSecondCopyAsync(clientRtId, roleRtId);
+        (await CountAsync(clientRtId, roleRtId)).Should().Be(2);
+        (await clientRoleStore.GetEffectiveRoleNamesAsync(clientRtId)).Should().Contain(roleName);
 
         await clientRoleStore.RemoveRoleAsync(clientRtId, roleName);
 
