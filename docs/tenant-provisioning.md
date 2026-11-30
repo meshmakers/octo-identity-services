@@ -84,6 +84,58 @@ scripts/identity-bootstrap-seed-check.sh --context <kube-context> [tenant ...]
 # local lane stack: --namespace octo-infra --pod mongodb-0 --container mongodb --password-file <file> --system-db <system db>
 ```
 
+**Duplicate associations: check and cleanup.** The same overlap could write an association twice. A revoke deletes
+only one copy, so the other keeps the grant (a role stays assigned after it was removed). Two scripts find and remove
+such copies; both share the MongoDB access of the seed check (`scripts/lib/identity-mongo.sh`: mongosh in the MongoDB
+pod, password on stdin only, the same connection options).
+
+1. `scripts/identity-association-duplicate-check.sh` (read-only) groups **all** documents of `RtAssociation` per tenant
+   database by origin, association role and target (not only the seed associations) and prints every group with more
+   than one document as TSV: `tenant role origin target count ids created identical`, the `_id`s oldest first, their
+   creation time from the ObjectId, and `identical` = `yes` when the copies are equal in every field but `_id`. Exit
+   0 = none, 2 = duplicates, 1 = incomplete (a tenant without database, a read error, more than `--max-groups` groups).
+   One aggregation per tenant (stages `$group`, `$match`, `$sort`, `$limit`), `allowDiskUse: false`, `maxTimeMS` on
+   every operation (`--max-time-ms`, default 60 s), `readPreference=secondaryPreferred`. Its guard refuses a delete, an
+   output stage (`$out`, `$merge`) and any aggregation operator outside that list.
+2. `scripts/identity-association-duplicate-cleanup.sh` takes that output (edited down to the groups to clean if
+   needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group and deletes the others
+   by `_id`. Without `--apply` it is a dry run that prints which `_id`s it keeps and deletes. With `--apply` it reads
+   every group again, writes the full canonical Extended JSON of every document to delete into a new local file
+   (`--backup-dir`, `assoc-dup-backup-<tenant>-<UTC>.jsonl`, mode 600, never overwritten) and reads it back, checks
+   everything again, deletes, and prints a re-check (remaining documents per group, kept document present). Exit 0 =
+   dry run or clean result, 3 = refused (nothing deleted), 2 = stopped or re-check not clean, 1 = error.
+
+Invariant of the cleanup: in the tenant's own database it deletes a document of `RtAssociation` only when its group
+in the database is exactly the `_id`s of the input, still has at least two documents, all equal apart from `_id`;
+when it is not the oldest of the group, the oldest exists right before the delete, and its `_id` is in the backup file.
+Any violation refuses the whole run before the first delete; the delete filter names `_id`, origin, role and target.
+Abuse cases, each covered by `scripts/tests/identity-association-duplicate.test.sh`: wrong tenant (no input row of it,
+or unknown in the system database), stale input (a copy deleted or added since the check, or the same input run
+twice), a copy added between plan and apply, the kept copy deleted during apply (stops, never deletes the last copy),
+copies that differ, a backup that cannot be written or is incomplete, more than `--max-delete` (default 200) documents,
+malformed input (count and ids disagree, invalid ids, a group listed twice), a write call or an output stage planted in
+either JavaScript.
+
+Runbook (shared clusters only with the developer's go for that cluster, via breakglass or Semaphore; the cleanup needs
+a MongoDB user that may delete in the tenant database):
+
+```bash
+scripts/identity-association-duplicate-check.sh --context <ctx> > dup.tsv           # all tenants, read-only
+scripts/identity-association-duplicate-cleanup.sh --context <ctx> --tenant <t> --input dup.tsv   # dry run
+scripts/identity-association-duplicate-cleanup.sh --context <ctx> --tenant <t> --input dup.tsv --apply --backup-dir <dir>
+scripts/identity-association-duplicate-check.sh --context <ctx> <t>                  # expect exit 0
+```
+
+A group whose copies differ (`identical` = `no:<fields>`) is refused; remove its row from the input and decide it by
+hand. To restore, insert each line of the backup file again with mongosh (`EJSON.parse(line)` into
+`getSiblingDB("<db>").getCollection("RtAssociation").insertOne(...)`). Run the cleanup when no role or permission
+changes run in the tenant: a concurrent revoke of the kept copy between the last check and a delete stops the run, but
+the window is not closed by a transaction. Tests: `bash scripts/tests/identity-association-duplicate.test.sh` (fake
+kubectl; the real JavaScript against an in-memory MongoDB, `scripts/tests/lib/fake-mongosh.mjs`) and, manually with
+Docker, `bash scripts/tests/identity-association-duplicate.e2e.sh` (the unchanged scripts against a throwaway
+single-node MongoDB replica set through a kubectl shim: check, dry run, refusals, apply, re-check, restore of a backup
+line; it stops only its own container).
+
 ### Mirror roles in the tenant setup
 
 The tenant setup provisions the mirrors of the flagged clients of the system tenant into every tenant at any depth (a scratch

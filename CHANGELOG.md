@@ -24,6 +24,15 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   (`AgentClient`), so a token the agent requested without any scope cannot take that path either; every refusal is
   audited. Details: `docs/cross-tenant-authentication.md`, "Agent token exchange".
 
+- AB#9803 New: duplicate association check and cleanup. `scripts/identity-association-duplicate-check.sh` (read-only)
+  reports every group of `RtAssociation` documents with the same origin, role and target per tenant database (all
+  associations, not only the seed): count, `_id`s oldest first with their ObjectId creation time, and whether the copies
+  are identical; one bounded aggregation per tenant (`$group`/`$match`/`$sort`/`$limit`, `allowDiskUse: false`,
+  `maxTimeMS`, secondaryPreferred), guard against deletes and output stages. `scripts/identity-association-duplicate-cleanup.sh`
+  keeps the oldest copy per group of one tenant and deletes the others by `_id`: dry run by default, `--apply` writes a
+  local backup of every document first and refuses on stale input, differing copies, an unwritable or incomplete
+  backup or more than `--max-delete`, then re-checks. Shared MongoDB access in `scripts/lib/identity-mongo.sh`.
+  A revoke deleted only one of two copies, so the grant stayed. Details: `docs/tenant-provisioning.md`.
 - AB#9803 New: read-only seed check `scripts/identity-bootstrap-seed-check.sh`. Lists per tenant database whether the 41
   entities and 23 associations of System.Identity.Bootstrap 1.10.0 exist exactly once, with their CK type, and whether a
   seed client carries `provisionedByParentTenantId` of a tenant outside the tenant's ancestors - the traces concurrent
