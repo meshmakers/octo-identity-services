@@ -294,7 +294,10 @@ public class CreateIdentityDataCommandRequestConsumer(
     ///     nothing else (no roles, no secret); the actor must be the client identity's <b>own configuration</b> names
     ///     (<see cref="OctoIdentityServicesOptions.AiServiceClientId" />, never the request's choice), must exist in the
     ///     tenant, must be confidential (requires a secret and has one), must not be the agent itself and must not be an agent
-    ///     client (scope <c>octo_agent</c>) - an agent never acts as another agent. Anything else is refused with a warning
+    ///     client (scope <c>octo_agent</c>) - an agent never acts as another agent. The target is an agent client only when
+    ///     the client <b>in identity's store</b> already holds the scope <c>octo_agent</c>; the request's own scopes never
+    ///     decide it (Security Office, review of PR 350: otherwise a request claiming <c>octo_agent</c> for an existing
+    ///     service account would give the AI service client a MayActAs edge to it). Anything else is refused with a warning
     ///     and changes nothing. Idempotent: an existing edge is left alone. A tenant without the agent client (blueprint not
     ///     installed) is skipped.
     /// </summary>
@@ -327,6 +330,14 @@ public class CreateIdentityDataCommandRequestConsumer(
         {
             logger.LogInformation(
                 "Agent client '{ClientId}' does not exist in tenant '{TenantId}' (blueprint not installed); no MayActAs edge added.",
+                distClientDto.ClientId, tenantRepository.TenantId);
+            return;
+        }
+
+        if (agent.AllowedScopes?.Contains(AgentExchangeConstants.AgentScope) != true)
+        {
+            logger.LogWarning(
+                "Edges-only request for client '{ClientId}' in tenant '{TenantId}' refused: the stored client is no agent client (no scope octo_agent); the request's scopes never make it one.",
                 distClientDto.ClientId, tenantRepository.TenantId);
             return;
         }

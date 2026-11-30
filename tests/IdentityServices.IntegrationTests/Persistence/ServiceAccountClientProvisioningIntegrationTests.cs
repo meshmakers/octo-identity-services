@@ -613,6 +613,36 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
     }
 
     [Fact]
+    public async Task EdgesOnly_RequestWithAgentScope_ForAnExistingNonAgentClient_AddsNoEdge_AndChangesNothing()
+    {
+        // Security Office (review of PR 350, medium): a request that claims scope octo_agent for an EXISTING client that
+        // is no agent client (e.g. a privileged service account) gets no MayActAs edge from the AI service client, and
+        // the client is neither replaced nor given the scope. Only the stored client's scopes decide "agent client".
+        await ArrangeAsync();
+        var actorId = $"octo-ai-adapter-{Guid.NewGuid():N}";
+        var serviceAccountId = $"privileged-sa-{Guid.NewGuid():N}";
+        await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId)
+        {
+            Clients = [BuildActorClientDto(actorId), BuildActorClientDto(serviceAccountId)]
+        });
+        var before = await LoadClientAsync(serviceAccountId);
+        before.Should().NotBeNull();
+        before!.AllowedScopes.Should().NotContain("octo_agent");
+        var request = BuildEdgesOnlyRequest([actorId]);
+        request = request with
+        {
+            Clients = [request.Clients!.First() with { ClientId = serviceAccountId, AllowedScopes = ["octo_agent"] }]
+        };
+
+        await ConsumeAsync(request, actorId);
+
+        (await HasMayActAsEdgeAsync(actorId, serviceAccountId)).Should().BeFalse();
+        var after = await LoadClientAsync(serviceAccountId);
+        after!.RtVersion.Should().Be(before.RtVersion, "the refused request changes nothing");
+        after.AllowedScopes.Should().NotContain("octo_agent");
+    }
+
+    [Fact]
     public async Task ReRegistration_KeepsTheMirrorSettings()
     {
         // The replace of a re-registration writes a fresh entity; it never drops AutoProvisionInChildTenants
