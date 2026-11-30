@@ -38,7 +38,7 @@ docker exec -i "$E2E_CONTAINER" mongosh --quiet --eval '
     const pw = require("fs").readFileSync(0, "utf8").split("\n")[0];
     db.getSiblingDB("admin").createUser({ user: "octo-system-admin", pwd: pw, roles: ["root"] });' <"$TMP/pw" >/dev/null
 
-# Fixture: system tenant (one association), tenant meshmakers: group A 2 copies, group B 3 copies (all identical, with
+# Fixture: system tenant (one association), tenant acme: group A 2 copies, group B 3 copies (all identical, with
 # an array field), group C 2 copies that differ in rtState, one single association; tenant clean: one association.
 docker exec -i "$E2E_CONTAINER" mongosh --quiet >/dev/null <<'JS'
 const G = ObjectId("660000000000000000000040");
@@ -47,10 +47,10 @@ const a = (id, target, extra) => Object.assign({ _id: ObjectId(id), associationR
     targetRtId: ObjectId(target), targetCkAttributeIds: ["System/Name"] }, extra || {});
 const sys = db.getSiblingDB("octosystem");
 sys.getCollection("RtEntity_SystemTenant").insertMany([
-    { _id: ObjectId("640000000000000000000001"), ckTypeId: "System/Tenant", attributes: { tenantId: "meshmakers", databaseName: "meshmakers" } },
+    { _id: ObjectId("640000000000000000000001"), ckTypeId: "System/Tenant", attributes: { tenantId: "acme", databaseName: "acme" } },
     { _id: ObjectId("640000000000000000000002"), ckTypeId: "System/Tenant", attributes: { tenantId: "clean" } }]);
 sys.getCollection("RtAssociation").insertOne(a("650000000000000000000e01", "660000000000000000000001"));
-db.getSiblingDB("meshmakers").getCollection("RtAssociation").insertMany([
+db.getSiblingDB("acme").getCollection("RtAssociation").insertMany([
     a("660000000000000000000a02", "660000000000000000000001"), a("650000000000000000000a01", "660000000000000000000001"),
     a("670000000000000000000b03", "660000000000000000000002"), a("650000000000000000000b01", "660000000000000000000002"),
     a("660000000000000000000b02", "660000000000000000000002"),
@@ -84,38 +84,38 @@ export -f ids msh; export E2E_CONTAINER MSYS_NO_PATHCONV
 
 run identity-association-duplicate-check
 cp "$TMP/out" "$TMP/check.tsv"
-check "check (all tenants): exit 2, three groups" bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^meshmakers	" "$2")" -eq 3 ]' _ "$RC" "$TMP/check.tsv"
+check "check (all tenants): exit 2, three groups" bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^acme	" "$2")" -eq 3 ]' _ "$RC" "$TMP/check.tsv"
 check "check: group A oldest first with ObjectId creation times, identical" \
-    grep -q -P '^meshmakers\tSystem.Identity/AssignedRole\t660000000000000000000040\t660000000000000000000001\t2\t650000000000000000000a01,660000000000000000000a02\t2023-09-12T06:06:56.000Z,2024-03-24T10:27:12.000Z\tyes$' "$TMP/check.tsv"
-check "check: group C reported as differing in rtState" grep -q -P '\t650000000000000000000c01,660000000000000000000c02\t.*\tno:rtState$' "$TMP/check.tsv"
+    grep -q -x -F "$(printf 'acme\tSystem.Identity/AssignedRole\t660000000000000000000040\t660000000000000000000001\t2\t650000000000000000000a01,660000000000000000000a02\t2023-09-12T06:06:56.000Z,2024-03-24T10:27:12.000Z\tyes')" "$TMP/check.tsv"
+check "check: group C reported as differing in rtState" grep -q -E "$(printf '\t650000000000000000000c01,660000000000000000000c02\t.*\tno:rtState$')" "$TMP/check.tsv"
 check "check: real replica set, secondaryPreferred" grep -q 'replicaSet=rs0 members=1, readPreference=secondaryPreferred' "$TMP/err"
 check "check: password never in the output" bash -c '! grep -q -F -f "$1" "$2" "$3"' _ "$TMP/pw" "$TMP/out" "$TMP/err"
 
-grep -v -P '\tno:' "$TMP/check.tsv" >"$TMP/ab.tsv"
+grep -v -F "$(printf '\tno:')" "$TMP/check.tsv" >"$TMP/ab.tsv"
 mkdir -p "$TMP/bk"
-run identity-association-duplicate-cleanup --tenant meshmakers --input "$TMP/ab.tsv" --backup-dir "$TMP/bk"
+run identity-association-duplicate-cleanup --tenant acme --input "$TMP/ab.tsv" --backup-dir "$TMP/bk"
 check "cleanup dry run: exit 0, 3 to delete, nothing deleted, no backup" \
-    bash -c '[ "$1" -eq 0 ] && [ "$(grep -c "^DELETE	" "$2")" -eq 3 ] && [ -z "$(ls "$3")" ] && [ "$(ids meshmakers 660000000000000000000002)" = 650000000000000000000b01,660000000000000000000b02,670000000000000000000b03 ]' \
+    bash -c '[ "$1" -eq 0 ] && [ "$(grep -c "^DELETE	" "$2")" -eq 3 ] && [ -z "$(ls "$3")" ] && [ "$(ids acme 660000000000000000000002)" = 650000000000000000000b01,660000000000000000000b02,670000000000000000000b03 ]' \
     _ "$RC" "$TMP/out" "$TMP/bk"
-run identity-association-duplicate-cleanup --tenant meshmakers --input "$TMP/check.tsv" --backup-dir "$TMP/bk" --apply
+run identity-association-duplicate-cleanup --tenant acme --input "$TMP/check.tsv" --backup-dir "$TMP/bk" --apply
 check "cleanup refuses differing copies (exit 3), nothing deleted" \
-    bash -c '[ "$1" -eq 3 ] && [ "$(ids meshmakers 660000000000000000000003)" = 650000000000000000000c01,660000000000000000000c02 ] && [ "$(ids meshmakers 660000000000000000000001)" = 650000000000000000000a01,660000000000000000000a02 ]' _ "$RC"
+    bash -c '[ "$1" -eq 3 ] && [ "$(ids acme 660000000000000000000003)" = 650000000000000000000c01,660000000000000000000c02 ] && [ "$(ids acme 660000000000000000000001)" = 650000000000000000000a01,660000000000000000000a02 ]' _ "$RC"
 run identity-association-duplicate-cleanup --tenant clean --input "$TMP/ab.tsv" --backup-dir "$TMP/bk" --apply
 check "cleanup refuses the wrong tenant (exit 3)" test "$RC" -eq 3
 
-run identity-association-duplicate-cleanup --tenant meshmakers --input "$TMP/ab.tsv" --backup-dir "$TMP/bk" --apply
+run identity-association-duplicate-cleanup --tenant acme --input "$TMP/ab.tsv" --backup-dir "$TMP/bk" --apply
 BACKUP="$(ls "$TMP"/bk/*.jsonl 2>/dev/null | head -1)"
 check "cleanup apply: exit 0, 3 deleted, re-check 1 remaining + kept present per group" \
     bash -c '[ "$1" -eq 0 ] && [ "$(grep -c "^DELETED	" "$2")" -eq 3 ] && [ "$(grep -c "^RECHECK	.*	1	yes$" "$2")" -eq 2 ]' _ "$RC" "$TMP/out"
 check "cleanup apply: database holds only the oldest copies; C and the single association untouched" \
-    bash -c '[ "$(ids meshmakers 660000000000000000000001)" = 650000000000000000000a01 ] && [ "$(ids meshmakers 660000000000000000000002)" = 650000000000000000000b01 ] && [ "$(ids meshmakers 660000000000000000000003)" = 650000000000000000000c01,660000000000000000000c02 ] && [ "$(ids meshmakers 660000000000000000000004)" = 650000000000000000000d01 ] && [ "$(ids octosystem 660000000000000000000001)" = 650000000000000000000e01 ]'
+    bash -c '[ "$(ids acme 660000000000000000000001)" = 650000000000000000000a01 ] && [ "$(ids acme 660000000000000000000002)" = 650000000000000000000b01 ] && [ "$(ids acme 660000000000000000000003)" = 650000000000000000000c01,660000000000000000000c02 ] && [ "$(ids acme 660000000000000000000004)" = 650000000000000000000d01 ] && [ "$(ids octosystem 660000000000000000000001)" = 650000000000000000000e01 ]'
 check "backup: 3 canonical EJSON documents of the deleted ids" \
     bash -c '[ "$(wc -l <"$1")" -eq 3 ] && grep -q "{\"_id\":{\"\$oid\":\"660000000000000000000a02\"}" "$1" && grep -q "\"originRtId\":{\"\$oid\":\"660000000000000000000040\"}" "$1" && grep -q "\"targetCkAttributeIds\":\[\"System/Name\"\]" "$1"' _ "$BACKUP"
 
 # Restore one document from the backup and compare it field by field with the kept copy of its group (BSON round trip).
 docker exec -i "$E2E_CONTAINER" sh -c 'cat >/tmp/backup.jsonl' <"$BACKUP"
 RESTORED="$(msh <<'JS' | tr -d '\r'
-const c = connect("mongodb://localhost:27017/admin?directConnection=true").getSiblingDB("meshmakers").getCollection("RtAssociation");
+const c = connect("mongodb://localhost:27017/admin?directConnection=true").getSiblingDB("acme").getCollection("RtAssociation");
 const line = require("fs").readFileSync("/tmp/backup.jsonl", "utf8").split("\n").find(l => l.includes("660000000000000000000a02"));
 c.insertOne(EJSON.parse(line));
 const restored = c.findOne({ _id: ObjectId("660000000000000000000a02") }), kept = c.findOne({ _id: ObjectId("650000000000000000000a01") });
@@ -126,13 +126,13 @@ JS
 check "backup restores the document with the same BSON types (restore path of the runbook)" test "$RESTORED" = same
 
 KEEP_INPUT="$TMP/ab.tsv"
-run identity-association-duplicate-cleanup --tenant meshmakers --input "$KEEP_INPUT" --backup-dir "$TMP/bk" --apply
+run identity-association-duplicate-cleanup --tenant acme --input "$KEEP_INPUT" --backup-dir "$TMP/bk" --apply
 check "same input again: refused (stale), nothing deleted" \
-    bash -c '[ "$1" -eq 3 ] && [ "$(ids meshmakers 660000000000000000000002)" = 650000000000000000000b01 ] && [ "$(ids meshmakers 660000000000000000000001)" = 650000000000000000000a01,660000000000000000000a02 ]' _ "$RC"
+    bash -c '[ "$1" -eq 3 ] && [ "$(ids acme 660000000000000000000002)" = 650000000000000000000b01 ] && [ "$(ids acme 660000000000000000000001)" = 650000000000000000000a01,660000000000000000000a02 ]' _ "$RC"
 
-run identity-association-duplicate-check meshmakers
+run identity-association-duplicate-check acme
 check "check after cleanup: only the restored A and the differing C are left (exit 2, 2 groups)" \
-    bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^meshmakers	" "$2")" -eq 2 ] && ! grep -q 660000000000000000000002 "$2"' _ "$RC" "$TMP/out"
+    bash -c '[ "$1" -eq 2 ] && [ "$(grep -c "^acme	" "$2")" -eq 2 ] && ! grep -q 660000000000000000000002 "$2"' _ "$RC" "$TMP/out"
 run identity-association-duplicate-check clean octosystem
 check "check of the clean tenants: exit 0" test "$RC" -eq 0
 

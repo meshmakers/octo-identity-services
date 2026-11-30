@@ -10,7 +10,8 @@
 // allowDiskUse, read preference and the absence of writes.
 // Fault injection: FAKE_AGG_ERROR=<db> (aggregate throws in that db), FAKE_VANISH=<hex> (that document disappears
 // right before the first check of its existence by _id), FAKE_APPLY_INSERT=<json doc> (inserted before an apply run),
-// FAKE_CORRUPT_BACKUP=1 (EJSON.stringify returns a broken document).
+// FAKE_APPLY_MUTATE=<json { db, target, set }> (fields set on every copy before an apply run), FAKE_CORRUPT_BACKUP=1
+// (EJSON.stringify returns a broken document).
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import vm from "node:vm";
 
@@ -45,6 +46,12 @@ let dirty = false;
 if (process.env.FAKE_APPLY_INSERT && code.includes('"mode":"apply"')) {
     const doc = revive(JSON.parse(process.env.FAKE_APPLY_INSERT));
     data[doc.__db].RtAssociation.push(Object.fromEntries(Object.entries(doc).filter(([k]) => k !== "__db")));
+    dirty = true;
+}
+if (process.env.FAKE_APPLY_MUTATE && code.includes('"mode":"apply"')) {
+    // { db, target, set }: sets fields on every association to that target (all copies alike, so they stay identical).
+    const m = JSON.parse(process.env.FAKE_APPLY_MUTATE);
+    data[m.db].RtAssociation.filter(d => d.targetRtId.h === m.target).forEach(d => Object.assign(d, m.set));
     dirty = true;
 }
 
@@ -141,7 +148,7 @@ const sandbox = {
     print: s => process.stdout.write(String(s) + "\n"),
     connect: url => { op("connect " + url.replace(/\/\/[^@]*@/, "//***@")); return conn; },
     require: m => { if (m !== "fs") throw new Error("require " + m); return { readFileSync: () => stdin }; },
-    ObjectId, EJSON
+    ObjectId, EJSON, Buffer
 };
 try {
     vm.runInNewContext(code, sandbox, { filename: "run.js" });

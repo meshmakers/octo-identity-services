@@ -5,7 +5,7 @@
 // globals `conn` (readPreference=primary, writeConcern majority) and `PARAMS`:
 //   { systemDb, tenant, mode: "plan"|"apply", maxTimeMs, maxDelete,
 //     groups: [{ o: originHex, r: roleId, t: targetHex, ids: [hex, ...] }],   (from the check's output)
-//     expectDelete: [hex, ...] }                                             (apply: the _ids in the local backup)
+//     expectBackup: [base64, ...] }   (apply: every line of the local backup file, base64 of its canonical EJSON)
 //
 // Invariant: in the database of PARAMS.tenant, collection RtAssociation, it deletes a document only when
 //   (1) its _id is in the input group and the group's documents in the database are exactly the input _ids (no copy
@@ -13,8 +13,8 @@
 //   (2) the group still has at least two documents, all equal in every field but _id,
 //   (3) it is not the oldest document of the group (smallest ObjectId; that one is kept), and the kept document
 //       exists right before the delete,
-//   (4) apply only: its _id is in expectDelete, the _ids the shell script backed up, and the set of _ids to delete is
-//       exactly that set.
+//   (4) apply only: it is in the backup the shell script wrote and read back, byte for byte (canonical EJSON), and
+//       the documents to delete are exactly the documents of the backup.
 // One violated condition anywhere refuses the whole run before the first delete. The delete filter names the _id and
 // the group's origin, role and target, so it cannot hit another document. It never touches another collection or
 // database. The only write call is the one deleteOne below; the shell script's guard refuses every other one.
@@ -79,8 +79,16 @@ if (associations) {
 const toDelete = [];
 plan.forEach(p => p.remove.forEach(d => toDelete.push(hex(d._id))));
 if (toDelete.length > PARAMS.maxDelete) refuse(toDelete.length + " documents to delete, more than --max-delete " + PARAMS.maxDelete);
-if (PARAMS.mode === "apply" && !refusals.length && !sameSet(toDelete, PARAMS.expectDelete)) {
-    refuse("the documents to delete (" + toDelete.join(",") + ") are not the backed-up ones (" + PARAMS.expectDelete.join(",") + ")");
+// Apply: the documents to delete must be exactly the backed-up ones, in content too (a change between plan and apply
+// would otherwise leave an older version in the backup).
+if (PARAMS.mode === "apply" && !refusals.length) {
+    const backup = PARAMS.expectBackup.map(b => Buffer.from(b, "base64").toString("utf8"));
+    const current = [];
+    plan.forEach(p => p.remove.forEach(d => current.push(EJSON.stringify(d, { relaxed: false }))));
+    if (!sameSet(current, backup)) {
+        refuse("the documents to delete (" + toDelete.join(",") + ") are not exactly the backed-up ones (" +
+            backup.length + " in the backup)");
+    }
 }
 
 if (refusals.length) {
@@ -103,7 +111,7 @@ if (refusals.length) {
                     aborted = true;
                     break;
                 }
-                const res = associations.deleteOne(Object.assign({ _id: d._id }, keyOf(p.g)), { writeConcern: { w: "majority" } });
+                const res = associations.deleteOne(Object.assign({ _id: d._id }, keyOf(p.g)), { writeConcern: { w: "majority", wtimeout: 30000 } });
                 if (!res || res.deletedCount !== 1) {
                     out("ABORT", [label(p.g) + ": delete of " + hex(d._id) + " removed " + (res ? res.deletedCount : "?") + " documents, stopping"]);
                     aborted = true;

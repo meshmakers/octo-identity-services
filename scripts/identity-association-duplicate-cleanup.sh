@@ -11,8 +11,9 @@
 #      differ in more than _id, or when the tenant or its database is not found;
 #   2. backup: the full canonical Extended JSON of every document to delete is written to a new local file
 #      (--backup-dir, mode 600, never overwritten) and read back; when it is incomplete nothing is deleted;
-#   3. apply: everything of step 1 is checked again, the set to delete must equal the _ids in the backup file, the
-#      kept document must exist right before each delete, and each deleteOne names _id, origin, role and target;
+#   3. apply: everything of step 1 is checked again, the documents to delete must equal the lines of the backup file
+#      byte for byte, the kept document must exist right before each delete, and each deleteOne names _id, origin,
+#      role and target (writeConcern majority with a 30 s timeout);
 #   4. re-check: remaining documents per group (expected 1) and whether the kept document is present.
 # The invariant and its abuse cases are in identity-association-duplicate-cleanup.js and docs/tenant-provisioning.md;
 # scripts/tests/identity-association-duplicate.test.sh tests each of them.
@@ -63,7 +64,7 @@ cleanup_guard() {
         echo "refusing: $(basename "$CLEANUP_JS") contains an aggregation" >&2; refused=1
     fi
     n="$(grep -c -E '\.[[:space:]]*delete[A-Za-z]*[[:space:]]*\(' "$CLEANUP_JS" || true)"
-    if [ "$n" -ne 1 ] || ! grep -q -E 'associations\.deleteOne\(Object\.assign\(\{ _id: d\._id \}, keyOf\(p\.g\)\), \{ writeConcern: \{ w: "majority" \} \}\)' "$CLEANUP_JS"; then
+    if [ "$n" -ne 1 ] || ! grep -q -E 'associations\.deleteOne\(Object\.assign\(\{ _id: d\._id \}, keyOf\(p\.g\)\), \{ writeConcern: \{ w: "majority", wtimeout: 30000 \} \}\)' "$CLEANUP_JS"; then
         grep -n -E '\.[[:space:]]*delete[A-Za-z]*[[:space:]]*\(' "$CLEANUP_JS" >&2 || true
         echo "refusing: $(basename "$CLEANUP_JS") must contain exactly the one deleteOne by _id and group key ($n delete calls)" >&2
         refused=1
@@ -156,13 +157,13 @@ done <"$INPUT"
 [ "$OTHER_ROWS" -eq 0 ] || echo "Note: $OTHER_ROWS input row(s) of other tenants ignored" >&2
 
 params() { # params <mode> <expect-delete-json>
-    printf 'const PARAMS = {"systemDb":"%s","tenant":"%s","mode":"%s","maxTimeMs":%s,"maxDelete":%s,"groups":[%s],"expectDelete":[%s]};' \
+    printf 'const PARAMS = {"systemDb":"%s","tenant":"%s","mode":"%s","maxTimeMs":%s,"maxDelete":%s,"groups":[%s],"expectBackup":[%s]};' \
         "$MONGO_SYSTEM_DB" "$TENANT" "$1" "$MAX_TIME_MS" "$MAX_DELETE" "$GROUPS_JSON" "$2"
 }
 cleanup_guard || mongo_die "guard refused the JavaScript -- not running anything"
 
 mongo_setup assoc-dup-cleanup
-QUERY="readPreference=primary&w=majority"
+QUERY="readPreference=primary&w=majority&wtimeoutMS=30000"
 PLAN="$MONGO_WORK/plan.out"
 echo "Planning in $MONGO_CONTEXT ($MONGO_NAMESPACE/$MONGO_POD), tenant $TENANT, $NGROUPS group(s), read only ..." >&2
 if ! mongo_run_js "$QUERY" "$(params plan '')" "$CLEANUP_JS" "$PLAN"; then
@@ -199,14 +200,19 @@ sed -n 's/^{"_id":{"\$oid":"\([0-9a-f]\{24\}\)"}.*/\1/p' "$BACKUP" >"$MONGO_WORK
 [ "$backup_ok" = true ] || { MONGO_PW=""; mongo_die "backup $BACKUP does not hold every document to delete -- nothing deleted"; }
 echo "Backup: $BACKUP ($NDELETE document(s))" >&2
 
-# The set to delete is taken from the backup file itself, so nothing is deleted that is not in it.
-EXPECT_JSON="$(sed 's/.*/"&"/' "$MONGO_WORK/backup.ids" | paste -s -d, -)"
+# The apply run gets the backup file itself (each line base64, a JSON-safe alphabet) and deletes only when the
+# documents to delete are exactly those lines, byte for byte -- nothing is deleted that is not in the backup as it is.
+EXPECT_JSON=""
+while IFS= read -r line || [ -n "$line" ]; do
+    EXPECT_JSON="${EXPECT_JSON:+$EXPECT_JSON,}\"$(printf '%s' "$line" | base64 | tr -d '\n\r')\""
+done <"$BACKUP"
 APPLY_OUT="$MONGO_WORK/apply.out"
 echo "Deleting ..." >&2
 if ! mongo_run_js "$QUERY" "$(params apply "$EXPECT_JSON")" "$CLEANUP_JS" "$APPLY_OUT"; then
     mongo_show_error; MONGO_PW=""
     grep -E '^DELETED	' "$APPLY_OUT" >&2 || true
-    mongo_die "apply failed -- see the DELETED lines above; backup $BACKUP"
+    # A delete whose majority acknowledgement timed out is applied on the primary but has no DELETED line.
+    mongo_die "apply failed -- see the DELETED lines above; a delete may be applied without one (write concern timeout): re-run the check; backup $BACKUP"
 fi
 MONGO_PW=""
 if grep -q '^REFUSE	' "$APPLY_OUT"; then

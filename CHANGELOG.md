@@ -30,7 +30,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   are identical; one bounded aggregation per tenant (`$group`/`$match`/`$sort`/`$limit`, `allowDiskUse: false`,
   `maxTimeMS`, secondaryPreferred), guard against deletes and output stages. `scripts/identity-association-duplicate-cleanup.sh`
   keeps the oldest copy per group of one tenant and deletes the others by `_id`: dry run by default, `--apply` writes a
-  local backup of every document first and refuses on stale input, differing copies, an unwritable or incomplete
+  local backup of every document first, deletes only documents equal to their backup line, and refuses on stale input, differing copies, an unwritable or incomplete
   backup or more than `--max-delete`, then re-checks. Shared MongoDB access in `scripts/lib/identity-mongo.sh`.
   A revoke deleted only one of two copies, so the grant stayed. Details: `docs/tenant-provisioning.md`.
 - AB#9803 New: read-only seed check `scripts/identity-bootstrap-seed-check.sh`. Lists per tenant database whether the 41

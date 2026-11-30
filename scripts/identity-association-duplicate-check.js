@@ -4,10 +4,10 @@
 // readPreference=secondaryPreferred) and `PARAMS` ({ systemDb, tenants: string[], maxTimeMs, maxGroups }).
 // Uses read operations only: one aggregation per tenant (stages group, match, sort and limit; never an output stage),
 // find() with a projection, estimatedDocumentCount(), toArray(), getCollectionNames() and getDBNames(). Every
-// operation carries maxTimeMS; the aggregation runs with allowDiskUse false. The shell script refuses to run this file
+// query and the aggregation carry maxTimeMS (the two metadata listings do not take it); the aggregation runs with allowDiskUse false. The shell script refuses to run this file
 // when it contains a write-capable call or an aggregation operator outside its allow list (see the guard there).
 //
-// Why: concurrent seed imports (AB#9803) could write an association twice. A revoke deletes only one copy, so the
+// Why: concurrent tenant seed imports could write an association twice. A revoke deletes only one copy, so the
 // other keeps the grant. This check groups ALL associations of a tenant by (originRtId, associationRoleId, targetRtId)
 // and reports every group with more than one document, not only the seed associations.
 //

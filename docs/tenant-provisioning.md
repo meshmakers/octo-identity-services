@@ -95,7 +95,7 @@ pod, password on stdin only, the same connection options).
    creation time from the ObjectId, and `identical` = `yes` when the copies are equal in every field but `_id`. Exit
    0 = none, 2 = duplicates, 1 = incomplete (a tenant without database, a read error, more than `--max-groups` groups).
    One aggregation per tenant (stages `$group`, `$match`, `$sort`, `$limit`), `allowDiskUse: false`, `maxTimeMS` on
-   every operation (`--max-time-ms`, default 60 s), `readPreference=secondaryPreferred`. Its guard refuses a delete, an
+   every query and the aggregation (`--max-time-ms`, default 60 s; the database and collection listings take none), `readPreference=secondaryPreferred`. Its guard refuses a delete, an
    output stage (`$out`, `$merge`) and any aggregation operator outside that list.
 2. `scripts/identity-association-duplicate-cleanup.sh` takes that output (edited down to the groups to clean if
    needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group and deletes the others
@@ -107,12 +107,12 @@ pod, password on stdin only, the same connection options).
 
 Invariant of the cleanup: in the tenant's own database it deletes a document of `RtAssociation` only when its group
 in the database is exactly the `_id`s of the input, still has at least two documents, all equal apart from `_id`;
-when it is not the oldest of the group, the oldest exists right before the delete, and its `_id` is in the backup file.
+when it is not the oldest of the group, the oldest exists right before the delete, and it is in the backup file byte for byte (canonical Extended JSON).
 Any violation refuses the whole run before the first delete; the delete filter names `_id`, origin, role and target.
 Abuse cases, each covered by `scripts/tests/identity-association-duplicate.test.sh`: wrong tenant (no input row of it,
 or unknown in the system database), stale input (a copy deleted or added since the check, or the same input run
-twice), a copy added between plan and apply, the kept copy deleted during apply (stops, never deletes the last copy),
-copies that differ, a backup that cannot be written or is incomplete, more than `--max-delete` (default 200) documents,
+twice), a copy added or changed between plan and apply, the kept copy deleted during apply (stops, never deletes the last copy),
+copies that differ, a backup that cannot be written (missing directory, existing file) or is incomplete, more than `--max-delete` (default 200) documents,
 malformed input (count and ids disagree, invalid ids, a group listed twice), a write call or an output stage planted in
 either JavaScript.
 

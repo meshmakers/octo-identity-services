@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # identity-association-duplicate-check.sh -- READ-ONLY count of duplicate associations in every tenant database.
 #
-# Concurrent seed imports (AB#9803) could write an association twice; a revoke then deletes one copy and the other
+# Concurrent tenant seed imports could write an association twice; a revoke then deletes one copy and the other
 # keeps the grant. This script groups ALL documents of RtAssociation per tenant database by (originRtId,
 # associationRoleId, targetRtId) -- not only the seed associations -- and reports every group with more than one
 # document: tenant, role, origin, target, count, the _ids (oldest first), the creation time of each _id (from the
@@ -9,7 +9,7 @@
 # identity-association-duplicate-cleanup.sh.
 #
 # Data source: the cluster's MongoDB, read directly with mongosh inside the MongoDB pod (scripts/lib/identity-mongo.sh),
-# readPreference=secondaryPreferred. No octo-cli, no token. Bounded: every operation carries maxTimeMS (--max-time-ms),
+# readPreference=secondaryPreferred. No octo-cli, no token. Bounded: every query and the aggregation carry maxTimeMS (--max-time-ms),
 # the aggregation runs with allowDiskUse false and reports at most --max-groups groups per tenant.
 #
 # It writes nothing: the JavaScript (identity-association-duplicate-check.js) uses read operations only, and a guard
