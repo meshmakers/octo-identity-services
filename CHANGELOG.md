@@ -5,6 +5,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10148 Test (security): a role assignment stored twice (group or client -> role, as found on a production tenant) is
+  revoked completely by `GroupStore.SetRoleIdsAsync` and `ClientRoleStore.RemoveRoleAsync`; the role is no longer
+  effective, also not for a member client of the group (`AssociationDuplicateRevokeIntegrationTests`). The fix is in the
+  engine packages (a delete removes every stored copy, unique association index): this service needs the
+  octo-construction-kit-engine and engine-mongodb releases of AB#10148; no code change here.
 - AB#10134 Fix: a role or group claim of an external login (OAuth/OIDC, Entra ID, LDAP / AD) no longer adds the user to a
   group whose effective roles (own and nested member groups) contain a platform role, e.g. `TenantOwners`; such a group is
   skipped with a warning, and an unreadable role or nesting skips it too. App roles of installed blueprints and custom roles
