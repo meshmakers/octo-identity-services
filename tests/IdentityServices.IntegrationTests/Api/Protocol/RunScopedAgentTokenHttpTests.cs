@@ -484,9 +484,12 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
-    /// <summary>P3: a repeated octo_proposal never binds one confirm token to two proposals.</summary>
+    /// <summary>
+    ///     P3: a repeated octo_proposal never binds one confirm token to two proposals. Without one well-formed value
+    ///     the request is a plain on-behalf-of naming an agent client, which the agent-client rule refuses first.
+    /// </summary>
     [Fact]
-    public async Task P3_RepeatedProposal_IsRefused_InvalidRequest()
+    public async Task P3_RepeatedProposal_IsRefused()
     {
         var ct = TestContext.Current.CancellationToken;
         await ArrangeAsync(withMayActAsEdge: true);
@@ -507,7 +510,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!.AsObject();
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
-        body["error"]!.GetValue<string>().Should().Be("invalid_request");
+        body["error"]!.GetValue<string>().Should().Be("unauthorized_client");
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
@@ -1028,7 +1031,7 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
         body.ContainsKey("access_token").Should().BeFalse();
     }
 
-    /// <summary>A13 (identity side): an agent's own client_credentials token never mints a confirm token.</summary>
+    /// <summary>A13 (identity side): an agent's own client_credentials token (no user subject) never mints a confirm token.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1054,6 +1057,35 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
             runId: null, proposal: Proposal);
 
         AssertRefused(status, body);
+    }
+
+    /// <summary>
+    ///     c1a: a user token carrying the agent scope (no octo_run, no octo_proposal) is an agent token and never the
+    ///     subject of an on-behalf-of, also not of a confirm request.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C1a_UserTokenWithAgentScope_AsSubjectOfOnBehalfOf_IsRefused_InvalidGrant(bool confirmRequest)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await ArrangeAsync(withMayActAsEdge: true);
+        var subject = MintToken(new()
+        {
+            ["sub"] = _userRtId!.Value.ToString(),
+            ["tenant_id"] = NormalizedSystemTenantId,
+            ["client_id"] = "agent-run-studio",
+            ["scope"] = AgentScope
+        });
+
+        var (status, body) = confirmRequest
+            ? await DelegateThroughAgentAsync(subject, ct, runId: null, proposal: Proposal)
+            : await DelegateThroughAgentAsync(subject, ct);
+
+        status.Should().Be(HttpStatusCode.BadRequest, "{0}", body.ToJsonString());
+        body["error"]!.GetValue<string>().Should().Be("invalid_grant");
+        body.ContainsKey("access_token").Should().BeFalse();
+        await _audit.Received().StoreFailureAsync("Delegation Failure", Arg.Is<string>(m => m.Contains("agent token")));
     }
 
     /// <summary>

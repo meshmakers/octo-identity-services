@@ -316,7 +316,9 @@ An agent run binds every token it uses to the run: the token request parameter `
 access token carries it as the claim `octo_run` (access token only). MCP uses it to tie each tool call to its run.
 
 **Where `octo_run` is accepted.** On exactly two requests; on every other request it is refused with `invalid_request`
-(audited as `Token Exchange Failure`, reason `octo_run on a request that issues no run-scoped agent token`):
+(audited as `Token Exchange Failure`, reason `octo_run on a request that issues no run-scoped agent token`), except an
+impersonation or on-behalf-of that names an agent client, which the agent-client rule refuses first with
+`unauthorized_client`:
 
 | Request | Token |
 |---|---|
@@ -324,7 +326,8 @@ access token carries it as the claim `octo_run` (access token only). MCP uses it
 | on-behalf-of with `requested_client_id` = an agent client, presented by an actor that holds a `MayActAs` edge to it (interactive run: the AI service exchanges the user's token at the start of a turn) | see below |
 
 The value is one string of 1 to 128 characters `[A-Za-z0-9._:-]` that starts with a letter or a digit. A malformed or
-repeated value is refused with `invalid_request`. The client-credentials token carries no `act`: `act` marks an
+repeated value is refused with `invalid_request` on client_credentials; on an on-behalf-of naming an agent client the
+request is then no run-scoped delegation and is refused with `unauthorized_client`. The client-credentials token carries no `act`: `act` marks an
 exchanged or delegated token, and the agent exchange refuses a subject that carries it.
 
 **Run-scoped delegation** (`grant_type=urn:meshmakers:params:oauth:grant-type:on-behalf-of`, `client_id` and secret of
