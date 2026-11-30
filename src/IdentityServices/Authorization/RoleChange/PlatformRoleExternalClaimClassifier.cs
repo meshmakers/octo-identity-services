@@ -9,13 +9,15 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 ///     installed blueprints seed and custom roles pass, so identity provider mappings onto app groups keep working.
 /// </summary>
 /// <remarks>
-///     A role is refused when any of these is a platform role of the catalog: the role itself; its <c>Name</c> or its
-///     <c>NormalizedName</c> taken as a well-known name (a custom copy named like a platform role; tokens carry the
-///     <c>Name</c>); its <c>rtId</c> when its <c>rtWellKnownName</c> was cleared (a seeded platform role that lost its
-///     well-known name). Names are compared as the catalog does (ordinal, like role claims in a token). The catalog fails
-///     closed: when its seed cannot be read every probe counts as a platform role.
+///     A role is refused when any of these holds: the catalog calls the role a platform role; its <c>Name</c> or its
+///     <c>NormalizedName</c> equals a platform role name in any case (a custom copy named like a platform role: tokens carry
+///     the <c>Name</c>, and the role change guard compares role claims case-insensitively); the catalog calls the name or
+///     the <c>rtId</c> a platform role (a seeded platform role whose well-known name was cleared). The catalog fails closed:
+///     when its seed cannot be read every probe counts as a platform role.
 /// </remarks>
-internal sealed class PlatformRoleExternalClaimClassifier(IPlatformRoleCatalog catalog) : IExternalClaimGroupRoleClassifier
+internal sealed class PlatformRoleExternalClaimClassifier(
+    IPlatformRoleCatalog catalog,
+    BootstrapPlatformRoleCatalog seed) : IExternalClaimGroupRoleClassifier
 {
     /// <summary>A well-known name no seed uses: a probe with it matches on the <c>rtId</c> alone.</summary>
     private const string RtIdProbeName = "\u0000rtid-probe";
@@ -27,7 +29,9 @@ internal sealed class PlatformRoleExternalClaimClassifier(IPlatformRoleCatalog c
         catalog.IsPlatformRole(Probe(role, RtIdProbeName));
 
     private bool IsPlatformName(RtRole role, string? name) =>
-        !string.IsNullOrEmpty(name) && catalog.IsPlatformRole(Probe(role, name, keepRtId: false));
+        !string.IsNullOrEmpty(name) &&
+        (seed.WellKnownNames.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) ||
+         catalog.IsPlatformRole(Probe(role, name, keepRtId: false)));
 
     private static RtRole Probe(RtRole role, string wellKnownName, bool keepRtId = true) => new()
     {

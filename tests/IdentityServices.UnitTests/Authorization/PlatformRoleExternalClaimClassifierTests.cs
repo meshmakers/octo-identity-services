@@ -25,8 +25,9 @@ public class PlatformRoleExternalClaimClassifierTests
         var services = new ServiceCollection();
         services.AddBlueprintSystemIdentityBootstrapV1();
         using var provider = services.BuildServiceProvider();
-        return new PlatformRoleExternalClaimClassifier(new BootstrapPlatformRoleCatalog(
-            provider.GetServices<IBlueprintEmbeddedSource>().ToList(), NullLogger<BootstrapPlatformRoleCatalog>.Instance));
+        var catalog = new BootstrapPlatformRoleCatalog(provider.GetServices<IBlueprintEmbeddedSource>().ToList(),
+            NullLogger<BootstrapPlatformRoleCatalog>.Instance);
+        return new PlatformRoleExternalClaimClassifier(catalog, catalog);
     }
 
     private static RtRole Role(string name, string? wellKnownName, string? normalizedName = null, string? rtId = null)
@@ -65,6 +66,23 @@ public class PlatformRoleExternalClaimClassifierTests
     {
         Classifier().IsRefusedForClaims(Role("UserManagement", null)).Should()
             .BeTrue("tokens carry the role name, a copy must not carry a platform name past the rule");
+    }
+
+    [Theory]
+    [InlineData("TENANTMANAGEMENT")]
+    [InlineData("tenantManagement")]
+    [InlineData("usermanagement")]
+    public void ACustomRole_NamedLikeAPlatformRoleInAnotherCase_IsRefused(string name)
+    {
+        Classifier().IsRefusedForClaims(Role(name, null, normalizedName: "PIPELINEHELPER")).Should()
+            .BeTrue("the role change guard compares role claims case-insensitively");
+    }
+
+    [Fact]
+    public void ARole_WhoseNormalizedNameIsAnUpperCasePlatformName_IsRefused()
+    {
+        Classifier().IsRefusedForClaims(Role("pipeline-helper", null, normalizedName: "TENANTMANAGEMENT")).Should()
+            .BeTrue();
     }
 
     [Fact]

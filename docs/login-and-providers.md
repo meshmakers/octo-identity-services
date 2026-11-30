@@ -95,8 +95,8 @@ When a user logs in via Microsoft AD (LDAP), their AD group memberships are auto
    up to 10 levels) contain **no platform role**, the user is added as a `GroupMember` (if not already a member). A group
    carrying a platform role (a role of the `System.Identity.Bootstrap` seed such as `TenantManagement` or `UserManagement`,
    e.g. `TenantOwners`) is skipped with a warning: the claims come from a provider an administrator configured, and no
-   claim may hand out platform roles. A role is matched by itself, by its `Name` and `NormalizedName` (ordinal) and by a
-   seed `rtId` whose well-known name was cleared. A role or nesting that cannot be read skips the group (fail closed). App
+   claim may hand out platform roles. A role is matched by itself, by its `Name` and `NormalizedName` (in any case, as the
+   role change guard compares role claims) and by a seed `rtId` whose well-known name was cleared. A role or nesting that cannot be read skips the group (fail closed). App
    roles of installed blueprints (e.g. `EnergyCommunityManagement`) and custom roles still sync. The rule is
    `IExternalClaimGroupRoleClassifier` (identity service: `PlatformRoleExternalClaimClassifier`; the persistence default
    refuses every built-in role). The sync only adds memberships; it removes none.

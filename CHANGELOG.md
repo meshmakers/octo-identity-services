@@ -8,7 +8,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 - AB#10134 Fix: a role or group claim of an external login (OAuth/OIDC, Entra ID, LDAP / AD) no longer adds the user to a
   group whose effective roles (own and nested member groups) contain a platform role, e.g. `TenantOwners`; such a group is
   skipped with a warning, and an unreadable role or nesting skips it too. App roles of installed blueprints and custom roles
-  still sync. Details: `docs/login-and-providers.md`, "AD Group-to-OctoMesh Group Synchronization".
+  still sync; a custom role named like a platform role, in any case, counts as one. The sync only adds memberships, so
+  operators should review the existing members of groups that carry platform roles (e.g. `TenantOwners`) and the existing
+  provider default groups and e-mail domain rule targets. Details: `docs/login-and-providers.md`, "AD Group-to-OctoMesh
+  Group Synchronization".
 - AB#10121 Fix: the default group of an identity provider and the target group of an e-mail domain rule can only be set to a
   group whose membership the administrator could change themselves. Setting the default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role
   change guard of a member added to that group (a built-in role the caller does not hold is `METHOD_FORBIDDEN` `role-not-held`,
