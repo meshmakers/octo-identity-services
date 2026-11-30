@@ -51,7 +51,7 @@ public class CreateIdentityDataCommandRequestConsumer(
             // That means that the tenant is not configured to use an
             // own identity management. We do nothing in this case and return information to the producer
             await context.RespondAsync(new EnumCommandResponse<CreateIdentityDataResult>
-                { Response = CreateIdentityDataResult.FailedTenantHasNoIdentityCk });
+            { Response = CreateIdentityDataResult.FailedTenantHasNoIdentityCk });
             return;
         }
 
@@ -169,9 +169,24 @@ public class CreateIdentityDataCommandRequestConsumer(
         }
     }
 
+    /// <summary>
+    ///     AB#6062: agent clients a blueprint owns (System.Ai.Builder seeds <c>system-ai-builder-agent</c>). A
+    ///     <see cref="DistClientDto" /> for one of them is an <b>edges-only</b> request: it never creates, replaces or changes
+    ///     the client (its name, description, scopes, grant types, secrets and roles stay the blueprint's), it only adds the
+    ///     <c>MayActAs</c> edge from the one named actor to it (<see cref="EnsureAgentActorEdgeAsync" />).
+    /// </summary>
+    internal static readonly IReadOnlySet<string> EdgesOnlyAgentClientIds =
+        new HashSet<string>(["system-ai-builder-agent"], StringComparer.Ordinal);
+
     private async Task CreateClientIfNotExistAsync(IOctoSession session, ITenantRepository tenantRepository,
         DistClientDto distClientDto)
     {
+        if (EdgesOnlyAgentClientIds.Contains(distClientDto.ClientId))
+        {
+            await EnsureAgentActorEdgeAsync(session, tenantRepository, distClientDto);
+            return;
+        }
+
         var queryOptions = RtEntityQueryOptions.Create()
             .FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, distClientDto.ClientId);
 
@@ -252,6 +267,86 @@ public class CreateIdentityDataCommandRequestConsumer(
 
         await EnsureAssignedRolesAsync(session, tenantRepository, clientRtId, distClientDto);
         await EnsureMayActAsEdgesAsync(session, tenantRepository, clientRtId, distClientDto);
+    }
+
+    /// <summary>
+    ///     AB#6062 edges-only mode for a blueprint-owned agent client (<see cref="EdgesOnlyAgentClientIds" />): the AI
+    ///     service asks for the edge from its own client (<c>AiMcpAuth:ClientId</c>, the actor of the interactive runs) to
+    ///     the System Builder's client. Invariants: the client is never created, replaced or changed; only one edge is added,
+    ///     from exactly one named actor to exactly this client; the request may carry nothing else (no roles, no secret);
+    ///     the actor must exist, must not be the agent itself and must not be an agent client (scope <c>octo_agent</c>) -
+    ///     an agent never acts as another agent. Anything else is refused with a warning and changes nothing. Idempotent:
+    ///     an existing edge is left alone. A tenant without the agent client (blueprint not installed) is skipped.
+    /// </summary>
+    private async Task EnsureAgentActorEdgeAsync(IOctoSession session, ITenantRepository tenantRepository,
+        DistClientDto distClientDto)
+    {
+        var actors = distClientDto.MayActAsClientIds?
+            .Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList() ?? [];
+        if (actors.Count != 1 || distClientDto.AssignedRoleNames is { Length: > 0 } ||
+            !string.IsNullOrWhiteSpace(distClientDto.ClientSecret))
+        {
+            logger.LogWarning(
+                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: it must name exactly one actor and carry no roles or secret.",
+                distClientDto.ClientId, tenantRepository.TenantId);
+            return;
+        }
+
+        var actorClientId = actors[0];
+        var agent = await FindClientAsync(session, tenantRepository, distClientDto.ClientId);
+        if (agent == null)
+        {
+            logger.LogInformation(
+                "Agent client '{ClientId}' does not exist in tenant '{TenantId}' (blueprint not installed); no MayActAs edge added.",
+                distClientDto.ClientId, tenantRepository.TenantId);
+            return;
+        }
+
+        var actor = string.Equals(actorClientId, distClientDto.ClientId, StringComparison.Ordinal)
+            ? null
+            : await FindClientAsync(session, tenantRepository, actorClientId);
+        if (actor == null || actor.AllowedScopes?.Contains("octo_agent") == true)
+        {
+            logger.LogWarning(
+                "Edges-only request for agent client '{ClientId}' in tenant '{TenantId}' refused: actor '{ActorClientId}' is unknown, the agent itself or an agent client.",
+                distClientDto.ClientId, tenantRepository.TenantId, actorClientId);
+            return;
+        }
+
+        var clientCkTypeId = RtEntityExtensions.GetRtCkTypeId<RtClient>();
+        var actorEntityId = new RtEntityId(clientCkTypeId, actor.RtId);
+        var agentEntityId = new RtEntityId(clientCkTypeId, agent.RtId);
+        if (await tenantRepository.GetRtAssociationOrDefaultAsync(session, actorEntityId, agentEntityId,
+                IdentityAssociationConstants.MayActAsId) != null)
+        {
+            return;
+        }
+
+        var operationResult = new OperationResult();
+        await tenantRepository.ApplyChangesAsync(session,
+            new List<AssociationUpdateInfo>
+            {
+                AssociationUpdateInfo.CreateInsert(actorEntityId, agentEntityId, IdentityAssociationConstants.MayActAsId)
+            },
+            operationResult);
+        if (operationResult.HasErrors || operationResult.HasFatalErrors)
+        {
+            throw new InvalidOperationException(
+                $"Failed to add the MayActAs edge '{actorClientId}' -> '{distClientDto.ClientId}' in tenant '{tenantRepository.TenantId}': " +
+                string.Join("; ", operationResult.GetMessages()));
+        }
+
+        logger.LogInformation("Added the MayActAs edge '{ActorClientId}' -> agent client '{ClientId}' in tenant '{TenantId}'",
+            actorClientId, distClientDto.ClientId, tenantRepository.TenantId);
+    }
+
+    private static async Task<RtClient?> FindClientAsync(IOctoSession session, ITenantRepository tenantRepository,
+        string clientId)
+    {
+        var query = RtEntityQueryOptions.Create()
+            .FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, clientId);
+        var result = await tenantRepository.GetRtEntitiesByTypeAsync<RtClient>(session, query, take: 2);
+        return result.Items.Count() == 1 ? result.Items.First() : null;
     }
 
     /// <summary>

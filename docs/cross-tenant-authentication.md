@@ -405,6 +405,26 @@ client, with `octo_proposal=<proposal id>:<sha256 of the pinned call>` instead o
 
 Tests: `RunScopedAgentTokenHttpTests` (`M1_*`, `L3_*`, `P*_*`).
 
+### The AI service's `MayActAs` edge to the System Builder (edges-only, AB#6062)
+
+The actor of every interactive run of the System Builder is the AI service's own client (`AiMcpAuth:ClientId`, the
+mirrored `octo-ai-adapter`), and the agent client `system-ai-builder-agent` belongs to the System.Ai.Builder blueprint.
+The blueprint cannot declare an edge whose source is identity's client, and identity stays the only writer of identity
+edges, so the AI service asks for it over the bus (`BuilderAgentEdgeReconciler`, every 15 minutes per AI tenant, only
+when the agent client exists and the edge is missing). For a client id in
+`CreateIdentityDataCommandRequestConsumer.EdgesOnlyAgentClientIds` (today only `system-ai-builder-agent`) a
+`DistClientDto` is an **edges-only** request:
+
+- The client is never created, replaced or changed: name, description, scopes, grant types, secrets and roles stay the
+  blueprint's; a tenant without the client (blueprint not installed) is skipped.
+- Exactly one actor in `MayActAsClientIds`, no `AssignedRoleNames`, no `ClientSecret`; the actor must exist, must not be
+  the agent itself and must not be an agent client (`octo_agent` in its scopes). Anything else is refused with a warning
+  and changes nothing.
+- Only the one edge actor → agent is added; an existing edge is left alone (idempotent). Every other client keeps the
+  full path of this consumer unchanged.
+
+Tests: `ServiceAccountClientProvisioningIntegrationTests` (`EdgesOnly_*`).
+
 ## Delegation / On-Behalf-Of Grant
 
 A service-account `Client` authenticates with its own client credentials **and** presents a user's

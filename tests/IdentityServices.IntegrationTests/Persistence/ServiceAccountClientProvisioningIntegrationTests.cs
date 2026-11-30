@@ -10,6 +10,7 @@ using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands.Payloads;
 using Meshmakers.Octo.Services.Infrastructure.Services;
@@ -389,6 +390,135 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
     }
 
     // ---------- helpers ----------
+
+    // ---- AB#6062: edges-only mode for the blueprint-owned System Builder client --------------------------------
+
+    private const string BuilderClientId = "system-ai-builder-agent";
+
+    /// <summary>The builder client as System.Ai.Builder seeds it (scope octo_agent, client credentials, no secret).</summary>
+    private async Task<RtClient> EnsureBuilderClientAsync()
+    {
+        var existing = await LoadClientAsync(BuilderClientId);
+        if (existing != null)
+        {
+            return existing;
+        }
+
+        var repo = _fixture.GetSystemContext().GetSystemTenantRepositoryAsAdmin();
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        await repo.InsertOneRtEntityAsync(session, new RtClient
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            Enabled = true,
+            ClientId = BuilderClientId,
+            ClientName = "Agent Builder",
+            AllowedGrantTypes = new AttributeStringValueList(["client_credentials"]),
+            AllowedScopes = new AttributeStringValueList(["octo_agent"]),
+            RequireClientSecret = true
+        });
+        await session.CommitTransactionAsync();
+        return (await LoadClientAsync(BuilderClientId))!;
+    }
+
+    private CreateIdentityDataCommandRequest BuildEdgesOnlyRequest(IReadOnlyList<string> actors,
+        string[]? roles = null, string? secret = null) => new(SystemTenantId)
+        {
+            Clients =
+        [
+            new DistClientDto(BuilderClientId, "would replace the name", "https://ai.example.com")
+            {
+                AllowedGrantTypes = ["authorization_code"],
+                RedirectUris = [],
+                PostLogoutRedirectUris = [],
+                AllowedCorsOrigins = [],
+                AllowedScopes = [CommonConstants.OctoApiFullAccess],
+                RequireClientSecret = false,
+                ClientSecret = secret,
+                AssignedRoleNames = roles,
+                MayActAsClientIds = actors.ToList()
+            }
+        ]
+        };
+
+    [Fact]
+    public async Task EdgesOnly_AddsTheEdgeFromTheActor_AndNeverChangesTheAgentClient()
+    {
+        await ArrangeAsync();
+        var builder = await EnsureBuilderClientAsync();
+        var actorId = $"octo-ai-adapter-{Guid.NewGuid():N}";
+        await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(actorId)] });
+
+        await ConsumeAsync(BuildEdgesOnlyRequest([actorId]));
+
+        (await HasMayActAsEdgeAsync(actorId, BuilderClientId)).Should().BeTrue();
+        var after = await LoadClientAsync(BuilderClientId);
+        after!.RtVersion.Should().Be(builder.RtVersion, "the client is never replaced");
+        after.ClientName.Should().Be("Agent Builder");
+        after.AllowedScopes.Should().Equal("octo_agent");
+        after.AllowedGrantTypes.Should().Equal("client_credentials");
+        after.RequireClientSecret.Should().BeTrue();
+        (await GetAssignedRoleNamesAsync(after)).Should().BeEmpty("edges-only assigns no role");
+    }
+
+    [Fact]
+    public async Task EdgesOnly_IsIdempotent()
+    {
+        await ArrangeAsync();
+        await EnsureBuilderClientAsync();
+        var actorId = $"octo-ai-adapter-{Guid.NewGuid():N}";
+        await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(actorId)] });
+
+        await ConsumeAsync(BuildEdgesOnlyRequest([actorId]));
+        var count = await CountMayActAsEdgesTowardsAsync(BuilderClientId);
+        await ConsumeAsync(BuildEdgesOnlyRequest([actorId]));
+
+        (await CountMayActAsEdgesTowardsAsync(BuilderClientId)).Should().Be(count);
+    }
+
+    [Theory]
+    [InlineData("two-actors")]
+    [InlineData("roles")]
+    [InlineData("secret")]
+    [InlineData("agent-actor")]
+    [InlineData("unknown-actor")]
+    [InlineData("self")]
+    public async Task EdgesOnly_AnyOtherShape_IsRefused_AndChangesNothing(string variant)
+    {
+        await ArrangeAsync();
+        var builder = await EnsureBuilderClientAsync();
+        var actorId = $"octo-ai-adapter-{Guid.NewGuid():N}";
+        var otherId = $"octo-other-{Guid.NewGuid():N}";
+        var actorDto = BuildActorClientDto(actorId);
+        if (variant == "agent-actor")
+        {
+            actorDto = actorDto with { AllowedScopes = ["octo_agent"] };
+        }
+
+        if (variant != "unknown-actor")
+        {
+            await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId)
+            { Clients = [actorDto, BuildActorClientDto(otherId)] });
+        }
+
+        var before = await CountMayActAsEdgesTowardsAsync(BuilderClientId);
+        var request = variant switch
+        {
+            "two-actors" => BuildEdgesOnlyRequest([actorId, otherId]),
+            "roles" => BuildEdgesOnlyRequest([actorId], roles: [CommonConstants.CommunicationManagementRole]),
+            "secret" => BuildEdgesOnlyRequest([actorId], secret: "would-set-a-secret"),
+            "self" => BuildEdgesOnlyRequest([BuilderClientId]),
+            _ => BuildEdgesOnlyRequest([actorId])
+        };
+
+        await ConsumeAsync(request);
+
+        (await CountMayActAsEdgesTowardsAsync(BuilderClientId)).Should().Be(before);
+        var after = await LoadClientAsync(BuilderClientId);
+        after!.RtVersion.Should().Be(builder.RtVersion);
+        after.ClientSecrets.Should().BeNullOrEmpty();
+        (await GetAssignedRoleNamesAsync(after)).Should().BeEmpty();
+    }
 
     private string SystemTenantId => _fixture.GetSystemContext().TenantId;
 
