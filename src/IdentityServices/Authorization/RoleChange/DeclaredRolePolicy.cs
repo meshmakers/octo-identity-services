@@ -58,7 +58,9 @@ public sealed record DeclaredRoleDecision(string? Reason, RtRole? Role, bool Blo
 ///         nothing is removed in this pass.</item>
 ///     </list>
 ///     When the platform role set could not be read, every name outside the baseline is refused and the refusal blocks the
-///     removal of existing edges, so a broken seed takes nothing away.
+///     removal of existing edges, so a broken seed takes nothing away. A refusal over several roles of a name that is not
+///     itself a refused platform name blocks the removal too, so a role that only shares the lookup key cannot take a
+///     legitimately held edge away.
 ///     Extension point: an initiator field on <c>DistClientDto</c> (octo-common-services and the controller) would allow
 ///     the guard's "the caller holds it" exception; until then there is none.
 /// </remarks>
@@ -102,7 +104,11 @@ public sealed class DeclaredRolePolicy(IPlatformRoleCatalog platformRoles)
             throw new ArgumentException("At least one role is required.", nameof(matches));
         }
 
-        var blocksRemoval = !platformRoles.IsSeedReadable;
+        // A refusal removes the account's existing edges of this name only when it is decided by the declared name or by
+        // the single role it names. With several roles of the name and a harmless declared name, another role sharing the
+        // lookup key must not take a legitimately held edge away; an unreadable seed decides nothing at all.
+        var declaredIsRefusedName = !IsBaselineName(declaredName) && platformRoles.IsPlatformRoleName(declaredName);
+        var blocksRemoval = !platformRoles.IsSeedReadable || (matches.Count > 1 && !declaredIsRefusedName);
 
         // 1. By name: the declared spelling and every name a token or a lookup could use.
         var names = matches.SelectMany(role => new[] { role.Name, role.NormalizedName }).Append(declaredName);

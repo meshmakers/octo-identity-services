@@ -421,9 +421,10 @@ public class CreateIdentityDataCommandRequestConsumer(
         // legacy account (null list) gets them additively, and a declarative sync never removes them again. The
         // tenant-setup pass (PipelineServiceAccountRoleGrant) covers accounts that exist already and the case that a
         // role seed was pending here. A system grant: it does not go through the role change guard.
-        var baselineRoleIds = PipelineServiceAccountBaselineRoles.IsPipelineServiceAccount(distClientDto.ClientId)
-            ? await FindBaselineRoleIdsAsync(session, tenantRepository, distClientDto.ClientId)
-            : [];
+        var (baselineRoleIds, baselineBlocksRemoval) =
+            PipelineServiceAccountBaselineRoles.IsPipelineServiceAccount(distClientDto.ClientId)
+                ? await FindBaselineRoleIdsAsync(session, tenantRepository, distClientDto.ClientId)
+                : ([], false);
 
         if (distClientDto.AssignedRoleNames == null)
         {
@@ -452,7 +453,7 @@ public class CreateIdentityDataCommandRequestConsumer(
         var roleCkTypeId = RtEntityExtensions.GetRtCkTypeId<RtRole>();
         var updates = new List<AssociationUpdateInfo>();
         var declaredRoleIds = new HashSet<string>();
-        var allDeclaredRolesResolved = true;
+        var allDeclaredRolesResolved = !baselineBlocksRemoval;
 
         foreach (var roleName in distClientDto.AssignedRoleNames.Distinct(StringComparer.OrdinalIgnoreCase))
         {
@@ -565,12 +566,14 @@ public class CreateIdentityDataCommandRequestConsumer(
 
     /// <summary>
     ///     The rtIds of the pipeline service account baseline roles seeded in the tenant. A role that is not seeded yet is
-    ///     logged and skipped; the next tenant setup grants it.
+    ///     logged and skipped; the next tenant setup grants it. <c>BlocksRemoval</c> is <c>true</c> when the policy could
+    ///     not decide a baseline role completely (see <see cref="DeclaredRoleDecision.BlocksRemoval" />).
     /// </summary>
-    private async Task<IReadOnlyList<OctoObjectId>> FindBaselineRoleIdsAsync(IOctoSession session,
-        ITenantRepository tenantRepository, string clientId)
+    private async Task<(IReadOnlyList<OctoObjectId> RoleIds, bool BlocksRemoval)> FindBaselineRoleIdsAsync(
+        IOctoSession session, ITenantRepository tenantRepository, string clientId)
     {
         var roleIds = new List<OctoObjectId>();
+        var blocksRemoval = false;
         foreach (var roleName in PipelineServiceAccountBaselineRoles.ForIdentityDataCommand())
         {
             var matches = await FindRolesAsync(session, tenantRepository, roleName);
@@ -586,6 +589,7 @@ public class CreateIdentityDataCommandRequestConsumer(
                 }
 
                 DeclaredRolePolicy.RecordRefusal(decision.Reason!);
+                blocksRemoval |= decision.BlocksRemoval;
                 logger.LogWarning(
                     "Baseline role '{Role}' of pipeline service account '{ClientId}' in tenant '{TenantId}' was refused " +
                     "({Reason}): a role of that name is not the baseline role", roleName, clientId,
@@ -601,7 +605,7 @@ public class CreateIdentityDataCommandRequestConsumer(
                 clientId, tenantRepository.TenantId, roleName);
         }
 
-        return roleIds;
+        return (roleIds, blocksRemoval);
     }
 
     /// <summary>

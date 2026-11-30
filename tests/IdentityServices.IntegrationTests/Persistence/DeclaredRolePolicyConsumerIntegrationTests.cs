@@ -182,6 +182,25 @@ public class DeclaredRolePolicyConsumerIntegrationTests : IClassFixture<Identity
     }
 
     [Fact]
+    public async Task HeldAppRole_IsNotRemoved_WhenAPlatformNamedRoleSharesItsLookupKey()
+    {
+        await ArrangeAsync();
+        var appRole = $"PolicyHeld{Guid.NewGuid():N}";
+        var appId = await InsertRoleAsync(appRole, wellKnownName: appRole);
+        var clientId = NewClientId();
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, appRole]));
+        (await GetAssignedRoleIdsAsync(clientId)).Should().Contain(appId, "precondition: the app role is held");
+        var disguisedId = await InsertRoleAsync(UserManagement, wellKnownName: null,
+            normalizedName: appRole.ToUpperInvariant());
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, appRole]));
+
+        var held = await GetAssignedRoleIdsAsync(clientId);
+        held.Should().Contain(appId, "a look-alike that shares the lookup key must not take the held edge away");
+        held.Should().NotContain(disguisedId);
+    }
+
+    [Fact]
     public async Task BaselineRole_IsNotGrantedThroughARoleThatOnlySharesItsLookupKey()
     {
         // The baseline roles are granted on every command for a pipeline service account, declaration or not.
@@ -193,7 +212,11 @@ public class DeclaredRolePolicyConsumerIntegrationTests : IClassFixture<Identity
         await ConsumeAsync(Request(clientId, null));
         await ConsumeAsync(Request(clientId, [CommunicationManagement]));
 
-        (await GetAssignedRoleIdsAsync(clientId)).Should().NotContain(disguisedId);
+        var held = await GetAssignedRoleIdsAsync(clientId);
+        held.Should().NotContain(disguisedId);
+        held.Should().NotContain(await RoleIdAsync(StreamDataReader, wellKnownOnly: true),
+            "the baseline grant of a name that also leads to a platform-named role is refused (fail-closed); the code " +
+            "before this rule took the first role of the lookup key and granted it");
         (await GetAssignedRoleNamesAsync(clientId)).Should().NotContain(UserManagement);
     }
 

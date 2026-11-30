@@ -245,8 +245,10 @@ name of every client, prefixed or not, and for every baseline role it grants a p
 A refused role is not written, is logged as a warning (client id, tenant, role name, reason) and counted in
 `identity.service_account.declared_role.refused` (meter `Meshmakers.Octo.Identity`, label `reason` = `platform-role` | `ambiguous-name`; never a
 tenant, client id or role name). A refused platform role counts as decided, so the declarative sync of an `octo-pipeline-sa-` account removes an
-edge to it that an earlier reconcile wrote; an additive client (custom client id) keeps edges it already has. When the Bootstrap seed cannot be
-read (`IPlatformRoleCatalog.IsSeedReadable` is false), every name outside the baseline is refused and the refusal removes nothing.
+edge to it that an earlier reconcile wrote; an additive client (custom client id) keeps edges it already has. A refusal over several roles of a
+name that is not itself a refused platform name (a look-alike sharing the lookup key of an app or baseline role) grants nothing and removes
+nothing in that pass, so the look-alike cannot take a legitimately held edge away. When the Bootstrap seed cannot be read
+(`IPlatformRoleCatalog.IsSeedReadable` is false), every name outside the baseline is refused and the refusal removes nothing.
 
 The declarations shipped by today's blueprints stay allowed (regression tests): an accounting blueprint's
 `[AccountingManagement, FileManagement, AccountingPipelineReader]`, the pipeline service account default `[CommunicationManagement]`, and the
@@ -259,5 +261,5 @@ the guard's exception for a declaring principal that holds the role. **Not cover
 **Tests:** `Authorization/DeclaredRolePolicyTests` (unit: baseline, platform name by name in both store orders, a platform `Name` under another
 `NormalizedName`, renamed platform entity, app and custom roles, ambiguous name, unreadable catalog), `Persistence/DeclaredRolePolicyConsumerIntegrationTests`
 (consumer on real MongoDB: one test per abuse case, renamed entity, mismatched name and lookup key for a declared and for a baseline role,
-ambiguous name, the shipped declarations with a second pass that removes no edge), `Infrastructure/PlatformRoleCatalogSeedTests` (a seed rtId
+a held app role next to a platform-named look-alike, ambiguous name, the shipped declarations with a second pass that removes no edge), `Infrastructure/PlatformRoleCatalogSeedTests` (a seed rtId
 without its well-known name is still a platform role).

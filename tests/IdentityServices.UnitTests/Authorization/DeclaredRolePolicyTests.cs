@@ -60,6 +60,19 @@ public class DeclaredRolePolicyTests
     }
 
     [Fact]
+    public void HarmlessName_WithAPlatformNamedLookAlike_IsRefused_ButBlocksRemoval()
+    {
+        var app = Role("AccountingManagement", "AccountingManagement");
+        var disguised = Role("UserManagement", null);
+        disguised.NormalizedName = "ACCOUNTINGMANAGEMENT";
+
+        var decision = _policy.Evaluate("AccountingManagement", [app, disguised]);
+
+        decision.Reason.Should().Be(DeclaredRoleRefusalReasons.PlatformRole);
+        decision.BlocksRemoval.Should().BeTrue("the held AccountingManagement edge must not be taken away");
+    }
+
+    [Fact]
     public void BaselineName_WithAnAppRoleOfThatNameNextToIt_GrantsOnlyThePlatformRole()
     {
         var app = Role("FileManagement", "SomeAppRole");
