@@ -252,6 +252,50 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task AuthorizationCode_PointedAtATenantWithoutTheClient_IsRejectedAsInvalidClient()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tenantId = await CreateTenantWithClientAsync();
+        var tenantWithoutClientId = await CreateTenantAsync();
+        var userName = await CreateLocalUserAsync(tenantId);
+        var cookies = new CookieContainer();
+        await SignInAsync(Factory, cookies, tenantId, userName, ct);
+        var code = await AuthorizeAsync(Factory, cookies, AuthorizeQuery(tenantId), ct);
+        OidcTenantMarker.TryDecode(code, out _, out var innerCode).Should().BeTrue();
+
+        var response = await RedeemCodeAsync(Factory, OidcTenantMarker.Encode(tenantWithoutClientId, innerCode), ct);
+        var raw = await response.Content.ReadAsStringAsync(ct);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, ErrorOf(raw));
+        ErrorOf(raw).Should().StartWith("invalid_client");
+        JsonNode.Parse(raw)!["access_token"].Should().BeNull();
+
+        (await RedeemCodeAsync(Factory, code, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task RefreshToken_PointedAtATenantWithoutTheClient_IsRejectedAsInvalidClient()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tenantId = await CreateTenantWithClientAsync();
+        var tenantWithoutClientId = await CreateTenantAsync();
+        var userName = await CreateLocalUserAsync(tenantId);
+        var cookies = new CookieContainer();
+        await SignInAsync(Factory, cookies, tenantId, userName, ct);
+        var code = await AuthorizeAsync(Factory, cookies, AuthorizeQuery(tenantId), ct);
+        var tokenRaw = await (await RedeemCodeAsync(Factory, code, ct)).Content.ReadAsStringAsync(ct);
+        var refreshToken = JsonNode.Parse(tokenRaw)!["refresh_token"]!.GetValue<string>();
+        OidcTenantMarker.TryDecode(refreshToken, out _, out var innerToken).Should().BeTrue();
+
+        var response = await RefreshAsync(Factory, OidcTenantMarker.Encode(tenantWithoutClientId, innerToken), null, ct);
+        var raw = await response.Content.ReadAsStringAsync(ct);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, ErrorOf(raw));
+        ErrorOf(raw).Should().StartWith("invalid_client");
+        JsonNode.Parse(raw)!["access_token"].Should().BeNull();
+
+        (await RefreshAsync(Factory, refreshToken, null, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Revocation_OfAMarkedRefreshToken_RevokesItInItsTenant()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -417,20 +461,8 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     /// <summary>A child tenant whose OIDC client exists only there (not in the system tenant).</summary>
     private async Task<string> CreateTenantWithClientAsync()
     {
-        var tenantId = $"oidcrep{Guid.NewGuid():N}"[..20];
+        var tenantId = await CreateTenantAsync();
         var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
-        using (var session = await systemContext.GetAdminSessionAsync())
-        {
-            session.StartTransaction();
-            await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
-            await session.CommitTransactionAsync();
-        }
-
-        using (var scope = CreateScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<IDefaultConfigurationCreatorService>().SetupAsync(tenantId);
-        }
-
         var repository = (await systemContext.TryFindTenantRepositoryAsync(tenantId))!;
         var clientStore = new ClientStore(new FixedTenantResolver(repository));
         if (await clientStore.FindRtClientByIdAsync(ClientId) == null)
@@ -444,6 +476,26 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
                 .WithAllowOfflineAccess()
                 .RequirePkce()
                 .Build());
+        }
+
+        return tenantId;
+    }
+
+    /// <summary>A child tenant without the OIDC client.</summary>
+    private async Task<string> CreateTenantAsync()
+    {
+        var tenantId = $"oidcrep{Guid.NewGuid():N}"[..20];
+        var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
+        using (var session = await systemContext.GetAdminSessionAsync())
+        {
+            session.StartTransaction();
+            await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
+            await session.CommitTransactionAsync();
+        }
+
+        using (var scope = CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IDefaultConfigurationCreatorService>().SetupAsync(tenantId);
         }
 
         return tenantId;

@@ -5,6 +5,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#8967 Docs: `docs/authentication.md` names both answers to a changed OIDC tenant marker. A code or refresh token
+  whose client does not exist in the marker's tenant fails with `401 invalid_client` (client authentication fails
+  first); when the client exists there it fails with `invalid_grant` (`invalid_request` for a `request_uri`). Both are
+  fail-closed; the `invalid_client` case is now covered by integration tests. No behaviour change.
 - AB#10127 Fix: declared client roles on the identity bus path (`DistClientDto.AssignedRoleNames`, the pipeline service accounts of the
   communication controller from blueprint apply, tenant load, workload deploy and the user-initiated reconcile) no longer reach platform
   roles. `DeclaredRolePolicy` refuses every platform role outside the baseline `CommunicationManagement`, `StreamDataReader` and
