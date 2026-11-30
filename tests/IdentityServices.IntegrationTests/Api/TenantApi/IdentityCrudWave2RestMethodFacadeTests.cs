@@ -21,6 +21,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Microsoft.AspNetCore.Identity;
+using Shared.TestUtilities.Builders;
 using Xunit;
 
 namespace IdentityServices.IntegrationTests.Api.TenantApi;
@@ -35,7 +37,7 @@ namespace IdentityServices.IntegrationTests.Api.TenantApi;
 ///     without the role and a caller who may not write the type are refused and change nothing; the Bootstrap seeds still
 ///     import.
 /// </summary>
-public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisposable
+public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyncDisposable
 {
     private const string UserManagement = "UserManagement";
     private const string TenantManagement = "TenantManagement";
@@ -44,17 +46,41 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
     private readonly FacadeAuditCapture _audit = new();
     private readonly RequestStateProbe _probe = new();
     private readonly List<WebApplicationFactory<Program>> _hosts = [];
+    private readonly List<OctoObjectId> _createdGroups = [];
+    private readonly List<string> _createdRoles = [];
 
     public IdentityCrudWave2RestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         foreach (var host in _hosts)
         {
-            host.Dispose();
+            await host.DisposeAsync();
         }
+
+        // The groups and built-in roles a test created must not outlive it (tests that enumerate roles or groups).
+        if (_createdGroups.Count > 0 || _createdRoles.Count > 0)
+        {
+            using var scope = CreateScope();
+            var groups = scope.ServiceProvider.GetRequiredService<IGroupStore>();
+            foreach (var groupId in _createdGroups)
+            {
+                await groups.RemoveAsync(groupId);
+            }
+
+            var roles = scope.ServiceProvider.GetRequiredService<IRoleStore<RtRole>>();
+            foreach (var roleId in _createdRoles)
+            {
+                if (await roles.FindByIdAsync(roleId, CancellationToken.None) is { } role)
+                {
+                    await roles.DeleteAsync(role, CancellationToken.None);
+                }
+            }
+        }
+
+        GC.SuppressFinalize(this);
     }
 
     private static readonly string GoogleCkTypeId = IdentityProviderMethodSupport.CkTypeIdOf<RtGoogleIdentityProvider>();
@@ -117,7 +143,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
         (await client.DeleteAsync(TenantApiUrl($"externalTenantUserMappings/{mapping.RtId}"), ct)).StatusCode.Should()
             .Be(HttpStatusCode.Forbidden);
         // the provider, rule and client endpoints accept TenantManagement (IdentityTenantAdministrationWritePolicy)
-        (await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"), RuleDto(NewName("d")), ct)).StatusCode
+        (await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"), await RuleDtoAsync(NewName("d")), ct)).StatusCode
             .Should().Be(HttpStatusCode.Created);
     }
 
@@ -336,8 +362,9 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
         using var client = FacadeCaller.User(TenantManagement).Client(host);
         var admin = Admin(TenantManagement);
         var ct = TestContext.Current.CancellationToken;
+        var g2 = (await NewGroupWithRolesAsync()).ToString();
 
-        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"), RuleDto(NewName("r")), ct);
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"), await RuleDtoAsync(NewName("r")), ct);
         rest.StatusCode.Should().Be(HttpStatusCode.Created);
         var restRule = (await rest.Content.ReadFromJsonAsync<EmailDomainGroupRuleDto>(ct))!;
         var methodPattern = NewName("m");
@@ -357,19 +384,19 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
 
         // update via REST (description omitted clears it) and via the method; unknown id = 404 / not found
         var put = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{restRule.RtId}"),
-            new EmailDomainGroupRuleDto { EmailDomainPattern = restRule.EmailDomainPattern, TargetGroupRtId = "g2" }, ct);
+            new EmailDomainGroupRuleDto { EmailDomainPattern = restRule.EmailDomainPattern, TargetGroupRtId = g2 }, ct);
         put.StatusCode.Should().Be(HttpStatusCode.OK);
         (await put.Content.ReadFromJsonAsync<EmailDomainGroupRuleDto>(ct))!.Description.Should().BeNull();
         (await DispatchAsync(host, admin, SystemIdentityCkIds.EmailDomainGroupRuleUpdateEmailDomainGroupRuleMethodId,
             IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, methodRtId.ToString(),
             new EmailDomainGroupRuleUpdateEmailDomainGroupRuleParameters
             {
-                EmailDomainPattern = methodPattern, TargetGroupRtId = "g2"
+                EmailDomainPattern = methodPattern, TargetGroupRtId = g2
             })).Success.Should().BeTrue();
         (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByIdAsync(methodRtId)))!
-            .TargetGroupRtId.Should().Be("g2");
+            .TargetGroupRtId.Should().Be(g2);
         (await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{OctoObjectId.GenerateNewId()}"),
-            RuleDto(NewName("x")), ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            await RuleDtoAsync(NewName("x")), ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         (await client.DeleteAsync(TenantApiUrl($"emailDomainGroupRules/{restRule.RtId}"), ct)).StatusCode.Should()
             .Be(HttpStatusCode.OK);
@@ -731,7 +758,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
 
         (await client.PostAsJsonAsync(TenantApiUrl("identityProviders"), provider, ct)).StatusCode.Should()
             .Be(HttpStatusCode.NotFound);
-        (await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"), RuleDto(pattern), ct)).StatusCode.Should()
+        (await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"), await RuleDtoAsync(pattern), ct)).StatusCode.Should()
             .Be(HttpStatusCode.NotFound);
         (await client.PostAsJsonAsync(TenantApiUrl("dataPermissions"), new DataPermissionDto { PermissionId = permissionId },
             ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -812,6 +839,590 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
         {
             transport.CanHandle(methodId).Should().BeTrue(methodId);
         }
+    }
+
+    // A rule adds every new user of its domain to the target group, so the caller must be able to write that group
+    // (and the group a rule leaves). Abuse cases: a read-only group, an unreadable group, moving a rule onto a read-only group,
+    // moving a rule away from a read-only group, deleting a rule of a read-only group. Every refusal stores nothing.
+
+    [Fact]
+    public async Task EmailDomainGroupRule_Create_IntoAReadOnlyGroup_IsForbidden_ByRestAndTheMethod_AndStoresNothing()
+    {
+        var group = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(group, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var restPattern = NewName("ro");
+        var methodPattern = NewName("ro");
+
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = restPattern, TargetGroupRtId = group }, ct);
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleCreateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, null,
+            new EmailDomainGroupRuleCreateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = methodPattern, TargetGroupRtId = group
+            });
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "data-permission");
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByDomainPatternAsync(restPattern)))
+            .Should().BeNull();
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByDomainPatternAsync(methodPattern)))
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EmailDomainGroupRule_Create_IntoAnUnreadableGroup_IsNotFound_WithoutTellingItExists_AndStoresNothing()
+    {
+        var group = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(group, RtDataPermissionDecision.NotVisible));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var restPattern = NewName("nv");
+        var methodPattern = NewName("nv");
+
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = restPattern, TargetGroupRtId = group }, ct);
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleCreateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, null,
+            new EmailDomainGroupRuleCreateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = methodPattern, TargetGroupRtId = group
+            });
+
+        rest.StatusCode.Should().Be(HttpStatusCode.BadRequest, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+        method.Error.Parameters.Should().Contain(CkMethodErrorParameters.Field, "targetGroupRtId");
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByDomainPatternAsync(restPattern)))
+            .Should().BeNull();
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByDomainPatternAsync(methodPattern)))
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EmailDomainGroupRule_Update_OntoAReadOnlyGroup_IsForbidden_AndTheRuleIsUnchanged()
+    {
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var restRule = await NewRuleAsync();
+        var methodRule = await NewRuleAsync();
+
+        var rest = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{restRule}"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("u"), TargetGroupRtId = readOnly }, ct);
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleUpdateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, methodRule.ToString(),
+            new EmailDomainGroupRuleUpdateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = NewName("u"), TargetGroupRtId = readOnly
+            });
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        foreach (var rtId in new[] { restRule, methodRule })
+        {
+            (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByIdAsync(rtId)))!
+                .TargetGroupRtId.Should().Be("g", "a refused update changes nothing");
+        }
+    }
+
+    [Fact]
+    public async Task EmailDomainGroupRule_Update_AwayFromAReadOnlyGroup_IsForbidden_AndSoIsKeepingIt()
+    {
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var rule = await NewRuleAsync(readOnly);
+        var writable = (await NewGroupWithRolesAsync()).ToString();
+
+        var away = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{rule}"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("a"), TargetGroupRtId = writable }, ct);
+        var methodAway = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleUpdateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, rule.ToString(),
+            new EmailDomainGroupRuleUpdateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = NewName("a"), TargetGroupRtId = writable
+            });
+
+        away.StatusCode.Should().Be(HttpStatusCode.Forbidden, await away.Content.ReadAsStringAsync(ct));
+        methodAway.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByIdAsync(rule)))!
+            .TargetGroupRtId.Should().Be(readOnly);
+
+        // the stored group stays the target: no group changes its future members, but the rule's own target group is still
+        // read-only, so even a description change is refused (the rule keeps adding users to that group)
+        var same = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{rule}"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("s"), TargetGroupRtId = readOnly }, ct);
+        same.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task EmailDomainGroupRule_Delete_OfAReadOnlyGroup_IsForbidden_AndTheRuleStays()
+    {
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var restRule = await NewRuleAsync(readOnly);
+        var methodRule = await NewRuleAsync(readOnly);
+
+        var rest = await client.DeleteAsync(TenantApiUrl($"emailDomainGroupRules/{restRule}"), ct);
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleDeleteEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, methodRule.ToString(),
+            new EmailDomainGroupRuleDeleteEmailDomainGroupRuleParameters());
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "data-permission");
+        foreach (var rtId in new[] { restRule, methodRule })
+        {
+            (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s => s.GetByIdAsync(rtId)))
+                .Should().NotBeNull("a refused delete keeps the rule");
+        }
+    }
+
+    [Fact]
+    public async Task EmailDomainGroupRule_AWritableGroup_UnderTheSamePolicy_IsCreatedMovedAndDeleted()
+    {
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var first = (await NewGroupWithRolesAsync()).ToString();
+        var second = (await NewGroupWithRolesAsync()).ToString();
+
+        var created = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("w"), TargetGroupRtId = first }, ct);
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync(ct));
+        var rule = (await created.Content.ReadFromJsonAsync<EmailDomainGroupRuleDto>(ct))!;
+        (await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{rule.RtId}"),
+                new EmailDomainGroupRuleDto { EmailDomainPattern = rule.EmailDomainPattern, TargetGroupRtId = second }, ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.DeleteAsync(TenantApiUrl($"emailDomainGroupRules/{rule.RtId}"), ct)).StatusCode.Should()
+            .Be(HttpStatusCode.OK);
+    }
+
+    // A provider's default group and a rule's target group add users at their first login, so setting one runs the
+    // role change guard of a member added to the group. Abuse cases: provider default group with a built-in role the caller
+    // does not hold (create, update, also through a nested group), provider default group under an enforcing data policy
+    // (create, update onto, move away, clear, delete; unreadable group), rule into a group with a built-in role the caller does
+    // not hold (create, update by method and REST). Every refusal stores nothing.
+
+    [Fact]
+    public async Task IdentityProvider_DefaultGroupWithABuiltInRoleTheCallerLacks_IsRefused_RoleNotHeld_AndStoresNothing()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(TenantManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var role = await NewBuiltInRoleAsync();
+        var group = (await NewGroupWithRolesAsync(role)).ToString();
+        var restName = NewName("dg");
+        var methodName = NewName("dg");
+
+        var restDto = GoogleDto(restName, "s");
+        restDto.DefaultGroupRtId = group;
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("identityProviders"), (IdentityProviderDto)restDto, ct);
+        var parameters = GoogleParameters(methodName, "s", group);
+        var method = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null, parameters);
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        method.Error.Parameters.Should().Contain("roleNames", role);
+        (await ProviderNamedAsync(restName)).Should().BeNull();
+        (await ProviderNamedAsync(methodName)).Should().BeNull();
+
+        // update: setting the group on an existing provider is refused the same way, the provider keeps no default group
+        var existing = await NewProviderAsync();
+        var update = GoogleUpdateParameters(NewName("dg"), group);
+        var updated = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, existing.ToString(), update);
+        updated.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        (await LoadAsync<RtGoogleIdentityProvider>(existing))!.DefaultGroupRtId.Should().BeNull();
+
+        // a caller who holds the role may set it
+        var holder = await DispatchAsync(host, Admin(TenantManagement, role),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, existing.ToString(), update);
+        holder.Success.Should().BeTrue(holder.Error?.Code);
+        (await LoadAsync<RtGoogleIdentityProvider>(existing))!.DefaultGroupRtId.Should().Be(group);
+
+        // abuse: a caller without the role keeps the default group and changes who may join it (here the provider's
+        // client); the other fields decide who joins, so an update that keeps the group is guarded too
+        var keepGroup = GoogleUpdateParameters(NewName("dg"), group, allowSelfRegistration: true);
+        var kept = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, existing.ToString(),
+            keepGroup);
+        kept.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        kept.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await LoadAsync<RtGoogleIdentityProvider>(existing))!.Name.Should().NotBe(keepGroup.Name);
+    }
+
+    [Fact]
+    public async Task IdentityProvider_DefaultGroupUnderAnEnforcingPolicy_NeedsWriteOnTheGroup_ForCreateAndDelete()
+    {
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(TenantManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var restName = NewName("dp");
+
+        var restDto = GoogleDto(restName, "s");
+        restDto.DefaultGroupRtId = readOnly;
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("identityProviders"), (IdentityProviderDto)restDto, ct);
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        (await ProviderNamedAsync(restName)).Should().BeNull();
+
+        var existing = await NewProviderAsync(readOnly);
+        var deleted = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderDeleteIdentityProviderMethodId, GoogleCkTypeId, existing.ToString(),
+            new IdentityProviderDeleteIdentityProviderParameters());
+        deleted.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        deleted.Error.Parameters.Should().Contain("reason", "data-permission");
+        (await LoadAsync<RtGoogleIdentityProvider>(existing)).Should().NotBeNull("a refused delete keeps the provider");
+
+        var cleared = GoogleUpdateParameters(NewName("dp"));
+        var clearing = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, existing.ToString(), cleared);
+        clearing.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden, "clearing the default group takes users away from it");
+        (await LoadAsync<RtGoogleIdentityProvider>(existing))!.DefaultGroupRtId.Should().Be(readOnly);
+    }
+
+    [Fact]
+    public async Task EmailDomainGroupRule_IntoAGroupWithABuiltInRoleTheCallerLacks_IsRefused_RoleNotHeld_AndStoresNothing()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var role = await NewBuiltInRoleAsync();
+        var group = (await NewGroupWithRolesAsync(role)).ToString();
+        // the spelling of the id must not matter: the login parses it, so must the guard
+        var upper = group.ToUpperInvariant();
+        var restPattern = NewName("bi");
+        var methodPattern = NewName("bi");
+
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = restPattern, TargetGroupRtId = upper }, ct);
+        var method = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleCreateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, null,
+            new EmailDomainGroupRuleCreateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = methodPattern, TargetGroupRtId = group
+            });
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByDomainPatternAsync(restPattern)))
+            .Should().BeNull();
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByDomainPatternAsync(methodPattern)))
+            .Should().BeNull();
+
+        // update: moving an existing rule onto the group is refused, the rule keeps its target
+        var rule = await NewRuleAsync();
+        var moved = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleUpdateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, rule.ToString(),
+            new EmailDomainGroupRuleUpdateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = NewName("bi"), TargetGroupRtId = group
+            });
+        moved.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByIdAsync(rule)))!
+            .TargetGroupRtId.Should().Be("g");
+
+        // a caller who holds the role may create the rule
+        var holderPattern = NewName("bi");
+        (await DispatchAsync(host, Admin(UserManagement, role),
+            SystemIdentityCkIds.EmailDomainGroupRuleCreateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, null,
+            new EmailDomainGroupRuleCreateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = holderPattern, TargetGroupRtId = group
+            })).Success.Should().BeTrue();
+
+        // abuse: a caller without the role keeps the target group and points the rule at a domain of their own, by REST
+        // and by the method; the pattern decides who joins, so an update that keeps the group is guarded too
+        var holderRule = (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x =>
+            x.GetByDomainPatternAsync(holderPattern)))!.RtId;
+        var restRetarget = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{holderRule}"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("attacker"), TargetGroupRtId = group }, ct);
+        var methodRetarget = await DispatchAsync(host, Admin(UserManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleUpdateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, holderRule.ToString(),
+            new EmailDomainGroupRuleUpdateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = NewName("attacker"), TargetGroupRtId = group
+            });
+
+        restRetarget.StatusCode.Should().Be(HttpStatusCode.Forbidden, await restRetarget.Content.ReadAsStringAsync(ct));
+        methodRetarget.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        methodRetarget.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByIdAsync(holderRule)))!
+            .EmailDomainPattern.Should().Be(holderPattern, "a refused update changes nothing");
+    }
+
+    /// <summary>
+    ///     A group that does not exist cannot be judged by the guard, so it cannot be an automatic assignment target: a
+    ///     group that later gets that rtId would otherwise receive users nobody checked.
+    /// </summary>
+    [Fact]
+    public async Task AutomaticAssignment_ToAGroupThatDoesNotExist_IsNotFound_ForRulesAndProviders()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var missing = OctoObjectId.GenerateNewId().ToString();
+        var pattern = NewName("nx");
+
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = pattern, TargetGroupRtId = missing }, ct);
+        var provider = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            GoogleParameters(NewName("nx"), "s", missing));
+
+        rest.StatusCode.Should().Be(HttpStatusCode.BadRequest, await rest.Content.ReadAsStringAsync(ct));
+        provider.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByDomainPatternAsync(pattern)))
+            .Should().BeNull();
+    }
+
+    /// <summary>
+    ///     A group that no longer exists has no members to lose, so leaving it needs no write on it: a rule or provider that
+    ///     still names a deleted group can be deleted or cleared also under a policy that hides the missing group.
+    /// </summary>
+    [Fact]
+    public async Task AutomaticAssignment_LeavingADeletedGroup_UnderAPolicyThatHidesIt_IsAllowed()
+    {
+        var deleted = OctoObjectId.GenerateNewId().ToString();
+        var host = Host(evaluator: GroupNotWritable(deleted, RtDataPermissionDecision.NotVisible));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var rule = await NewRuleAsync(deleted);
+        var provider = await NewProviderAsync(deleted);
+
+        (await client.DeleteAsync(TenantApiUrl($"emailDomainGroupRules/{rule}"), ct)).StatusCode.Should()
+            .Be(HttpStatusCode.OK);
+        var cleared = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, provider.ToString(),
+            GoogleUpdateParameters(NewName("cl")));
+
+        cleared.Success.Should().BeTrue(cleared.Error?.Code);
+        (await LoadAsync<RtGoogleIdentityProvider>(provider))!.DefaultGroupRtId.Should().BeNull();
+    }
+
+    /// <summary>The login parses the stored group id, so it is stored trimmed and in the spelling the checks used.</summary>
+    [Fact]
+    public async Task AutomaticAssignment_GroupId_IsStoredTrimmedAndCanonical()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var group = (await NewGroupWithRolesAsync()).ToString();
+        var pattern = NewName("tr");
+
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = pattern, TargetGroupRtId = $"  {group.ToUpperInvariant()} " },
+            ct);
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Created, await rest.Content.ReadAsStringAsync(ct));
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByDomainPatternAsync(pattern)))!
+            .TargetGroupRtId.Should().Be(group);
+    }
+
+    [Fact]
+    public async Task EmailDomainGroupRule_RestUpdate_OntoAGroupWithABuiltInRoleTheCallerLacks_IsForbidden_AndTheRuleIsUnchanged()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var group = (await NewGroupWithRolesAsync(await NewBuiltInRoleAsync())).ToString();
+        var rule = await NewRuleAsync();
+
+        var rest = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{rule}"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("bu"), TargetGroupRtId = group }, ct);
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByIdAsync(rule)))!
+            .TargetGroupRtId.Should().Be("g", "a refused update changes nothing");
+    }
+
+    [Fact]
+    public async Task IdentityProvider_DefaultGroupThatGetsABuiltInRoleOnlyThroughANestedGroup_IsRefused_RoleNotHeld()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(TenantManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var role = await NewBuiltInRoleAsync();
+        var inner = await NewGroupWithRolesAsync(role);
+        var outer = await NewGroupWithRolesAsync();
+        await WithStoreAsync<IGroupStore, bool>(async s =>
+        {
+            await s.AddMemberGroupAsync(outer, inner.ToString());
+            return true;
+        });
+        var restName = NewName("ng");
+        var methodName = NewName("ng");
+
+        var restDto = GoogleDto(restName, "s");
+        restDto.DefaultGroupRtId = outer.ToString();
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("identityProviders"), (IdentityProviderDto)restDto, ct);
+        var method = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            GoogleParameters(methodName, "s", outer.ToString()));
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "role-not-held");
+        method.Error.Parameters.Should().Contain("roleNames", role);
+        (await ProviderNamedAsync(restName)).Should().BeNull();
+        (await ProviderNamedAsync(methodName)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task IdentityProvider_DefaultGroupTheCallerCannotRead_IsNotFound_WithoutTellingItExists_AndStoresNothing()
+    {
+        var group = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(group, RtDataPermissionDecision.NotVisible));
+        using var client = FacadeCaller.User(TenantManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var restName = NewName("nv");
+        var methodName = NewName("nv");
+
+        var restDto = GoogleDto(restName, "s");
+        restDto.DefaultGroupRtId = group;
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("identityProviders"), (IdentityProviderDto)restDto, ct);
+        var method = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderCreateIdentityProviderMethodId, GoogleCkTypeId, null,
+            GoogleParameters(methodName, "s", group));
+
+        rest.StatusCode.Should().Be(HttpStatusCode.BadRequest, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+        method.Error.Parameters.Should().Contain(CkMethodErrorParameters.Field, "defaultGroupRtId");
+        (await ProviderNamedAsync(restName)).Should().BeNull();
+        (await ProviderNamedAsync(methodName)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task IdentityProvider_Update_OntoAReadOnlyGroup_IsForbidden_ByRestAndTheMethod_AndTheProviderIsUnchanged()
+    {
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(TenantManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var restProvider = await NewProviderAsync();
+        var methodProvider = await NewProviderAsync();
+
+        var restDto = GoogleDto(NewName("ro"), null);
+        restDto.DefaultGroupRtId = readOnly;
+        var rest = await client.PutAsJsonAsync(TenantApiUrl($"identityProviders/{restProvider}"), (IdentityProviderDto)restDto,
+            ct);
+        var method = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, methodProvider.ToString(),
+            GoogleUpdateParameters(NewName("ro"), readOnly));
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Forbidden, await rest.Content.ReadAsStringAsync(ct));
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        method.Error.Parameters.Should().Contain("reason", "data-permission");
+        foreach (var rtId in new[] { restProvider, methodProvider })
+        {
+            (await LoadAsync<RtGoogleIdentityProvider>(rtId))!.DefaultGroupRtId.Should()
+                .BeNull("a refused update changes nothing");
+        }
+    }
+
+    [Fact]
+    public async Task IdentityProvider_MovedAwayFromAReadOnlyGroup_OrDeletedByRest_IsForbidden_AndTheProviderStays()
+    {
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
+        var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
+        using var client = FacadeCaller.User(TenantManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var provider = await NewProviderAsync(readOnly);
+        var writable = (await NewGroupWithRolesAsync()).ToString();
+
+        var restDto = GoogleDto(NewName("mv"), null);
+        restDto.DefaultGroupRtId = writable;
+        var restAway = await client.PutAsJsonAsync(TenantApiUrl($"identityProviders/{provider}"), (IdentityProviderDto)restDto,
+            ct);
+        var methodAway = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, provider.ToString(),
+            GoogleUpdateParameters(NewName("mv"), writable));
+        var restDelete = await client.DeleteAsync(TenantApiUrl($"identityProviders/{provider}"), ct);
+
+        restAway.StatusCode.Should().Be(HttpStatusCode.Forbidden, await restAway.Content.ReadAsStringAsync(ct));
+        methodAway.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden, "moving the default group takes users away");
+        restDelete.StatusCode.Should().Be(HttpStatusCode.Forbidden, await restDelete.Content.ReadAsStringAsync(ct));
+        (await LoadAsync<RtGoogleIdentityProvider>(provider))!.DefaultGroupRtId.Should().Be(readOnly);
+    }
+
+    private async Task<string> NewBuiltInRoleAsync()
+    {
+        var name = NewName(TestPlatformRoles.Prefix + "bag");
+        using var scope = CreateScope();
+        var role = new RtRoleBuilder().WithName(name).Build();
+        role.RtWellKnownName = name;
+        (await scope.ServiceProvider.GetRequiredService<RoleManager<RtRole>>().CreateAsync(role)).Succeeded.Should()
+            .BeTrue();
+        _createdRoles.Add(role.RtId.ToString());
+        return name;
+    }
+
+    private async Task<OctoObjectId> NewGroupWithRolesAsync(params string[] roleNames)
+    {
+        using var scope = CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IGroupStore>();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<RtRole>>();
+        var name = NewName("gag");
+        var group = new RtGroup
+        {
+            RtId = OctoObjectId.GenerateNewId(), GroupName = name, NormalizedGroupName = name.ToUpperInvariant()
+        };
+        await store.StoreAsync(group);
+        var ids = new List<string>();
+        foreach (var roleName in roleNames)
+        {
+            ids.Add((await roles.FindByNameAsync(roleName))!.RtId.ToString());
+        }
+
+        await store.SetRoleIdsAsync(group.RtId, ids);
+        _createdGroups.Add(group.RtId);
+        return group.RtId;
+    }
+
+    private async Task<RtIdentityProvider?> ProviderNamedAsync(string name) =>
+        (await WithStoreAsync<IOctoIdentityProviderStore, IEnumerable<RtIdentityProvider>>(x => x.GetAllAsync()))
+        .FirstOrDefault(p => p.Name == name);
+
+    /// <summary>
+    ///     An enforcing data policy on one group: every write of it answers <paramref name="decision" /> (a read too when
+    ///     it is <c>NotVisible</c>); everything else, other groups included, is open.
+    /// </summary>
+    private static IRtDataPermissionEvaluator GroupNotWritable(string groupRtId, RtDataPermissionDecision decision)
+    {
+        var evaluator = Substitute.For<IRtDataPermissionEvaluator>();
+        evaluator.EvaluateAsync(Arg.Any<IRuntimeRepository>(), Arg.Any<RtSecurityContext>(), Arg.Any<RtEntityId>(),
+                Arg.Any<RtDataAction>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+                call.ArgAt<RtEntityId>(2).CkTypeId.ToString().EndsWith("/Group", StringComparison.Ordinal) &&
+                call.ArgAt<RtEntityId>(2).RtId.ToString() == groupRtId &&
+                (call.ArgAt<RtDataAction>(3) != RtDataAction.Read || decision == RtDataPermissionDecision.NotVisible)
+                    ? new RtDataPermissionVerdict(decision, RtDataPermissionReason.NoGrant)
+                    : new RtDataPermissionVerdict(RtDataPermissionDecision.Allowed, RtDataPermissionReason.Open));
+        evaluator.EvaluateTypeAsync(Arg.Any<IRuntimeRepository>(), Arg.Any<RtSecurityContext>(),
+                Arg.Any<RtCkId<CkTypeId>>(), Arg.Any<RtDataAction>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new RtDataPermissionVerdict(RtDataPermissionDecision.Allowed, RtDataPermissionReason.Open));
+        return evaluator;
     }
 
     #region Helpers
@@ -905,11 +1516,11 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
                     SystemIdentityCkIds.IdentityProviderDeleteIdentityProviderMethodId, HttpStatusCode.OK);
             case "createRule":
                 return new EndpointCall(await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
-                        RuleDto(NewName("d")), ct),
+                        await RuleDtoAsync(NewName("d")), ct),
                     SystemIdentityCkIds.EmailDomainGroupRuleCreateEmailDomainGroupRuleMethodId, HttpStatusCode.Created);
             case "updateRule":
                 return new EndpointCall(await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{await NewRuleAsync()}"),
-                        RuleDto(NewName("d")), ct),
+                        await RuleDtoAsync(NewName("d")), ct),
                     SystemIdentityCkIds.EmailDomainGroupRuleUpdateEmailDomainGroupRuleMethodId, HttpStatusCode.OK);
             case "deleteRule":
                 return new EndpointCall(await client.DeleteAsync(TenantApiUrl($"emailDomainGroupRules/{await NewRuleAsync()}"), ct),
@@ -1117,20 +1728,24 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
         ClientId = "google-client", ClientSecret = secret
     };
 
-    private static IdentityProviderCreateIdentityProviderParameters GoogleParameters(string name, string secret) => new()
+    private static IdentityProviderCreateIdentityProviderParameters GoogleParameters(string name, string secret,
+        string? defaultGroupRtId = null) => new()
     {
         Name = name, Enabled = true, AllowSelfRegistration = false, Description = "A provider", ClientId = "google-client",
-        ClientSecret = secret
+        ClientSecret = secret, DefaultGroupRtId = defaultGroupRtId
     };
 
-    private static IdentityProviderUpdateIdentityProviderParameters GoogleUpdateParameters(string name) => new()
+    private static IdentityProviderUpdateIdentityProviderParameters GoogleUpdateParameters(string name,
+        string? defaultGroupRtId = null, bool allowSelfRegistration = false) => new()
     {
-        Name = name, Enabled = true, AllowSelfRegistration = false, Description = "A provider", ClientId = "google-client"
+        Name = name, Enabled = true, AllowSelfRegistration = allowSelfRegistration, Description = "A provider", ClientId = "google-client",
+        DefaultGroupRtId = defaultGroupRtId
     };
 
-    private static EmailDomainGroupRuleDto RuleDto(string pattern) => new()
+    /// <summary>A rule into a new group without roles (an automatic assignment needs an existing group).</summary>
+    private async Task<EmailDomainGroupRuleDto> RuleDtoAsync(string pattern) => new()
     {
-        EmailDomainPattern = pattern, TargetGroupRtId = OctoObjectId.GenerateNewId().ToString(), Description = "A rule"
+        EmailDomainPattern = pattern, TargetGroupRtId = (await NewGroupWithRolesAsync()).ToString(), Description = "A rule"
     };
 
     private static ClientDto ClientDto(string clientId, string? secret) => new()
@@ -1147,12 +1762,12 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
         RequireClientSecret = secret != null
     };
 
-    private async Task<OctoObjectId> NewProviderAsync()
+    private async Task<OctoObjectId> NewProviderAsync(string? defaultGroupRtId = null)
     {
         var provider = new RtGoogleIdentityProvider
         {
             RtId = OctoObjectId.GenerateNewId(), Name = NewName("gp"), IsEnabled = true, ClientId = "google-client",
-            ClientSecret = RtSecretValue.Pending("seeded-secret")
+            ClientSecret = RtSecretValue.Pending("seeded-secret"), DefaultGroupRtId = defaultGroupRtId
         };
         await WithStoreAsync<IOctoIdentityProviderStore, bool>(async s =>
         {
@@ -1162,11 +1777,11 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IDisp
         return provider.RtId;
     }
 
-    private async Task<OctoObjectId> NewRuleAsync()
+    private async Task<OctoObjectId> NewRuleAsync(string targetGroupRtId = "g")
     {
         var rule = new RtEmailDomainGroupRule
         {
-            RtId = OctoObjectId.GenerateNewId(), EmailDomainPattern = NewName("dr"), TargetGroupRtId = "g"
+            RtId = OctoObjectId.GenerateNewId(), EmailDomainPattern = NewName("dr"), TargetGroupRtId = targetGroupRtId
         };
         await WithStoreAsync<IEmailDomainGroupRuleStore, bool>(async s =>
         {

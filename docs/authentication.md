@@ -591,31 +591,11 @@ public class OpenLdapSchemeCreator : IAuthSchemeCreator<RtOpenLdapIdentityProvid
 
 ## Claims and Roles Synchronization
 
-External providers may include role/group claims. These are synchronized with Octo roles via CK associations:
-
-```csharp
-private async Task SynchronizeGroups(IEnumerable<Claim> claims, RtUser user)
-{
-    // Extract role claims from external identity
-    var externalRoles = claims
-        .Where(c => c.Type == ClaimTypes.Role)
-        .Select(c => c.Value);
-
-    // Validate that roles exist in Octo
-    var validRoles = await ValidateRolesExist(externalRoles);
-
-    // Update user's role assignments (via AssignedRole associations)
-    var currentRoles = await GetRolesAsync(user);
-    var rolesToRemove = currentRoles.Except(validRoles);
-    var rolesToAdd = validRoles.Except(currentRoles);
-
-    // Apply changes (creates/deletes AssignedRole associations)
-    foreach (var role in rolesToRemove)
-        await RemoveFromRoleAsync(user, role);
-    foreach (var role in rolesToAdd)
-        await AddToRoleAsync(user, role);
-}
-```
+External providers (OAuth/OIDC, Microsoft Entra ID, LDAP / Active Directory) may include role or group claims. On every
+login `LoginGroupAssignmentService.SyncExternalGroupClaimsAsync` adds the user to the OctoMesh group of the same name,
+but never to a group whose effective roles (own and nested member groups) contain a platform role such as
+`TenantManagement` (e.g. `TenantOwners`); app roles and custom roles sync. It only adds memberships. Details:
+`docs/login-and-providers.md`, "AD Group-to-OctoMesh Group Synchronization".
 
 ## LDAP Connection Architecture
 

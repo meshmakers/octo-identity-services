@@ -121,6 +121,10 @@ public static class RuntimeEngineBuilderExtensions
         builder.Services.AddScoped<IAllowedTenantsResolver, AllowedTenantsResolver>();
         builder.Services.AddScoped<IEmailDomainGroupRuleStore, EmailDomainGroupRuleStore>();
         builder.Services.AddScoped<ILoginGroupAssignmentService, LoginGroupAssignmentService>();
+        // External role claims never add a user to a group with a refused role; the identity service registers the
+        // platform-role rule, this fail-closed default refuses every built-in role.
+        builder.Services
+            .TryAddSingleton<IExternalClaimGroupRoleClassifier, BuiltInRoleExternalClaimClassifier>();
         // AB#5124: auto-provision the (EntraIdObjectId, oid) → user verified-identifier binding on
         // EntraID login, so the mesh adapter can resolve a Teams sender's AAD object id to this user.
         builder.Services

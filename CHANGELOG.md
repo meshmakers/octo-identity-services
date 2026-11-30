@@ -10,6 +10,24 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   effective, also not for a member client of the group (`AssociationDuplicateRevokeIntegrationTests`). The fix is in the
   engine packages (a delete removes every stored copy, unique association index): this service needs the
   octo-construction-kit-engine and engine-mongodb releases of AB#10148; no code change here.
+- AB#10134 Fix: a role or group claim of an external login (OAuth/OIDC, Entra ID, LDAP / AD) no longer adds the user to a
+  group whose effective roles (own and nested member groups) contain a platform role, e.g. `TenantOwners`; such a group is
+  skipped with a warning, and an unreadable role or nesting skips it too. App roles of installed blueprints and custom roles
+  still sync; a custom role named like a platform role, in any case, counts as one. The sync only adds memberships, so
+  operators should review the existing members of groups that carry platform roles (e.g. `TenantOwners`) and the existing
+  provider default groups and e-mail domain rule targets. Details: `docs/login-and-providers.md`, "AD Group-to-OctoMesh
+  Group Synchronization".
+- AB#10121 Fix: the default group of an identity provider and the target group of an e-mail domain rule can only be set to a
+  group whose membership the administrator could change themselves. Setting the default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role
+  change guard of a member added to that group (a built-in role the caller does not hold is `METHOD_FORBIDDEN` `role-not-held`,
+  REST 403) and needs write data permission on it; clearing it or deleting the provider needs write on the group it leaves.
+  Every create or update that names the group runs these checks, also one that keeps the group (the pattern, self-registration
+  or authority decide who joins), and the group must exist (`METHOD_VALIDATION_FAILED` "not found", REST 400).
+  Details: `docs/identity-methods.md`, "Automatic group assignments".
+- AB#9361 Fix: e-mail domain group rules respect the data permission of their target group. Create and update (`EmailDomainGroupRule.*` methods and
+  the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on
+  the group the rule leaves: unreadable group `METHOD_VALIDATION_FAILED` (REST 400), read-only `METHOD_FORBIDDEN` (REST 403).
+  Without an enforcing data policy nothing changes. Details: `docs/identity-methods.md`.
 - AB#8967 Docs: `docs/authentication.md` names both answers to a changed OIDC tenant marker. A code or refresh token
   whose client does not exist or does not authenticate in the marker's tenant fails with `invalid_client` (401), because
   client authentication fails first; when the client authenticates there it fails with `invalid_grant`
