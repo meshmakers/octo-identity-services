@@ -1,8 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
+using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Xunit;
 
 namespace IdentityServices.IntegrationTests.Api.TenantApi;
@@ -21,8 +25,19 @@ public class EmailDomainGroupRulesCreateTests : IntegrationTestBase
     public async Task Create_Returns201_WithLocationOfTheStoredRule(string collectionPath)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        // A group without roles (a group whose built-in roles the caller does not hold is refused, see below).
-        var targetGroupRtId = Guid.NewGuid().ToString("N")[..24];
+        // An existing group without roles (a group whose built-in roles the caller does not hold is refused, see below; a
+        // group that does not exist is not found).
+        var groupName = $"create-{Guid.NewGuid():N}";
+        var targetGroup = new RtGroup
+        {
+            RtId = OctoObjectId.GenerateNewId(), GroupName = groupName, NormalizedGroupName = groupName.ToUpperInvariant()
+        };
+        var targetGroupRtId = targetGroup.RtId.ToString();
+        using (var scope = CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IGroupStore>().StoreAsync(targetGroup);
+        }
+
         var rule = new EmailDomainGroupRuleDto
         {
             EmailDomainPattern = $"create-{Guid.NewGuid():N}.example",
@@ -48,6 +63,10 @@ public class EmailDomainGroupRulesCreateTests : IntegrationTestBase
         readBack.TargetGroupRtId.Should().Be(targetGroupRtId);
 
         await Client.DeleteAsync(TenantApiUrl($"emailDomainGroupRules/{created.RtId}"), cancellationToken);
+        using (var scope = CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IGroupStore>().RemoveAsync(targetGroup.RtId);
+        }
     }
 
     /// <summary>

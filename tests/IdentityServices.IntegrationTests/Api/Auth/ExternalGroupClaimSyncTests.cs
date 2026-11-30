@@ -29,9 +29,12 @@ namespace IdentityServices.IntegrationTests.Api.Auth;
 ///     Abuse cases: a claim naming TenantOwners, a claim naming a group that gets a platform role only through a nested
 ///     group, a custom role named like a platform role, and the same through the LDAP login endpoint.
 /// </summary>
-public class ExternalGroupClaimSyncTests : IntegrationTestBase
+public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
 {
     private const string TenantOwners = "TenantOwners";
+
+    private readonly List<OctoObjectId> _createdGroups = [];
+    private readonly List<RtRole> _createdRoles = [];
 
     public ExternalGroupClaimSyncTests(CustomWebApplicationFactory factory) : base(factory)
     {
@@ -72,6 +75,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase
             if (caseVariant != null)
             {
                 await WithGroupStoreAsync(s => s.RemoveAsync(caseVariant.RtId));
+                _createdGroups.Remove(caseVariant.RtId);
             }
 
             using var scope = CreateScope();
@@ -173,6 +177,25 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase
             .Be("PlatformRoleExternalClaimClassifier");
     }
 
+    /// <summary>Removes the groups (with their memberships) and roles the test created, so none outlives it.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        using var scope = CreateScope();
+        var groups = scope.ServiceProvider.GetRequiredService<IGroupStore>();
+        foreach (var groupId in _createdGroups)
+        {
+            await groups.RemoveAsync(groupId);
+        }
+
+        var roles = scope.ServiceProvider.GetRequiredService<IRoleStore<RtRole>>();
+        foreach (var role in _createdRoles)
+        {
+            await roles.DeleteAsync(role, CancellationToken.None);
+        }
+
+        GC.SuppressFinalize(this);
+    }
+
     private sealed record GroupSet(string Nested, string NamedLikePlatform, string App, string Custom);
 
     private async Task<GroupSet> NewGroupSetAsync()
@@ -200,6 +223,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase
 
         (await scope.ServiceProvider.GetRequiredService<RoleManager<RtRole>>().CreateAsync(role)).Succeeded.Should()
             .BeTrue();
+        _createdRoles.Add(role);
         return role;
     }
 
@@ -225,6 +249,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase
             await s.StoreAsync(group);
             await s.SetRoleIdsAsync(group.RtId, roles.Select(r => r.RtId.ToString()).ToList());
         });
+        _createdGroups.Add(group.RtId);
         return group;
     }
 

@@ -16,6 +16,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   group whose membership the administrator could change themselves. Setting the default group of an identity provider or the target group of an e-mail domain rule (methods and REST facades) runs the role
   change guard of a member added to that group (a built-in role the caller does not hold is `METHOD_FORBIDDEN` `role-not-held`,
   REST 403) and needs write data permission on it; clearing it or deleting the provider needs write on the group it leaves.
+  Every create or update that names the group runs these checks, also one that keeps the group (the pattern, self-registration
+  or authority decide who joins), and the group must exist (`METHOD_VALIDATION_FAILED` "not found", REST 400).
   Details: `docs/identity-methods.md`, "Automatic group assignments".
 - AB#9361 Fix: e-mail domain group rules respect the data permission of their target group. Create and update (`EmailDomainGroupRule.*` methods and
   the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on

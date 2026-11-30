@@ -435,13 +435,18 @@ Handlers in `Methods/IdentityProviderCrudHandlers.cs`, `EmailDomainGroupRuleCrud
 e-mail domain rule add users at their first login (`LoginGroupAssignmentService`), so setting one changes that group's
 members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignmentRules.cs`:
 
-- Setting the group (create, or update to another group) runs the role change guard for a member added to it
-  (`RoleGraphChange.GroupAutoAssignment`): a built-in role of the group the caller does not hold is `METHOD_FORBIDDEN`
-  (`reason` = `role-not-held`, REST 403). An unchanged group on update is not guarded again (it grants nothing new). First
-  logins only, so the caller is never one of the added users.
+- Every write that names the group (create, and every update, also one that keeps the group) runs the role change guard
+  for a member added to it (`RoleGraphChange.GroupAutoAssignment`): a built-in role of the group the caller does not hold
+  is `METHOD_FORBIDDEN` (`reason` = `role-not-held`, REST 403). An update that keeps the group is guarded too, because the
+  other fields decide who joins it (the e-mail domain pattern; self-registration, authority, tenant or client of a
+  provider). So a caller who lacks a built-in role of the group cannot edit such a provider or rule at all. First logins
+  only, so the caller is never one of the added users.
 - Every write that names the group needs write data permission on it: a group the caller cannot read is
   `METHOD_VALIDATION_FAILED` on `defaultGroupRtId` / `targetGroupRtId` ("not found", REST 400), a read-only one
   `METHOD_FORBIDDEN` (`reason` = `data-permission`, REST 403).
+- The group must exist: a group id that names no group is `METHOD_VALIDATION_FAILED` ("not found", REST 400), so no
+  assignment points at a group the guard could not judge. A provider or rule that still names a deleted group can be
+  saved again only with an existing group or none.
 - Taking the assignment away from a group (another group, cleared, provider or rule deleted) needs write on that group
   (`METHOD_FORBIDDEN`).
 

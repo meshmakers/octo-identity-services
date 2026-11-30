@@ -1,3 +1,4 @@
+using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -27,10 +28,11 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
 ///         Without an enforcing data policy every group is writable; the guard applies always.
 ///     </para>
 ///     <para>
-///         The guard runs only when the assignment changes (a new provider or rule, another group): an unchanged assignment
-///         grants nobody anything new, like an <c>AddMember</c> of an existing member. The write check runs on every write of
-///         an assignment to G. The assignment applies to first logins only, so the caller (an existing user) is never one of
-///         the members it adds: no self-grant case.
+///         The write check and the guard run on every write that names G, also when G stays the same: the other fields of the
+///         provider or rule decide who joins G (the e-mail domain pattern; self-registration, authority, tenant or client of
+///         a provider), so an update that keeps G can still let new people in. G must exist: an assignment to a group the
+///         guard cannot judge would add users to whatever group later gets that rtId. The assignment applies to first logins
+///         only, so the caller (an existing user) is never one of the members it adds: no self-grant case.
 ///     </para>
 /// </remarks>
 internal static class AutoGroupAssignmentRules
@@ -63,9 +65,9 @@ internal static class AutoGroupAssignmentRules
             return denied;
         }
 
-        if (!changed)
+        if (await CheckGroupExistsAsync(call, parameterName, next).ConfigureAwait(false) is { } missing)
         {
-            return null;
+            return missing;
         }
 
         var decision = await call.Services.GetRequiredService<IRoleChangeGuard>()
@@ -102,6 +104,16 @@ internal static class AutoGroupAssignmentRules
                 // Anything else, also a value a later engine adds, refuses.
                 return call.NotPermitted().Failure;
         }
+    }
+
+    /// <summary>A group that does not exist is "not found", like one the caller cannot read.</summary>
+    private static async Task<CkMethodFailure?> CheckGroupExistsAsync(IdentityMethodCall call, string parameterName,
+        string groupRtId)
+    {
+        var exists = OctoObjectId.TryParse(groupRtId, out var groupId) &&
+                     await call.Services.GetRequiredService<IGroupStore>().FindByIdAsync(groupId).ConfigureAwait(false) !=
+                     null;
+        return exists ? null : CkMethodOutcome.ValidationFailed(parameterName, "not found").Failure;
     }
 
     private static async Task<CkMethodFailure?> CheckLeftGroupWritableAsync(IdentityMethodCall call, string groupRtId,
