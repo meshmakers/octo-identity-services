@@ -134,17 +134,41 @@ mongo_show_error() {
 # Deny list shared by the guards: write-capable collection/database calls, server commands, $out/$merge stages, dynamic
 # code (eval/Function/require/load), Reflect/Proxy/globalThis, the replica-set and sharding helpers (rs./sh.), and member
 # access by string literal or computed key (obj["insertOne"], obj[k]), which would hide a call from the other patterns.
-# Comments are scanned too. Each script removes nothing from this list; it adds what it refuses beyond it and names
-# the one call it allows (see the guard of each script).
+# A write method is refused as a member name at all, called or not (so `const put = coll.insertOne` cannot alias it),
+# and as a key in an object pattern or literal (so `const { insertOne: put } = coll` cannot either); `.call`, `.apply`
+# and `.bind` are refused, and so is `getDB(`. Comments are scanned too. Each script removes nothing from this list; it
+# adds what it refuses beyond it and names the one call it allows (see the guard of each script).
+MONGO_WRITE_NAMES='insert|update|replace|save|drop|create|rename|remove|deleteMany|bulkWrite|initializeOrderedBulkOp|initializeUnorderedBulkOp|findAndModify|findOneAnd|mapReduce|watch|runCommand|adminCommand|grant|revoke|setProfilingLevel|fsync|shutdown|killOp|compact|reIndex|hideIndex|unhideIndex|convertToCapped|getCollectionWriteable|changeUserPassword|ensureIndex|reconfig|stepDown|setFeatureCompatibilityVersion'
 MONGO_DENY_PATTERNS=(
-    '\.[[:space:]]*(insert|update|replace|save|drop|create|rename|bulkWrite|initializeOrderedBulkOp|initializeUnorderedBulkOp|findAndModify|findOneAnd|mapReduce|watch|runCommand|adminCommand|grant|revoke|setProfilingLevel|fsync|shutdown|killOp|compact|reIndex|hideIndex|unhideIndex|convertToCapped|getCollectionWriteable|changeUserPassword|ensureIndex|reconfig|stepDown|setFeatureCompatibilityVersion)[A-Za-z]*[[:space:]]*\('
-    '\.[[:space:]]*(remove|deleteMany)[A-Za-z]*[[:space:]]*\('
+    "\\.[[:space:]]*($MONGO_WRITE_NAMES)[A-Za-z]*([^A-Za-z0-9_\$]|\$)"
+    "[{,][[:space:]]*($MONGO_WRITE_NAMES|delete|aggregate)[A-Za-z]*[[:space:]]*[:,}]"
+    '\.[[:space:]]*(call|apply|bind|getDB)[[:space:]]*\('
     '\$(out|merge)'
     '(^|[^A-Za-z0-9_$.])(eval|Function|require|load|runCommand|adminCommand)[[:space:]]*\('
     '(^|[^A-Za-z0-9_$])(Reflect|Proxy|globalThis|rs|sh)[[:space:]]*\.'
     '[]A-Za-z0-9_$)][[:space:]]*\[[[:space:]]*[A-Za-z_$]'
     '[]A-Za-z0-9_$)][[:space:]]*\[[[:space:]]*["'"'"'`]'
 )
+
+# mongo_handle_guard <js-file> <allowed call>...: every getCollection(...) and getSiblingDB(...) in the file must be one
+# of the allowed calls, written exactly (e.g. 'getCollection("RtAssociation")'); a computed name or an alias of the
+# method (no "(" right after it) is refused. 0 = clean, 1 = refused.
+mongo_handle_guard() {
+    local file="$1" call allowed refused=0
+    shift
+    if grep -n -E 'get(Collection|SiblingDB)([^A-Za-z(]|$)' "$file" >&2; then
+        echo "refusing: $(basename "$file") uses getCollection/getSiblingDB without a direct call" >&2; refused=1
+    fi
+    while IFS= read -r call; do
+        [ -n "$call" ] || continue
+        allowed=false
+        for a in "$@"; do [ "$call" = "$a" ] && allowed=true; done
+        [ "$allowed" = true ] || { echo "refusing: $(basename "$file") opens $call, not in its allow list" >&2; refused=1; }
+    done <<EOF
+$(grep -o -E 'get(Collection|SiblingDB)[[:space:]]*\([^)]*\)?' "$file")
+EOF
+    return "$refused"
+}
 
 # mongo_deny_guard <js-file>: 0 = none of the deny patterns matches, 1 = refused (matches printed on stderr).
 mongo_deny_guard() {

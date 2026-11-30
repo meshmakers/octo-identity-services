@@ -13,7 +13,8 @@
 //
 // Output: "GROUP<TAB>tenant<TAB>role<TAB>origin<TAB>target<TAB>count<TAB>ids<TAB>created<TAB>identical" per duplicate
 // group (ids oldest first, comma separated; created = the ObjectId creation time of each id, same order; identical =
-// "yes" when the copies are equal in every field but _id, otherwise "no:<fields that differ>"),
+// "yes" when the copies are equal in every mapped association field but _id, otherwise "no:<fields that differ>";
+// the cleanup compares the full documents),
 // "ERROR<TAB>tenant<TAB>message" when a tenant cannot be read completely, "LIMIT<TAB>tenant<TAB>maxGroups" when the
 // tenant has more groups than reported, "NODB<TAB>tenant<TAB>database" for a tenant without database,
 // "SUM<TAB>tenant<TAB>associations (estimated)<TAB>groups<TAB>extra copies" per tenant, then "END".

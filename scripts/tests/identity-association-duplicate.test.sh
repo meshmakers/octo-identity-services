@@ -131,6 +131,14 @@ CHECK_PLANTED=(
     'd.runCommand({ delete: "x" });'
     'd.getCollection("x")["insertOne"]({});'
     'eval("1");'
+    'const { insertOne: put } = d.getCollection("RtAssociation");'
+    'const put = d.getCollection("RtAssociation").insertOne;'
+    'const { deleteOne } = d.getCollection("RtAssociation");'
+    'const del = d.getCollection("RtAssociation").deleteOne;'
+    'put.call(d.getCollection("RtAssociation"), {});'
+    'const n = "RtEntity_SystemIdentityClient"; d.getCollection(n).find({}, { _id: 1 });'
+    'const gc = d.getCollection;'
+    'conn.getMongo().getDB("admin");'
 )
 i=0
 for call in "${CHECK_PLANTED[@]}"; do
@@ -157,6 +165,14 @@ CLEANUP_PLANTED=(
     'conn.getSiblingDB("x").getCollection("RtEntity_SystemIdentityClient").find({});'
     'conn.getSiblingDB("x").dropDatabase();'
     'associations["deleteOne"]({});'
+    'const { insertOne: put } = associations; put.call(associations, {});'
+    'const put = associations.insertOne;'
+    'const del = associations.deleteOne; del({});'
+    'const { deleteOne: del } = associations;'
+    'const reg = conn.getSiblingDB(PARAMS.systemDb).getCollection("RtEntity_SystemTenant"); reg.deleteOne(Object.assign({ _id: d._id }, keyOf(p.g)), { writeConcern: { w: "majority", wtimeout: 30000 } });'
+    'associations = conn.getSiblingDB(PARAMS.systemDb).getCollection("RtEntity_SystemTenant");'
+    'const n = "RtAssociation"; conn.getSiblingDB("admin").getCollection(n);'
+    'const f = associations.findOne.bind(associations);'
 )
 i=0
 for call in "${CLEANUP_PLANTED[@]}"; do
@@ -272,6 +288,22 @@ FAKE_APPLY_INSERT="$(printf '{"__db":"acme",%s' "$(assoc 680000000000000000000a0
     run "$CLEANUP" --tenant acme --input "$TMP/ab.tsv" --backup-dir "$BK" --apply
 check "abuse: a copy appears between plan and apply -> exit 3, nothing deleted" \
     bash -c '[ "$1" -eq 3 ] && grep -q "changed between plan and apply" <<<"$2" && ! grep -q deleteOne <<<"$3"' _ "$RC" "$ERR" "$OPS"
+rm -f "$BK"/*
+
+# The window the documented quiet-window rule covers: a revoke deletes the kept copy after its existence check and
+# before the delete of the last other copy. The group ends empty, which is what the revoke asked for; the run must not
+# claim success but report it (re-check 0 / no, exit 2).
+FAKE_REVOKE="$A1@$A2" run "$CLEANUP" --tenant acme --input "$TMP/ab.tsv" --backup-dir "$BK" --apply
+check "abuse: concurrent revoke of the kept copy right before the last delete -> re-check 0/no, exit 2 (reported, not hidden)" \
+    bash -c '[ "$1" -eq 2 ] && grep -q "^RECHECK	.*$3	0	no$" <<<"$2" && grep -q "re-check NOT clean" <<<"$4" && [ -z "$(ids_in_db acme "$3")" ]' \
+    _ "$RC" "$OUT" "$TA" "$ERR"
+rm -f "$BK"/*
+
+# Majority write concern timeout: the delete is applied on the primary but not acknowledged in time; mongosh throws.
+FAKE_WC_TIMEOUT=1 run "$CLEANUP" --tenant acme --input "$TMP/ab.tsv" --backup-dir "$BK" --apply
+check "abuse: write concern timeout -> exit 1, says a delete may be applied without a DELETED line, backup kept, 30 s bound" \
+    bash -c '[ "$1" -eq 1 ] && grep -q "a delete may be applied without one" <<<"$2" && [ "$(wc -l <"$(ls "$3"/*.jsonl)")" -eq 3 ] && grep -q "wtimeout=30000" <<<"$4" && grep -q "wtimeoutMS=30000" <<<"$4"' \
+    _ "$RC" "$ERR" "$BK" "$OPS"
 rm -f "$BK"/*
 
 FAKE_VANISH="$A1" run "$CLEANUP" --tenant acme --input "$TMP/ab.tsv" --backup-dir "$BK" --apply

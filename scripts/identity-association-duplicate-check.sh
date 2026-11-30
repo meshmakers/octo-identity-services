@@ -5,7 +5,7 @@
 # keeps the grant. This script groups ALL documents of RtAssociation per tenant database by (originRtId,
 # associationRoleId, targetRtId) -- not only the seed associations -- and reports every group with more than one
 # document: tenant, role, origin, target, count, the _ids (oldest first), the creation time of each _id (from the
-# ObjectId) and whether the copies are identical apart from _id. Its output is the input of
+# ObjectId) and whether the copies are identical in the mapped association fields. Its output is the input of
 # identity-association-duplicate-cleanup.sh.
 #
 # Data source: the cluster's MongoDB, read directly with mongosh inside the MongoDB pod (scripts/lib/identity-mongo.sh),
@@ -59,9 +59,11 @@ check_guard() {
     local refused=0 tok
     mongo_deny_guard "$CHECK_JS" || refused=1
     # Read-only: no delete either (the shared deny list leaves deleteOne to the cleanup's own guard).
-    if grep -n -E '\.[[:space:]]*delete[A-Za-z]*[[:space:]]*\(' "$CHECK_JS" >&2; then
-        echo "refusing: $(basename "$CHECK_JS") contains a delete call" >&2; refused=1
+    if grep -n -E '\.[[:space:]]*delete[A-Za-z]*' "$CHECK_JS" >&2; then
+        echo "refusing: $(basename "$CHECK_JS") contains a delete member" >&2; refused=1
     fi
+    mongo_handle_guard "$CHECK_JS" 'getCollection("RtEntity_SystemTenant")' 'getCollection("RtAssociation")' \
+        'getSiblingDB(PARAMS.systemDb)' 'getSiblingDB(t.db)' || refused=1
     for tok in $(grep -o -E '\$[A-Za-z_][A-Za-z0-9_]*' "$CHECK_JS" | sort -u); do
         case "$ALLOWED_DOLLAR_TOKENS" in
             *" $tok "*) ;;

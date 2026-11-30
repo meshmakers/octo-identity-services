@@ -92,7 +92,8 @@ pod, password on stdin only, the same connection options).
 1. `scripts/identity-association-duplicate-check.sh` (read-only) groups **all** documents of `RtAssociation` per tenant
    database by origin, association role and target (not only the seed associations) and prints every group with more
    than one document as TSV: `tenant role origin target count ids created identical`, the `_id`s oldest first, their
-   creation time from the ObjectId, and `identical` = `yes` when the copies are equal in every field but `_id`. Exit
+   creation time from the ObjectId, and `identical` = `yes` when the copies are equal in every mapped association field but `_id` (the cleanup compares
+   the full documents). Exit
    0 = none, 2 = duplicates, 1 = incomplete (a tenant without database, a read error, more than `--max-groups` groups).
    One aggregation per tenant (stages `$group`, `$match`, `$sort`, `$limit`), `allowDiskUse: false`, `maxTimeMS` on
    every query and the aggregation (`--max-time-ms`, default 60 s; the database and collection listings take none), `readPreference=secondaryPreferred`. Its guard refuses a delete, an
@@ -114,7 +115,14 @@ or unknown in the system database), stale input (a copy deleted or added since t
 twice), a copy added or changed between plan and apply, the kept copy deleted during apply (stops, never deletes the last copy),
 copies that differ, a backup that cannot be written (missing directory, existing file) or is incomplete, more than `--max-delete` (default 200) documents,
 malformed input (count and ids disagree, invalid ids, a group listed twice), a write call or an output stage planted in
-either JavaScript.
+either JavaScript, also aliased (`const put = coll.insertOne`, `const { insertOne: put } = coll`, `.call`/`.bind`), a
+collection or database opened by a computed name, the delete handle rebound to another collection, a concurrent revoke
+of the kept copy right before the last delete (reported: re-check 0, exit 2), and a write concern timeout (exit 1).
+
+The guards read the JavaScript as text; they are a second line. The first line is the MongoDB user: run the check with
+a user that may only read (`--mongo-user`, `--secret` or `--password-file`), and the cleanup with a user whose only write
+right is removing documents in the tenant database, never the cluster admin where such users exist. The scripts do not
+check the user's roles.
 
 Runbook (shared clusters only with the developer's go for that cluster, via breakglass or Semaphore; the cleanup needs
 a MongoDB user that may delete in the tenant database):
@@ -130,7 +138,10 @@ A group whose copies differ (`identical` = `no:<fields>`) is refused; remove its
 hand. To restore, insert each line of the backup file again with mongosh (`EJSON.parse(line)` into
 `getSiblingDB("<db>").getCollection("RtAssociation").insertOne(...)`). Run the cleanup when no role or permission
 changes run in the tenant: a concurrent revoke of the kept copy between the last check and a delete stops the run, but
-the window is not closed by a transaction. Tests: `bash scripts/tests/identity-association-duplicate.test.sh` (fake
+the window is not closed by a transaction. When the revoke lands right before the last delete of a group, the group
+ends empty -- which is what the revoke asked for -- and the run reports it (re-check `0 no`, exit 2) instead of success.
+A write concern timeout (30 s) ends the run with exit 1; that delete may be applied without a `DELETED` line, so re-run
+the check before anything else. Tests: `bash scripts/tests/identity-association-duplicate.test.sh` (fake
 kubectl; the real JavaScript against an in-memory MongoDB, `scripts/tests/lib/fake-mongosh.mjs`) and, manually with
 Docker, `bash scripts/tests/identity-association-duplicate.e2e.sh` (the unchanged scripts against a throwaway
 single-node MongoDB replica set through a kubectl shim: check, dry run, refusals, apply, re-check, restore of a backup

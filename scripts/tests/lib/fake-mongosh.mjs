@@ -10,7 +10,9 @@
 // allowDiskUse, read preference and the absence of writes.
 // Fault injection: FAKE_AGG_ERROR=<db> (aggregate throws in that db), FAKE_VANISH=<hex> (that document disappears
 // right before the first check of its existence by _id), FAKE_APPLY_INSERT=<json doc> (inserted before an apply run),
-// FAKE_APPLY_MUTATE=<json { db, target, set }> (fields set on every copy before an apply run), FAKE_CORRUPT_BACKUP=1
+// FAKE_APPLY_MUTATE=<json { db, target, set }> (fields set on every copy before an apply run), FAKE_REVOKE=<hex>@<hex>
+// (the first document is deleted right before the deleteOne of the second), FAKE_WC_TIMEOUT=1 (deleteOne applies, then throws a
+// write concern timeout), FAKE_CORRUPT_BACKUP=1
 // (EJSON.stringify returns a broken document).
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import vm from "node:vm";
@@ -65,7 +67,7 @@ const strict = (name, obj) => new Proxy(obj, {
     }
 });
 const needTime = (what, o) => { if (!o || !(o.maxTimeMS > 0)) throw new Error(what + " without maxTimeMS"); };
-let vanished = false;
+let vanished = false, revoked = false;
 
 function collection(dbName, name) {
     const docs = () => ((data[dbName] = data[dbName] || {})[name] = data[dbName][name] || []);
@@ -121,10 +123,15 @@ function collection(dbName, name) {
             return strict("aggCursor", { toArray: () => rows });
         },
         deleteOne(filter, o) {
-            op(`deleteOne ${dbName}.${name} filter=${Object.keys(filter).join(",")} w=${o && o.writeConcern && o.writeConcern.w}`);
+            op(`deleteOne ${dbName}.${name} filter=${Object.keys(filter).join(",")} w=${o && o.writeConcern && o.writeConcern.w} wtimeout=${o && o.writeConcern && o.writeConcern.wtimeout}`);
+            const [r, at] = (process.env.FAKE_REVOKE || "@").split("@");   // a concurrent revoke deletes r first
+            if (r && !revoked && filter._id && filter._id.h === at) { data[dbName][name] = docs().filter(d => d._id.h !== r); revoked = true; dirty = true; }
             const i = docs().findIndex(d => matches(d, filter));
             if (i < 0) return { acknowledged: true, deletedCount: 0 };
             docs().splice(i, 1); dirty = true;
+            if (process.env.FAKE_WC_TIMEOUT) {                 // applied on the primary, majority not acknowledged in time
+                const e = new Error("waiting for replication timed out"); e.codeName = "WriteConcernTimeout"; throw e;
+            }
             return { acknowledged: true, deletedCount: 1 };
         }
     });

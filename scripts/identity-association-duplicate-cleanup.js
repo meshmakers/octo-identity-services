@@ -73,18 +73,18 @@ if (associations) {
         if (!sameSet(ids, g.ids)) { refuse(label(g) + ": stale input, database has " + ids.join(",") + ", input " + g.ids.join(",")); continue; }
         const first = withoutId(docs.slice(0, 1).pop());
         if (docs.some(d => withoutId(d) !== first)) { refuse(label(g) + ": copies differ in more than _id"); continue; }
-        plan.push({ g: g, keep: docs.slice(0, 1).pop(), remove: docs.slice(1) });
+        plan.push({ g: g, keep: docs.slice(0, 1).pop(), extra: docs.slice(1) });
     }
 }
 const toDelete = [];
-plan.forEach(p => p.remove.forEach(d => toDelete.push(hex(d._id))));
+plan.forEach(p => p.extra.forEach(d => toDelete.push(hex(d._id))));
 if (toDelete.length > PARAMS.maxDelete) refuse(toDelete.length + " documents to delete, more than --max-delete " + PARAMS.maxDelete);
 // Apply: the documents to delete must be exactly the backed-up ones, in content too (a change between plan and apply
 // would otherwise leave an older version in the backup).
 if (PARAMS.mode === "apply" && !refusals.length) {
     const backup = PARAMS.expectBackup.map(b => Buffer.from(b, "base64").toString("utf8"));
     const current = [];
-    plan.forEach(p => p.remove.forEach(d => current.push(EJSON.stringify(d, { relaxed: false }))));
+    plan.forEach(p => p.extra.forEach(d => current.push(EJSON.stringify(d, { relaxed: false }))));
     if (!sameSet(current, backup)) {
         refuse("the documents to delete (" + toDelete.join(",") + ") are not exactly the backed-up ones (" +
             backup.length + " in the backup)");
@@ -97,14 +97,14 @@ if (refusals.length) {
     out("DB", [PARAMS.tenant, dbName]);
     for (const p of plan) {
         out("KEEP", [label(p.g), hex(p.keep._id), created(p.keep._id)]);
-        p.remove.forEach(d => out("DELETE", [label(p.g), hex(d._id), created(d._id)]));
+        p.extra.forEach(d => out("DELETE", [label(p.g), hex(d._id), created(d._id)]));
     }
     if (PARAMS.mode === "plan") {
-        plan.forEach(p => p.remove.forEach(d => out("BACKUP", [hex(d._id), EJSON.stringify(d, { relaxed: false })])));
+        plan.forEach(p => p.extra.forEach(d => out("BACKUP", [hex(d._id), EJSON.stringify(d, { relaxed: false })])));
     } else if (PARAMS.mode === "apply") {
         let aborted = false;
         for (const p of plan) {
-            for (const d of p.remove) {
+            for (const d of p.extra) {
                 if (aborted) break;
                 if (associations.countDocuments({ _id: p.keep._id }, opts) !== 1) {
                     out("ABORT", [label(p.g) + ": kept document " + hex(p.keep._id) + " disappeared, stopping before " + hex(d._id)]);

@@ -63,16 +63,22 @@ cleanup_guard() {
     if grep -n -E '\.[[:space:]]*aggregate[A-Za-z]*[[:space:]]*\(' "$CLEANUP_JS" >&2; then
         echo "refusing: $(basename "$CLEANUP_JS") contains an aggregation" >&2; refused=1
     fi
-    n="$(grep -c -E '\.[[:space:]]*delete[A-Za-z]*[[:space:]]*\(' "$CLEANUP_JS" || true)"
+    # Any member named delete* counts, called or not, so the one deleteOne cannot be aliased -- except the result field
+    # deletedCount, which is no method.
+    n="$(grep -o -E '\.[[:space:]]*delete[A-Za-z]*' "$CLEANUP_JS" | grep -c -v -x -F '.deletedCount' || true)"
     if [ "$n" -ne 1 ] || ! grep -q -E 'associations\.deleteOne\(Object\.assign\(\{ _id: d\._id \}, keyOf\(p\.g\)\), \{ writeConcern: \{ w: "majority", wtimeout: 30000 \} \}\)' "$CLEANUP_JS"; then
-        grep -n -E '\.[[:space:]]*delete[A-Za-z]*[[:space:]]*\(' "$CLEANUP_JS" >&2 || true
-        echo "refusing: $(basename "$CLEANUP_JS") must contain exactly the one deleteOne by _id and group key ($n delete calls)" >&2
+        grep -n -E '\.[[:space:]]*delete[A-Za-z]*' "$CLEANUP_JS" >&2 || true
+        echo "refusing: $(basename "$CLEANUP_JS") must contain exactly the one deleteOne by _id and group key ($n delete members)" >&2
         refused=1
     fi
-    if grep -n -E 'getCollection\("' "$CLEANUP_JS" | grep -v -E 'getCollection\("(RtEntity_SystemTenant|RtAssociation)"\)' >&2; then
-        echo "refusing: $(basename "$CLEANUP_JS") opens a collection other than RtEntity_SystemTenant and RtAssociation" >&2
+    # The handle the delete runs on is bound once, to RtAssociation of the tenant's database, and nowhere else.
+    n="$(grep -c -E '(^|[^A-Za-z0-9_$.])associations[[:space:]]*=[^=]' "$CLEANUP_JS" || true)"
+    if [ "$n" -ne 1 ] || ! grep -q -x -F 'const associations = dbName ? conn.getSiblingDB(dbName).getCollection("RtAssociation") : null;' "$CLEANUP_JS"; then
+        echo "refusing: $(basename "$CLEANUP_JS") must bind associations exactly once, to RtAssociation of the tenant database" >&2
         refused=1
     fi
+    mongo_handle_guard "$CLEANUP_JS" 'getCollection("RtEntity_SystemTenant")' 'getCollection("RtAssociation")' \
+        'getSiblingDB(PARAMS.systemDb)' 'getSiblingDB(dbName)' || refused=1
     return "$refused"
 }
 
