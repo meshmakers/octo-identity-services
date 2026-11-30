@@ -1802,14 +1802,16 @@ the system tenant and the request failed with `401 invalid_client` (login loop b
 - **Values issued before the marker** carry no marker and keep the old fallback: `acr_values` where the grant honours it,
   otherwise the system tenant (a value of another tenant is unknown there and rejected).
 - **Rollout and rollback.** Pods older than the marker do not understand the marker: a marked code, refresh token or
-  `request_uri` sent to an old pod fails, in the two ways of a changed marker. It is `401 invalid_client` when the
-  client does not exist in the tenant the old pod falls back to (`acr_values` where the grant honours it, otherwise the
-  system tenant), because client authentication fails there first. It is `invalid_grant` (`invalid_request` for a
-  `request_uri`) when the client exists there, because that tenant's store does not hold the marked value. Deploy this
-  version with a single replica and the `Recreate` strategy first, so old and new pods never serve side by side; enable
-  several replicas (or `RollingUpdate`) only after every pod runs this version. A rollback below this version makes the
-  refresh tokens issued since the update unusable; those users sign in again (accepted). Previously every restart
-  dropped the in-memory map anyway, so sub-tenant flows already broke on every rollout.
+  `request_uri` sent to an old pod fails. A code or refresh token fails in the two ways of a changed marker:
+  `invalid_client` (401) when the client does not exist in the tenant the old pod falls back to (`acr_values` where the
+  grant honours it, otherwise the system tenant), because client authentication fails there first, and `invalid_grant`
+  when it exists there, because that tenant's store does not hold the marked value. A marked `request_uri` names no
+  tenant the old pod can read, so it sends the browser to tenant discovery first and answers `invalid_request` once a
+  tenant is chosen. Deploy this version with a single replica and the `Recreate` strategy first, so old and new pods
+  never serve side by side; enable several replicas (or `RollingUpdate`) only after every pod runs this version. A
+  rollback below this version makes the refresh tokens issued since the update unusable; those users sign in again
+  (accepted). Previously every restart dropped the in-memory map anyway, so sub-tenant flows already broke on every
+  rollout.
 - **Pushed Authorization Request (PAR, RFC 9126).** The client POSTs the authorization parameters (including
   `acr_values=tenant:{tenantId}`) to `/connect/par` and gets a `request_uri`; the follow-up `/connect/authorize` carries
   only `request_uri`. PAR is used automatically by `Microsoft.AspNetCore.Authentication.OpenIdConnect` (.NET 9+) because

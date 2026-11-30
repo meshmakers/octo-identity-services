@@ -282,7 +282,9 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
         var cookies = new CookieContainer();
         await SignInAsync(Factory, cookies, tenantId, userName, ct);
         var code = await AuthorizeAsync(Factory, cookies, AuthorizeQuery(tenantId), ct);
-        var tokenRaw = await (await RedeemCodeAsync(Factory, code, ct)).Content.ReadAsStringAsync(ct);
+        var tokenResponse = await RedeemCodeAsync(Factory, code, ct);
+        var tokenRaw = await tokenResponse.Content.ReadAsStringAsync(ct);
+        tokenResponse.StatusCode.Should().Be(HttpStatusCode.OK, ErrorOf(tokenRaw));
         var refreshToken = JsonNode.Parse(tokenRaw)!["refresh_token"]!.GetValue<string>();
         OidcTenantMarker.TryDecode(refreshToken, out _, out var innerToken).Should().BeTrue();
 
