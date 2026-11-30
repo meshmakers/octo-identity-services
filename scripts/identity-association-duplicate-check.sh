@@ -73,14 +73,17 @@ check_guard() {
             *) echo "refusing: $(basename "$CHECK_JS") uses $tok, which is not in the aggregation allow list" >&2; refused=1 ;;
         esac
     done
-    # The aggregation must stay bounded: allowDiskUse is never true, and every occurrence of it is "allowDiskUse: false".
-    if grep -n -E 'allowDiskUse[[:space:]]*:[[:space:]]*true' "$CHECK_JS" >&2 \
-        || [ "$(grep -o -E 'allowDiskUse' "$CHECK_JS" | wc -l)" -ne "$(grep -o -F 'allowDiskUse: false' "$CHECK_JS" | wc -l)" ]; then
+    # The aggregation must stay bounded: every occurrence of allowDiskUse (comments too) is exactly
+    # "allowDiskUse: false" followed by "," or "}", and every line with an aggregate call carries it and maxTimeMS.
+    if [ "$(grep -o -E 'allowDiskUse' "$CHECK_JS" | wc -l)" -ne "$(grep -o -E 'allowDiskUse: false[[:space:]]*[,}]' "$CHECK_JS" | wc -l)" ]; then
+        grep -n -E 'allowDiskUse' "$CHECK_JS" >&2
         echo "refusing: $(basename "$CHECK_JS") sets allowDiskUse to something other than false" >&2; refused=1
     fi
-    if grep -q -E '\.aggregate[[:space:]]*\(' "$CHECK_JS"; then
-        grep -q 'allowDiskUse: false' "$CHECK_JS" || { echo "refusing: aggregation without allowDiskUse: false" >&2; refused=1; }
-        grep -q 'maxTimeMS: PARAMS.maxTimeMs' "$CHECK_JS" || { echo "refusing: aggregation without maxTimeMS" >&2; refused=1; }
+    if grep -E '\.aggregate[[:space:]]*\(' "$CHECK_JS" | grep -v -E 'allowDiskUse: false[[:space:]]*[,}]' | grep -q .; then
+        echo "refusing: aggregation without allowDiskUse: false on the same line" >&2; refused=1
+    fi
+    if grep -E '\.aggregate[[:space:]]*\(' "$CHECK_JS" | grep -v -F 'maxTimeMS: PARAMS.maxTimeMs' | grep -q .; then
+        echo "refusing: aggregation without maxTimeMS on the same line" >&2; refused=1
     fi
     return "$refused"
 }

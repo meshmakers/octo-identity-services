@@ -152,6 +152,14 @@ done
 dir="$TMP/guard-c-disk"; copy_scripts "$dir"
 sed 's/allowDiskUse: false/allowDiskUse: true/' "$dir/$CHECK.js" >"$dir/x" && mv "$dir/x" "$dir/$CHECK.js"
 if bash "$dir/$CHECK.sh" --self-check >/dev/null 2>&1; then fail "check guard accepts allowDiskUse: true"; else ok "check guard refuses an aggregation without allowDiskUse: false"; fi
+for variant in 'allowDiskUse: false || true' 'allowDiskUse: falsy'; do
+    dir="$TMP/guard-c-disk-v"; rm -rf "$dir"; copy_scripts "$dir"
+    sed "s/allowDiskUse: false/$variant/" "$dir/$CHECK.js" >"$dir/x" && mv "$dir/x" "$dir/$CHECK.js"
+    if bash "$dir/$CHECK.sh" --self-check >/dev/null 2>&1; then fail "check guard accepts $variant"; else ok "check guard refuses $variant"; fi
+done
+dir="$TMP/guard-c-disk-gone"; copy_scripts "$dir"
+sed 's/, allowDiskUse: false//' "$dir/$CHECK.js" >"$dir/x" && mv "$dir/x" "$dir/$CHECK.js"
+if bash "$dir/$CHECK.sh" --self-check >/dev/null 2>&1; then fail "check guard accepts an aggregation without allowDiskUse"; else ok "check guard refuses an aggregation whose allowDiskUse option was removed"; fi
 
 CLEANUP_PLANTED=(
     'associations.insertOne({});'

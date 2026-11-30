@@ -98,8 +98,8 @@ pod, password on stdin only, the same connection options).
    One aggregation per tenant (stages `$group`, `$match`, `$sort`, `$limit`), `allowDiskUse: false`, `maxTimeMS` on
    every query and the aggregation (`--max-time-ms`, default 60 s; the database and collection listings take none), `readPreference=secondaryPreferred`
    (`--read-primary` reads the primary). Its guard refuses a delete, an output stage (`$out`, `$merge`), any
-   aggregation operator outside that list and any `allowDiskUse` other than `false`. At start it warns when the MongoDB
-   user has write privileges (`connectionStatus`).
+   aggregation operator outside that list and any `allowDiskUse` other than `false`. Before its results it warns when the
+   MongoDB user has write privileges (`connectionStatus`).
 2. `scripts/identity-association-duplicate-cleanup.sh` takes that output (edited down to the groups to clean if
    needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group and deletes the others
    by `_id`. Without `--apply` it is a dry run that prints which `_id`s it keeps and deletes. With `--apply` it reads
