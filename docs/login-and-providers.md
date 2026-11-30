@@ -76,6 +76,25 @@ Additionally, **`EmailDomainGroupRule`** entities map email domain patterns to g
 - **`EmailDomainPattern`**: Domain to match (e.g., "meshmakers.com"), case-insensitive
 - **`TargetGroupRtId`**: Group to add matching users to
 - Unique index on `EmailDomainPattern`
+- **Only a verified e-mail counts (AB#10232).** A rule applies to a new user only when `EmailConfirmed` is set, and an
+  external login sets it only when the identity provider verified the address (`ExternalEmailVerification`,
+  `IdentityServerPersistence/Services/Login/`):
+  - OAuth / OpenID Connect: the e-mail comes from the `email` claim and the provider sends `email_verified` = `true`.
+    Google sends it in its userinfo response (`GoogleAuthSchemeCreator` maps the key, the Google handler drops it by
+    default).
+  - Microsoft Entra ID: `email_verified` = `true`, or the optional claim `xms_edov` = `true` (the e-mail domain is
+    verified by its owner). Add `xms_edov` to the app registration (Token configuration > Add optional claim > ID token);
+    without it, Entra ID users join no rule target. An e-mail taken from `upn` or `preferred_username` is never verified.
+  - Facebook and Microsoft personal accounts send no verification: their users join no rule target.
+  - LDAP / Active Directory: verified by configuration, the directory is managed by the administrators who configured
+    the provider.
+  - Cross-tenant (Octo tenant provider) shadow users keep the e-mail of their home tenant as confirmed (AB#10233 judges
+    the mapping writes instead).
+
+  `EmailConfirmed` is stored from the same verdict (before, an e-mail was confirmed whenever the provider sent one). The
+  provider's default group is not an e-mail decision and applies regardless. Existing memberships stay. Limit: a provider
+  whose identity provider its writer controls can still send `email_verified` = `true` for any address; binding rules to
+  providers would close it (follow-up).
 
 Key components:
 - **`ILoginGroupAssignmentService`** / **`LoginGroupAssignmentService`** (`IdentityServerPersistence/Services/Login/`): Orchestrates group assignment from provider defaults + email domain rules + external identity group claim sync

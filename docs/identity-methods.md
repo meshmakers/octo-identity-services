@@ -453,15 +453,18 @@ members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignm
 - Taking the assignment away from a group (another group, cleared, provider or rule deleted) needs write on that group
   (`METHOD_FORBIDDEN`).
 - A provider that admits new users (enabled, self-registration on) also feeds every e-mail domain rule: each new user
-  joins the target group of every rule whose domain matches the e-mail the provider sends, and that e-mail is not
-  verified. Every create or update of such a provider therefore runs the write check and the guard for each existing
+  joins the target group of every rule whose domain matches the e-mail the provider sends, when the provider reports
+  that e-mail as verified (AB#10232, `docs/login-and-providers.md`); a provider can assert that for any address of an
+  identity provider its writer controls. Every create or update of such a provider therefore runs the write check and the guard for each existing
   rule target as well (`CheckRuleTargetsAsync`): a target with a built-in role the caller does not hold is
   `METHOD_FORBIDDEN` (`role-not-held`), a target the caller may not write `METHOD_FORBIDDEN` (`data-permission`), even
   when the provider has no default group. A provider with self-registration off admits nobody new and is not affected.
   Limit: a rule written after a self-registering provider is judged only for the rule's writer, not against the
-  providers that already exist, so the earlier provider feeds the new rule's group with the e-mail it sends. Review the
-  self-registering providers (who configured them, which identity provider they trust) before adding a rule into a
-  group with built-in roles.
+  providers that already exist. Since AB#10232 an earlier provider feeds the new rule's group only with e-mails its
+  identity provider reports as verified (`email_verified`, Entra ID `xms_edov`, LDAP by configuration), so an outsider
+  can no longer join with an address they merely typed in; a provider whose identity provider its writer controls can
+  still assert any address. Review the self-registering providers (who configured them, which identity provider they
+  trust) before adding a rule into a group with built-in roles; binding rules to providers is a follow-up.
 
 - An explicit cross-tenant user mapping (AB#10233) admits its person also through an Octo tenant provider with
   self-registration off, and the first login of that person creates a shadow user and adds it to the provider's default

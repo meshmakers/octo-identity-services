@@ -1746,6 +1746,89 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
 
     #endregion
 
+    #region AB#10232: e-mail domain rules apply only to an e-mail the identity provider verified
+
+    /// <summary>
+    ///     AB#10232 abuse case A1 (order): an enabled self-registering provider exists first; then a caller without a built-in
+    ///     role of G writes a rule into G. The rule write is judged as a member change of G for its writer: refused
+    ///     (<c>role-not-held</c>), nothing stored. A caller who holds the role passes.
+    /// </summary>
+    [Fact]
+    public async Task EmailDomainGroupRule_Create_WhileASelfRegisteringProviderExists_IsJudgedForTheRuleWriter()
+    {
+        var host = Host();
+        var role = await NewBuiltInRoleAsync();
+        var group = (await NewGroupWithRolesAsync(role)).ToString();
+        var provider = new RtGoogleIdentityProvider
+        {
+            RtId = OctoObjectId.GenerateNewId(), Name = NewName("sr"), IsEnabled = true, AllowSelfRegistration = true,
+            ClientId = "google-client", ClientSecret = RtSecretValue.Pending("seeded-secret")
+        };
+        await WithStoreAsync<IOctoIdentityProviderStore, bool>(async s =>
+        {
+            await s.StoreAsync(provider);
+            return true;
+        });
+        _createdProviders.Add(provider.RtId);
+        var refusedPattern = NewName("a1");
+        var allowedPattern = NewName("a1ok");
+
+        var refused = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.EmailDomainGroupRuleCreateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, null,
+            new EmailDomainGroupRuleCreateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = refusedPattern, TargetGroupRtId = group
+            });
+        var allowed = await DispatchAsync(host, Admin(TenantManagement, role),
+            SystemIdentityCkIds.EmailDomainGroupRuleCreateEmailDomainGroupRuleMethodId,
+            IdentityMethodFacade.EmailDomainGroupRuleCkTypeId, null,
+            new EmailDomainGroupRuleCreateEmailDomainGroupRuleParameters
+            {
+                EmailDomainPattern = allowedPattern, TargetGroupRtId = group
+            });
+
+        refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s =>
+            s.GetByDomainPatternAsync(refusedPattern))).Should().BeNull("a refused rule is not stored");
+        allowed.Success.Should().BeTrue(allowed.Error?.Code);
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(s =>
+            s.GetByDomainPatternAsync(allowedPattern)))!.TargetGroupRtId.Should().Be(group);
+    }
+
+    /// <summary>
+    ///     AB#10232 abuse case A2 against the stored data: a new external user whose e-mail the provider did not verify
+    ///     (<c>EmailConfirmed</c> false) joins no rule target, but the provider's default group; a verified one joins both.
+    /// </summary>
+    [Fact]
+    public async Task FirstLogin_JoinsTheRuleTarget_OnlyWithAVerifiedEmail()
+    {
+        var defaultGroup = await NewGroupWithRolesAsync();
+        var ruleGroup = await NewGroupWithRolesAsync();
+        var ruleId = await NewRuleAsync(ruleGroup.ToString());
+        var pattern = (await LoadAsync<RtEmailDomainGroupRule>(ruleId))!.EmailDomainPattern;
+        var provider = await LoadAsync<RtGoogleIdentityProvider>(await NewProviderAsync(defaultGroup.ToString()));
+        var unverified = await CreateTestUserAsync(NewName("uv"), $"victim@{pattern}", emailConfirmed: false);
+        var verified = await CreateTestUserAsync(NewName("vf"), $"person@{pattern}", emailConfirmed: true);
+
+        using (var scope = CreateScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<ILoginGroupAssignmentService>();
+            await service.AssignGroupsAsync(unverified, provider);
+            await service.AssignGroupsAsync(verified, provider);
+        }
+
+        var ruleMembers = await WithStoreAsync<IGroupStore, IReadOnlyCollection<string>>(async s =>
+            (await s.GetMemberUserIdsAsync(ruleGroup)).ToList());
+        var defaultMembers = await WithStoreAsync<IGroupStore, IReadOnlyCollection<string>>(async s =>
+            (await s.GetMemberUserIdsAsync(defaultGroup)).ToList());
+        ruleMembers.Should().NotContain(unverified.RtId.ToString()).And.Contain(verified.RtId.ToString());
+        defaultMembers.Should().Contain(unverified.RtId.ToString()).And.Contain(verified.RtId.ToString());
+    }
+
+    #endregion
+
     private async Task<string> NewBuiltInRoleAsync()
     {
         var name = NewName(TestPlatformRoles.Prefix + "bag");

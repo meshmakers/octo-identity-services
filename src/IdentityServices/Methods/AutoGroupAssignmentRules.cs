@@ -36,9 +36,11 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
 ///     </para>
 ///     <para>
 ///         <b>Limit.</b> A provider write judges the rule targets that exist at that time (<see cref="CheckRuleTargetsAsync" />);
-///         a rule written later is judged only for its own writer. A self-registering provider created before a rule
-///         therefore feeds that rule's group with the unverified e-mail it sends. Closing this needs rules bound to a
-///         provider or verified e-mail; until then operators review self-registering providers when they add a rule.
+///         a rule written later is judged only for its own writer. A rule applies only to an e-mail the identity provider
+///         verified (AB#10232, <c>ExternalEmailVerification</c>), so a self-registering provider created before a rule
+///         feeds that rule's group only with addresses its identity provider reports as verified; a provider whose
+///         identity provider its writer controls can still assert any address. Closing that needs rules bound to
+///         providers; until then operators review self-registering providers when they add a rule.
 ///     </para>
 ///     <para>
 ///         <b>Explicit mappings (AB#10233).</b> An explicit cross-tenant user mapping admits its person even through an

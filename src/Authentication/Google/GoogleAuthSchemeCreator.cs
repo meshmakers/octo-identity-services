@@ -36,6 +36,9 @@ internal class GoogleAuthSchemeCreator : IAuthSchemeCreator<RtGoogleIdentityProv
         options.SignInScheme = OctoAuthSchemes.ExternalCookieScheme;
         // Route remote-login failures (wrong secret, user cancelled) to the SPA error page.
         options.Events.OnRemoteFailure = ExternalAuthFailureHandler.HandleRemoteFailureAsync;
+        // AB#10232: Google's userinfo endpoint sends email_verified, which the default claim actions drop. Map it, so the
+        // login can tell a verified address (e-mail domain group rules apply) from an unverified one (they do not).
+        options.ClaimActions.MapJsonKey("email_verified", "email_verified");
 
         var displayName = identityProvider.DisplayName ?? identityProvider.Name;
         return new AuthenticationScheme(schemeName, displayName, typeof(GoogleHandler));

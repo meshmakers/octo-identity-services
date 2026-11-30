@@ -5,6 +5,16 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10232 Fix (security): e-mail domain group rules apply only to an e-mail the identity provider verified. An
+  external login stores `EmailConfirmed` from the provider's verification instead of from the presence of an e-mail:
+  OAuth / OpenID Connect `email_verified` = `true` on the `email` claim (Google's userinfo value is now mapped), Microsoft
+  Entra ID also the optional claim `xms_edov` = `true`, LDAP / Active Directory verified by configuration. A new user
+  whose e-mail is not verified joins no rule target; the provider's default group still applies. Before, anyone who could
+  sign up through a self-registering provider with an arbitrary e-mail joined the group of a matching rule. Existing
+  memberships stay. **Behaviour change:** new users from Entra ID without `xms_edov` (add it to the app registration's
+  token configuration) or with an e-mail taken from `upn` / `preferred_username`, from Facebook and from Microsoft
+  personal accounts no longer join e-mail domain rule targets, and their `EmailConfirmed` is false (so the e-mail code is
+  not offered to them as a second factor until they confirm the address). Details: `docs/login-and-providers.md`.
 - AB#10248 Fix (security): cross-tenant admin provisioning grants only the built-in roles the caller holds.
   `ExternalTenantUserMapping.ProvisionAdmin-1`, `ProvisionAdminWithGroups-1` and `ProvisionCurrentUser-1` (REST
   `POST adminProvisioning/{targetTenantId}`, `…/withGroups`, `…/provisionCurrentUser`) resolve every granted role in the
