@@ -257,6 +257,10 @@ public class CreateIdentityDataCommandRequestConsumer(
             rtClient.ClientSecrets = existingClient.ClientSecrets;
         }
 
+        // AB#6062: a re-registration never drops AutoProvisionInChildTenants an operator set (the replace below writes a
+        // fresh entity), so the client's mirrors stay maintained.
+        rtClient.AutoProvisionInChildTenants = existingClient?.AutoProvisionInChildTenants == true;
+
         OctoObjectId clientRtId;
         if (existingClient == null)
         {

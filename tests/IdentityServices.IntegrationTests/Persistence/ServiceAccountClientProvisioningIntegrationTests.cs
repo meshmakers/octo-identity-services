@@ -598,6 +598,29 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
         (await LoadClientAsync(agentId)).Should().BeNull();
     }
 
+    [Fact]
+    public async Task ReRegistration_KeepsTheAutoProvisionFlag()
+    {
+        // AB#6062: the replace of a re-registration writes a fresh entity; it never drops AutoProvisionInChildTenants
+        // an operator set (SetClientAutoProvision), so the client's mirrors stay maintained.
+        await ArrangeAsync();
+        var clientId = $"octo-flagged-{Guid.NewGuid():N}";
+        await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(clientId)] });
+        var repo = _fixture.GetSystemContext().GetSystemTenantRepositoryAsAdmin();
+        using (var session = await repo.GetSessionAsync())
+        {
+            session.StartTransaction();
+            var client = (await LoadClientAsync(clientId))!;
+            client.AutoProvisionInChildTenants = true;
+            await repo.ReplaceOneRtEntityByIdAsync(session, client.RtId, client, client.RtVersion);
+            await session.CommitTransactionAsync();
+        }
+
+        await ConsumeAsync(new CreateIdentityDataCommandRequest(SystemTenantId) { Clients = [BuildActorClientDto(clientId)] });
+
+        (await LoadClientAsync(clientId))!.AutoProvisionInChildTenants.Should().BeTrue();
+    }
+
     private string SystemTenantId => _fixture.GetSystemContext().TenantId;
 
     private static string NewClientId() => $"octo-pipeline-sa-{Guid.NewGuid():N}";

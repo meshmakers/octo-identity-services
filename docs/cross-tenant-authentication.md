@@ -427,7 +427,12 @@ them over the bus):
 - Only the one edge actor → agent is added; an existing edge is left alone (idempotent). Every other client keeps the
   full path of this consumer unchanged.
 
-Tests: `ServiceAccountClientProvisioningIntegrationTests` (`EdgesOnly_*`).
+The actor has to exist in the run's tenant: the AI service registers its client in every tenant where AI is enabled
+(octo-ai-services `DefaultAiCreatorService.StartTenantAsync`, on EnableAi and at each start), never in other tenants.
+A re-registration of any client keeps a set `AutoProvisionInChildTenants` (the replace writes a fresh entity and used to
+drop it, so an operator's mirror flag vanished with the next registration).
+
+Tests: `ServiceAccountClientProvisioningIntegrationTests` (`EdgesOnly_*`, `ReRegistration_*`).
 
 ## Delegation / On-Behalf-Of Grant
 
