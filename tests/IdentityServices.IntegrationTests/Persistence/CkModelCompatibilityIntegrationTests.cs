@@ -1,3 +1,4 @@
+using IdentityServices.IntegrationTests.Infrastructure;
 using FluentAssertions;
 using IdentityServerPersistence.Services;
 using IdentityServices.IntegrationTests.Fixtures;
@@ -175,7 +176,8 @@ public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServic
     {
         var logger = new CapturingLogger<CreateIdentityDataCommandRequestConsumer>();
         var consumer = new CreateIdentityDataCommandRequestConsumer(logger, _fixture.GetSystemContext(),
-            Microsoft.Extensions.Options.Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions()));
+            Microsoft.Extensions.Options.Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions()),
+            TestDeclaredRolePolicy.Real);
         var context = new RecordingContext(new CreateIdentityDataCommandRequest(tenantId)
         {
             ApiScopes = [new DistApiScopeDto($"ckcompat-scope-{Guid.NewGuid():N}", "CK compatibility test scope")]

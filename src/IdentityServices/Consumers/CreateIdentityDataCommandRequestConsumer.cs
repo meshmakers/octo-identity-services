@@ -1,6 +1,7 @@
 using IdentityServerPersistence.Services;
 using IdentityServerPersistence.Services.PipelineServiceAccounts;
 using Duende.IdentityModel;
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.OpenIddict;
 using IdentityServerPersistence;
 using IdentityServerPersistence.Configuration.Options;
@@ -24,7 +25,8 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Consumers;
 public class CreateIdentityDataCommandRequestConsumer(
     ILogger<CreateIdentityDataCommandRequestConsumer> logger,
     ISystemContext systemContext,
-    IOptions<OctoIdentityServicesOptions> identityOptions)
+    IOptions<OctoIdentityServicesOptions> identityOptions,
+    DeclaredRolePolicy declaredRolePolicy)
     : IDistributedConsumer<CreateIdentityDataCommandRequest>
 {
     public async Task ConsumeAsync(IDistributedContext<CreateIdentityDataCommandRequest> context)
@@ -478,6 +480,9 @@ public class CreateIdentityDataCommandRequestConsumer(
     /// </summary>
     internal const string PipelineServiceAccountClientIdPrefix = IdentityServiceConstants.PipelineServiceAccountClientIdPrefix;
 
+    /// <summary>How many roles of one normalized name are read for <see cref="DeclaredRolePolicy" />.</summary>
+    private const int MaxRoleMatches = 10;
+
     /// <summary>
     ///     AB#5027: assigns the requested roles to the client through the <c>AssignedRole</c>
     ///     association — the same edge <c>ClientRoleStore</c> writes, so the roles land in the
@@ -506,6 +511,17 @@ public class CreateIdentityDataCommandRequestConsumer(
     ///     for rotations), and removal is skipped entirely while any declared role name is
     ///     unresolvable — half a declaration must not delete the surviving half.
     ///     </para>
+    ///     <para>
+    ///     Every declared role, and every baseline role, passes <see cref="DeclaredRolePolicy" /> first, for every client:
+    ///     judged by the role entities (rtId, <c>rtWellKnownName</c>, name, normalized name) its name resolves to, a role
+    ///     the RoleChangeGuard would not let a <c>UserManagement</c> caller without platform roles grant (a platform role
+    ///     outside the pipeline baseline, by name or by entity, or an ambiguous name) is refused: logged, counted, not
+    ///     written. A decided refusal counts as resolved but not declared, so the declarative sync removes an edge to it
+    ///     that exists already; an ambiguous name, or an unreadable platform role set, blocks the removal like an unknown
+    ///     name. A pass whose removal is blocked (unknown, ambiguous or look-alike names) still removes the account's edges
+    ///     to refused platform roles, judged on each edge's own target role
+    ///     (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />); only an unreadable platform role set removes nothing.
+    ///     </para>
     /// </summary>
     private async Task EnsureAssignedRolesAsync(IOctoSession session, ITenantRepository tenantRepository,
         OctoObjectId clientRtId, DistClientDto distClientDto)
@@ -530,9 +546,10 @@ public class CreateIdentityDataCommandRequestConsumer(
         // legacy account (null list) gets them additively, and a declarative sync never removes them again. The
         // tenant-setup pass (PipelineServiceAccountRoleGrant) covers accounts that exist already and the case that a
         // role seed was pending here. A system grant: it does not go through the role change guard.
-        var baselineRoleIds = PipelineServiceAccountBaselineRoles.IsPipelineServiceAccount(distClientDto.ClientId)
-            ? await FindBaselineRoleIdsAsync(session, tenantRepository, distClientDto.ClientId)
-            : [];
+        var (baselineRoleIds, baselineBlocksRemoval) =
+            PipelineServiceAccountBaselineRoles.IsPipelineServiceAccount(distClientDto.ClientId)
+                ? await FindBaselineRoleIdsAsync(session, tenantRepository, distClientDto.ClientId)
+                : ([], false);
 
         if (distClientDto.AssignedRoleNames == null)
         {
@@ -561,17 +578,12 @@ public class CreateIdentityDataCommandRequestConsumer(
         var roleCkTypeId = RtEntityExtensions.GetRtCkTypeId<RtRole>();
         var updates = new List<AssociationUpdateInfo>();
         var declaredRoleIds = new HashSet<string>();
-        var allDeclaredRolesResolved = true;
+        var allDeclaredRolesResolved = !baselineBlocksRemoval;
 
         foreach (var roleName in distClientDto.AssignedRoleNames.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            // Role lookups key off the upper-invariant NormalizedName everywhere in this service.
-            var roleQuery = RtEntityQueryOptions.Create()
-                .FieldFilter(nameof(RtRole.NormalizedName), FieldFilterOperator.Equals,
-                    roleName.ToUpperInvariant());
-            var roles = await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, roleQuery, take: 1);
-            var role = roles.Items.FirstOrDefault();
-            if (role == null)
+            var matches = await FindRolesAsync(session, tenantRepository, roleName);
+            if (matches.Count == 0)
             {
                 allDeclaredRolesResolved = false;
                 logger.LogWarning(
@@ -581,6 +593,26 @@ public class CreateIdentityDataCommandRequestConsumer(
                 continue;
             }
 
+            var decision = declaredRolePolicy.Evaluate(roleName, matches);
+            if (!decision.IsAllowed)
+            {
+                DeclaredRolePolicy.RecordRefusal(decision.Reason!);
+                if (decision.BlocksRemoval)
+                {
+                    // Like an unknown name: half a judgement must not delete the surviving half of the declaration.
+                    allDeclaredRolesResolved = false;
+                }
+
+                logger.LogWarning(
+                    "Role '{RoleName}' declared for client '{ClientId}' in tenant '{TenantId}' was refused ({Reason}): the " +
+                    "identity bus path grants no platform role outside the pipeline baseline ({Baseline}) and no role " +
+                    "whose name resolves to several roles.",
+                    roleName, distClientDto.ClientId, tenantRepository.TenantId, decision.Reason,
+                    string.Join(", ", DeclaredRolePolicy.BaselineRoleNames));
+                continue;
+            }
+
+            var role = decision.Role!;
             declaredRoleIds.Add(role.RtId.ToString());
 
             if (currentRoleIds.Contains(role.RtId.ToString()))
@@ -608,13 +640,19 @@ public class CreateIdentityDataCommandRequestConsumer(
         }
 
         var removedCount = 0;
-        if (isDeclarativeSync && allDeclaredRolesResolved)
+        if (isDeclarativeSync)
         {
-            // AB#5111: the declaration is complete and fully resolvable — edges outside it go. Skipped
-            // while any name is unresolvable (seed pending): removing the known-good edges because the
-            // seed has not landed would take a working service account down for a transient reason.
-            foreach (var association in currentAssociations.Items
-                         .Where(a => !declaredRoleIds.Contains(a.TargetRtId.ToString())))
+            // AB#5111: the declaration is complete and fully resolvable — edges outside it go. While any name is
+            // unresolvable (seed pending) or undecided, only the edges to refused platform roles go: removing the
+            // known-good edges because the seed has not landed would take a working service account down for a transient
+            // reason, but an escalated platform role edge must not survive the pass (no declaration can grant it here).
+            var undeclared = currentAssociations.Items
+                .Where(a => !declaredRoleIds.Contains(a.TargetRtId.ToString()))
+                .ToList();
+            var toRemove = allDeclaredRolesResolved
+                ? undeclared
+                : await RefusedPlatformRoleEdgesAsync(session, tenantRepository, undeclared);
+            foreach (var association in toRemove)
             {
                 removedCount++;
                 updates.Add(AssociationUpdateInfo.CreateDelete(
@@ -643,29 +681,74 @@ public class CreateIdentityDataCommandRequestConsumer(
             distClientDto.ClientId, tenantRepository.TenantId, updates.Count - removedCount, removedCount);
     }
 
-    private async Task<OctoObjectId?> FindRoleIdAsync(IOctoSession session, ITenantRepository tenantRepository,
-        string roleName)
+    /// <summary>
+    ///     Of <paramref name="associations" />, the edges whose own target role is a refused platform role
+    ///     (<see cref="DeclaredRolePolicy.IsRefusedPlatformRole" />). The target entity is judged, never a name lookup, so a
+    ///     role that only shares the lookup key of a held role cannot take that edge away; nothing when the platform role set
+    ///     could not be read.
+    /// </summary>
+    private async Task<IReadOnlyList<RtAssociation>> RefusedPlatformRoleEdgesAsync(IOctoSession session,
+        ITenantRepository tenantRepository, IReadOnlyList<RtAssociation> associations)
+    {
+        if (associations.Count == 0)
+        {
+            return [];
+        }
+
+        var targetIds = associations.Select(a => a.TargetRtId).Distinct().ToList();
+        var roles = await tenantRepository.GetRtEntitiesByIdAsync<RtRole>(session, targetIds,
+            RtEntityQueryOptions.Create());
+        var refusedIds = roles.Items
+            .Where(declaredRolePolicy.IsRefusedPlatformRole)
+            .Select(role => role.RtId.ToString())
+            .ToHashSet();
+        return associations.Where(a => refusedIds.Contains(a.TargetRtId.ToString())).ToList();
+    }
+
+    /// <summary>
+    ///     The roles of one name. Role lookups key off the upper-invariant NormalizedName everywhere in this service; the
+    ///     matches are read (up to <see cref="MaxRoleMatches" />; two already make a name ambiguous), so the policy judges
+    ///     the entities, not whichever one the store returns first.
+    /// </summary>
+    private static async Task<IReadOnlyList<RtRole>> FindRolesAsync(IOctoSession session,
+        ITenantRepository tenantRepository, string roleName)
     {
         var roleQuery = RtEntityQueryOptions.Create()
             .FieldFilter(nameof(RtRole.NormalizedName), FieldFilterOperator.Equals, roleName.ToUpperInvariant());
-        var roles = await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, roleQuery, take: 1);
-        return roles.Items.FirstOrDefault()?.RtId;
+        var roles = await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, roleQuery, take: MaxRoleMatches);
+        return roles.Items.ToList();
     }
 
     /// <summary>
     ///     The rtIds of the pipeline service account baseline roles seeded in the tenant. A role that is not seeded yet is
-    ///     logged and skipped; the next tenant setup grants it.
+    ///     logged and skipped; the next tenant setup grants it. <c>BlocksRemoval</c> is <c>true</c> when the policy could
+    ///     not decide a baseline role completely (see <see cref="DeclaredRoleDecision.BlocksRemoval" />).
     /// </summary>
-    private async Task<IReadOnlyList<OctoObjectId>> FindBaselineRoleIdsAsync(IOctoSession session,
-        ITenantRepository tenantRepository, string clientId)
+    private async Task<(IReadOnlyList<OctoObjectId> RoleIds, bool BlocksRemoval)> FindBaselineRoleIdsAsync(
+        IOctoSession session, ITenantRepository tenantRepository, string clientId)
     {
         var roleIds = new List<OctoObjectId>();
+        var blocksRemoval = false;
         foreach (var roleName in PipelineServiceAccountBaselineRoles.ForIdentityDataCommand())
         {
-            var roleId = await FindRoleIdAsync(session, tenantRepository, roleName);
-            if (roleId != null)
+            var matches = await FindRolesAsync(session, tenantRepository, roleName);
+            if (matches.Count > 0)
             {
-                roleIds.Add(roleId.Value);
+                // The baseline is granted through the same rule as a declaration: a seeded role that only shares the
+                // lookup key (NormalizedName) but carries a platform name, or a platform entity, is not a baseline role.
+                var decision = declaredRolePolicy.Evaluate(roleName, matches);
+                if (decision.IsAllowed)
+                {
+                    roleIds.Add(decision.Role!.RtId);
+                    continue;
+                }
+
+                DeclaredRolePolicy.RecordRefusal(decision.Reason!);
+                blocksRemoval |= decision.BlocksRemoval;
+                logger.LogWarning(
+                    "Baseline role '{Role}' of pipeline service account '{ClientId}' in tenant '{TenantId}' was refused " +
+                    "({Reason}): a role of that name is not the baseline role", roleName, clientId,
+                    tenantRepository.TenantId, decision.Reason);
                 continue;
             }
 
@@ -677,7 +760,7 @@ public class CreateIdentityDataCommandRequestConsumer(
                 clientId, tenantRepository.TenantId, roleName);
         }
 
-        return roleIds;
+        return (roleIds, blocksRemoval);
     }
 
     /// <summary>

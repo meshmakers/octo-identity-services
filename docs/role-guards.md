@@ -161,8 +161,9 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   not hold it (review finding on #224). The controller therefore writes only the judged additions and the removals; kept roles are never written.
   `SetRoleIdsAsync` stays for internal callers. Pinned by `ClientsControllerRoleGuardTests` (unit) and
   `ClientRoleAssignmentIntegrationTests.ApplyRoleChanges_WritesOnlyTheGivenDifference_AndNeverRestoresAnUnlistedRole`.
-- **Not guarded on purpose:** the bus path (`CreateIdentityDataCommandRequestConsumer`, `DistClientDto.AssignedRoleNames`: service accounts and
-  client mirroring between services, no caller) and `IClientRoleStore` itself; client mirrors get no roles anyway. Granting a client roles through
+- **Not guarded by the RoleChangeGuard:** the bus path (`CreateIdentityDataCommandRequestConsumer`, `DistClientDto.AssignedRoleNames`: service accounts and
+  client mirroring between services, no caller) and `IClientRoleStore` itself; client mirrors get no roles anyway. The bus path has
+  its own fail-closed rule, `DeclaredRolePolicy` (section "Declared roles on the bus path" below). Granting a client roles through
   a group (REST `PUT groups/{id}/members/clients/{c}`, method `Group.AddMember` with `memberKind=Client`) was already judged by the group guard and the group methods.
 - **No client role method exists** in System.Identity 2.29.0 (`Client` declares only `AddSecret` / `RemoveSecret`); the method transport for
   client roles is `Group.AddMember`. No CK change.
@@ -216,3 +217,55 @@ checks it must also check that the token's tenant is the system tenant and that 
 service does. Recovery when the last
 holder is gone: delete the `AiBudgetAdminGrant` configuration row of the system tenant and restart the identity
 service; the next setup grants the role once more to the system tenant's human administrators.
+
+## Declared roles on the bus path
+
+The communication controller declares the roles of a pipeline service account in `ServiceAccountConfiguration.AssignedRoleNames` and sends
+them as `DistClientDto.AssignedRoleNames` on every reconcile: blueprint apply, tenant load, workload deploy and the user-initiated reconcile
+(whose own gate only checks `UserManagement`). Blueprint seed data may set the declaration, so without a rule here a principal with
+`DataModelManagement` could make the next reconcile materialise `UserManagement` or `TenantManagement` on a client it can use.
+
+**Invariant.** No reconcile materialises more than the RoleChangeGuard lets a caller grant who holds `UserManagement` and no platform role.
+The bus message names no initiating principal, so the rule fails closed: there is no "the declaring principal holds it" exception.
+`CreateIdentityDataCommandRequestConsumer` asks `DeclaredRolePolicy` (`Authorization/RoleChange/DeclaredRolePolicy.cs`) for every declared
+name of every client, prefixed or not, and for every baseline role it grants a pipeline service account, in this order:
+
+1. **By name:** the declared name and the `Name` and `NormalizedName` of every role it resolves to (up to ten are read) are refused when one
+   of them is a platform role's name outside the baseline (`IPlatformRoleCatalog.IsPlatformRoleName`, the roles of `System.Identity.Bootstrap`),
+   whatever role entity carries it and whichever of several same-named roles the store returns first. Tokens carry `Name`; nothing keeps
+   `NormalizedName` equal to the upper-case `Name`, and System.Identity has no unique index on `NormalizedName`, so a blueprint can seed a
+   custom `UserManagement`, or a role named `UserManagement` under another lookup key.
+2. **By entity:** the roles the name resolves to are refused when one of them is a platform role (`IsPlatformRole`: the seed's rtId, or its
+   `rtWellKnownName`) other than the baseline platform role of its own name, e.g. the TenantManagement entity under another name.
+3. **Baseline:** `CommunicationManagement` (the controller's default declaration), `StreamDataReader` and `FileManagement` pass; with several
+   roles of that name the baseline platform role itself (name and `rtWellKnownName` equal) is granted.
+4. **Everything else** (app roles of blueprints, custom roles) passes when the name resolves to exactly one role. Several roles of a
+   non-platform name are `ambiguous-name`: nothing is granted and, as for an unknown name, the declarative sync removes no edge in this pass
+   except the edges to refused platform roles (below).
+
+A refused role is not written, is logged as a warning (client id, tenant, role name, reason) and counted in
+`identity.service_account.declared_role.refused` (meter `Meshmakers.Octo.Identity`, label `reason` = `platform-role` | `ambiguous-name`; never a
+tenant, client id or role name). A refused platform role counts as decided, so the declarative sync of an `octo-pipeline-sa-` account removes an
+edge to it that an earlier reconcile wrote; an additive client (custom client id) keeps edges it already has. A refusal over several roles of a
+name that is not itself a refused platform name (a look-alike sharing the lookup key of an app or baseline role) grants nothing and removes
+nothing in that pass, so the look-alike cannot take a legitimately held edge away. Such a pass (an unknown, ambiguous or look-alike name in
+the declaration) still removes the account's edges to refused platform roles: each existing edge outside the declaration is judged on its own
+target role (`DeclaredRolePolicy.IsRefusedPlatformRole`: a platform role's name outside the baseline as `Name` or `NormalizedName`, or a
+platform entity other than the baseline platform role of its own name), never through a name lookup, so a look-alike sharing the lookup key of
+a held role cannot take that edge away, and an escalation from before this rule does not survive a declaration with an unknown name. When the
+Bootstrap seed cannot be read (`IPlatformRoleCatalog.IsSeedReadable` is false), every name outside the baseline is refused and the pass removes
+nothing.
+
+The declarations shipped by today's blueprints stay allowed (regression tests): an accounting blueprint's
+`[AccountingManagement, FileManagement, AccountingPipelineReader]`, the pipeline service account default `[CommunicationManagement]`, and the
+empty declaration of System.Ai.Knowledge.
+
+**Extension point (undo of the fail-closed choice):** an initiator field on `DistClientDto` (octo-common-services and the controller) would allow
+the guard's exception for a declaring principal that holds the role. **Not covered here:** the RoleChangeGuard's own name resolution
+(`EvaluateGrantCoreAsync`, `FindByNameAsync`), a separate change.
+
+**Tests:** `Authorization/DeclaredRolePolicyTests` (unit: baseline, platform name by name in both store orders, a platform `Name` under another
+`NormalizedName`, renamed platform entity, app and custom roles, ambiguous name, unreadable catalog), `Persistence/DeclaredRolePolicyConsumerIntegrationTests`
+(consumer on real MongoDB: one test per abuse case, renamed entity, mismatched name and lookup key for a declared and for a baseline role,
+a held app role next to a platform-named look-alike, an escalated platform edge removed in a pass with an unknown name, ambiguous name, the shipped declarations with a second pass that removes no edge), `Infrastructure/PlatformRoleCatalogSeedTests` (a seed rtId
+without its well-known name is still a platform role).

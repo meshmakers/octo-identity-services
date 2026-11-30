@@ -5,6 +5,18 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10127 Fix: declared client roles on the identity bus path (`DistClientDto.AssignedRoleNames`, the pipeline service accounts of the
+  communication controller from blueprint apply, tenant load, workload deploy and the user-initiated reconcile) no longer reach platform
+  roles. `DeclaredRolePolicy` refuses every platform role outside the baseline `CommunicationManagement`, `StreamDataReader` and
+  `FileManagement`, by name (whichever same-named role the store returns) and by entity; a name that resolves to several roles grants
+  nothing, unless it is a baseline name and its baseline platform role is among them (then exactly that role is granted).
+  Refusals are logged and counted (`identity.service_account.declared_role.refused`), and the declarative sync removes an edge to a refused
+  platform role, also in a pass whose declaration has an unknown or ambiguous name (judged on the edge's own target role). App roles and custom roles pass unchanged. Fail-closed: the bus message names no initiating principal, so a declaring
+  principal that holds a platform role gets no exception. The baseline roles a pipeline service account gets on the
+  bus path go through the same rule, so a seeded role that only shares a baseline role's lookup key is not granted.
+  `IPlatformRoleCatalog` gains `IsPlatformRoleName` and `IsSeedReadable`; `IsPlatformRole` also counts a seed rtId whose
+  well-known name was cleared.
+
 - AB#6062 New: edges-only identity data for agent clients (a `DistClientDto` asking for scope `octo_agent`, or naming an
   existing client with that scope, e.g. `system-ai-builder-agent`): it only adds the `MayActAs` edge from the AI
   service's client and never creates or changes the agent client; the allowed actor comes from identity's own

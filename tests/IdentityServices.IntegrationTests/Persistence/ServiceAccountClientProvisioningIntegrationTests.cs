@@ -1,4 +1,5 @@
 using IdentityServerPersistence.Configuration.Options;
+using IdentityServices.IntegrationTests.Infrastructure;
 using FluentAssertions;
 using IdentityServerPersistence;
 using IdentityServices.IntegrationTests.Fixtures;
@@ -698,7 +699,8 @@ public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<Id
 
         var consumer = new CreateIdentityDataCommandRequestConsumer(
             NullLogger<CreateIdentityDataCommandRequestConsumer>.Instance,
-            _fixture.GetSystemContext(), Microsoft.Extensions.Options.Options.Create(options));
+            _fixture.GetSystemContext(), Microsoft.Extensions.Options.Options.Create(options),
+            TestDeclaredRolePolicy.Real);
         var context = new RecordingContext(request);
         await consumer.ConsumeAsync(context);
         context.Response.Should().NotBeNull();
