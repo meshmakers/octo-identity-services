@@ -5,6 +5,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#9256 Fix: a REST client secret add or remove (`POST system/v1/apiSecrets/client/{clientId}`, `.../delete` and the legacy
+  `DELETE`) that keeps losing against concurrent writes answers `409` again, as before the method facade (#313), instead of
+  `400`. `Client.AddSecret-1` / `RemoveSecret-1` answer it with the platform code `METHOD_HANDLER_FAILED` and the parameter
+  `reason` = `concurrent-change` (no new error code, so no Major of System.Identity); every other answer is unchanged.
 - AB#9904 Fix: e-mail domain patterns and identity provider names are unique per tenant, as documented, and an e-mail domain
   rule must point at an existing group. Create and update (`EmailDomainGroupRule.*` / `IdentityProvider.*` methods and their
   REST facades) compare the pattern / name with every other rule / provider of the tenant, ignoring case:

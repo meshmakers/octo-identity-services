@@ -232,7 +232,8 @@ secret write endpoints of `ApiSecretsController` are their facades (`docs/identi
 - **Owner data permission.** Before anything is changed the owner is evaluated for `Write` with the caller's roles: not visible =
   `METHOD_TARGET_NOT_FOUND`, readable but not writable = `METHOD_FORBIDDEN` / `data-permission`. Open without an enforcing policy on the owner type.
 - **Concurrency.** `CONCURRENT_CHANGE` after 20 lost version-checked writes on the four new methods; `Client.AddSecret` / `Client.RemoveSecret` keep their error list
-  (a new code would be a Major, row M8) and answer `METHOD_HANDLER_FAILED` in that case.
+  (a new code would be a Major, row M8) and answer `METHOD_HANDLER_FAILED` with `reason` = `concurrent-change` in that case,
+  which their REST facades map to `409` as before the facade (AB#9256).
 
 | Rule | REST before the facades (`ApiSecretsController`) | Method |
 |------|------|------|

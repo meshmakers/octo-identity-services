@@ -30,9 +30,16 @@ internal static class ClientSecretMethodErrors
     ///     <c>Client.UpdateSecret</c> and the <c>ApiResource</c> secret methods (3.4.0): the version-checked write lost against
     ///     concurrent writers <see cref="SecretOwnerMethodHandlerBase{TOwner}.MaxConcurrencyAttempts" /> times. Not declared on
     ///     <c>Client.AddSecret-1</c> / <c>Client.RemoveSecret-1</c> (a new error code there would be a Major, row M8): they
-    ///     answer <c>METHOD_HANDLER_FAILED</c> in that case.
+    ///     answer <c>METHOD_HANDLER_FAILED</c> with <c>reason</c> = <see cref="ConcurrentChangeReason" /> in that case.
     /// </summary>
     public const string ConcurrentChange = "CONCURRENT_CHANGE";
+
+    /// <summary>
+    ///     AB#9256: the <c>reason</c> of the <c>METHOD_HANDLER_FAILED</c> answer of <c>Client.AddSecret-1</c> /
+    ///     <c>Client.RemoveSecret-1</c> when the write kept losing against concurrent writers; the REST facade answers it
+    ///     with <c>409</c>, as before the facade (octo-identity-services#313).
+    /// </summary>
+    public const string ConcurrentChangeReason = "concurrent-change";
 }
 
 /// <summary>
@@ -210,8 +217,9 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
     ///     in between), re-read and re-apply on a conflict. So a concurrent add can never bring back a secret that a remove
     ///     removed, and two concurrent adds both keep their secret. <paramref name="mutate" /> returns a failure to answer
     ///     without writing, or <c>null</c> to write. After <see cref="MaxConcurrencyAttempts" /> lost writes the call answers
-    ///     <paramref name="concurrentChangeCode" /> when the method declares one, else the conflict is thrown
-    ///     (<c>METHOD_HANDLER_FAILED</c>). After the commit <see cref="AfterCommitAsync" /> runs (best effort).
+    ///     <paramref name="concurrentChangeCode" /> when the method declares one, else <c>METHOD_HANDLER_FAILED</c> with
+    ///     <c>reason</c> = <see cref="ClientSecretMethodErrors.ConcurrentChangeReason" /> (AB#9256: a platform code and a
+    ///     parameter, no new error code). After the commit <see cref="AfterCommitAsync" /> runs (best effort).
     /// </summary>
     protected async Task<CkMethodFailure?> MutateOwnerAsync(OctoObjectId ownerRtId,
         Func<TOwner, CkMethodFailure?> mutate, Dictionary<string, string> details, string? concurrentChangeCode,
@@ -281,6 +289,14 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
             catch (RtVersionConflictException) when (concurrentChangeCode != null)
             {
                 return new CkMethodFailure(concurrentChangeCode);
+            }
+            catch (RtVersionConflictException)
+            {
+                return new CkMethodFailure(CkMethodErrorCodes.MethodHandlerFailed,
+                    new Dictionary<string, string>
+                    {
+                        [CkMethodErrorParameters.Reason] = ClientSecretMethodErrors.ConcurrentChangeReason
+                    });
             }
 
             await Task.Delay(Random.Shared.Next(1, 4 * attempt + 1), cancellationToken).ConfigureAwait(false);
