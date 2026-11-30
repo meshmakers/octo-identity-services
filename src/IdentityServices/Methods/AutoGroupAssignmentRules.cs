@@ -108,17 +108,28 @@ internal static class AutoGroupAssignmentRules
 
     /// <summary>A group that does not exist is "not found", like one the caller cannot read.</summary>
     private static async Task<CkMethodFailure?> CheckGroupExistsAsync(IdentityMethodCall call, string parameterName,
-        string groupRtId)
-    {
-        var exists = OctoObjectId.TryParse(groupRtId, out var groupId) &&
-                     await call.Services.GetRequiredService<IGroupStore>().FindByIdAsync(groupId).ConfigureAwait(false) !=
-                     null;
-        return exists ? null : CkMethodOutcome.ValidationFailed(parameterName, "not found").Failure;
-    }
+        string groupRtId) =>
+        await GroupExistsAsync(call, groupRtId).ConfigureAwait(false)
+            ? null
+            : CkMethodOutcome.ValidationFailed(parameterName, "not found").Failure;
 
+    private static async Task<bool> GroupExistsAsync(IdentityMethodCall call, string groupRtId) =>
+        OctoObjectId.TryParse(groupRtId, out var groupId) &&
+        await call.Services.GetRequiredService<IGroupStore>().FindByIdAsync(groupId).ConfigureAwait(false) != null;
+
+    /// <summary>
+    ///     Leaving a group takes its future members away, so it needs write on it. A group that no longer exists has no
+    ///     members to lose: leaving it is always allowed, so a provider or rule that names a deleted group can be cleared or
+    ///     deleted also under a policy that hides missing entities.
+    /// </summary>
     private static async Task<CkMethodFailure?> CheckLeftGroupWritableAsync(IdentityMethodCall call, string groupRtId,
         CancellationToken cancellationToken)
     {
+        if (!await GroupExistsAsync(call, groupRtId).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         var verdict = await EvaluateWriteAsync(call, groupRtId, cancellationToken).ConfigureAwait(false);
         return verdict.Decision == RtDataPermissionDecision.Allowed ? null : call.NotPermitted().Failure;
     }
@@ -135,6 +146,13 @@ internal static class AutoGroupAssignmentRules
     /// <summary>The role graph keys groups by the canonical rtId string; an id in another spelling must not miss its group.</summary>
     private static string CanonicalId(string groupRtId) =>
         OctoObjectId.TryParse(groupRtId, out var parsed) ? parsed.ToString() : groupRtId;
+
+    /// <summary>
+    ///     The group id as it is stored: trimmed and in the canonical rtId spelling the checks used (the login parses the
+    ///     stored id, so an id with blanks would be skipped silently). <c>null</c> for none.
+    /// </summary>
+    public static string? StoredGroupId(string? groupRtId) =>
+        Normalize(groupRtId) is { } id ? CanonicalId(id) : null;
 
     private static string? Normalize(string? groupRtId) =>
         string.IsNullOrWhiteSpace(groupRtId) ? null : groupRtId.Trim();

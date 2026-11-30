@@ -179,7 +179,7 @@ internal sealed record IdentityProviderConfiguration(
         entity.Description = Description;
         entity.IsEnabled = Enabled ?? false;
         entity.AllowSelfRegistration = AllowSelfRegistration ?? true;
-        entity.DefaultGroupRtId = DefaultGroupRtId;
+        entity.DefaultGroupRtId = AutoGroupAssignmentRules.StoredGroupId(DefaultGroupRtId);
 
         if (!string.IsNullOrEmpty(ClientSecret))
         {

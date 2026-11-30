@@ -360,7 +360,11 @@ internal sealed class RoleChangeGuard(
                 }
 
                 break;
-            case RoleGraphChange.GroupAutoAssignment auto when graph.Groups.ContainsKey(auto.GroupId):
+            case RoleGraphChange.GroupAutoAssignment unknown when !graph.Groups.ContainsKey(unknown.GroupId):
+                // Fail closed: a group the guard cannot see (deleted after the caller's existence check) could carry any
+                // role, and a group that later gets this rtId would receive users nobody judged.
+                return new RoleChangeDecision(RoleChangeReasons.RoleNotHeld, []);
+            case RoleGraphChange.GroupAutoAssignment auto:
                 // First logins only: the caller, an existing user or client, is never one of the users it adds.
                 granted.UnionWith(graph.EffectiveRoles(auto.GroupId));
                 break;

@@ -149,7 +149,8 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
         }
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            RoleClaims(TenantOwners, groups.Nested, groups.App, groups.Custom)
+            // the claim in lower case resolves to TenantOwners (group names match case-insensitively) and is refused too
+            RoleClaims(TenantOwners.ToLowerInvariant(), groups.Nested, groups.App, groups.Custom)
                 .Append(new Claim(ClaimTypes.NameIdentifier, subject)), scheme));
         var external = new ExternalCookieTicket(principal, scheme);
         await using var host = Factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>

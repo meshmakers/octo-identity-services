@@ -48,7 +48,8 @@ internal static class EmailDomainGroupRuleMethodErrors
 
         var rule = new RtEmailDomainGroupRule
         {
-            RtId = rtId, EmailDomainPattern = emailDomainPattern, TargetGroupRtId = targetGroupRtId,
+            RtId = rtId, EmailDomainPattern = emailDomainPattern,
+            TargetGroupRtId = AutoGroupAssignmentRules.StoredGroupId(targetGroupRtId)!,
             Description = description
         };
         try

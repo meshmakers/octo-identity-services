@@ -445,8 +445,10 @@ members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignm
   `METHOD_VALIDATION_FAILED` on `defaultGroupRtId` / `targetGroupRtId` ("not found", REST 400), a read-only one
   `METHOD_FORBIDDEN` (`reason` = `data-permission`, REST 403).
 - The group must exist: a group id that names no group is `METHOD_VALIDATION_FAILED` ("not found", REST 400), so no
-  assignment points at a group the guard could not judge. A provider or rule that still names a deleted group can be
-  saved again only with an existing group or none.
+  assignment points at a group the guard could not judge; the guard itself refuses a group it cannot find in the role
+  graph (`role-not-held`, e.g. deleted between the two reads). A provider or rule that still names a deleted group can be
+  saved again only with an existing group or none; leaving a deleted group (clear, another group, delete) needs no write
+  on it. The group id is stored trimmed and in the canonical rtId spelling the checks used.
 - Taking the assignment away from a group (another group, cleared, provider or rule deleted) needs write on that group
   (`METHOD_FORBIDDEN`).
 

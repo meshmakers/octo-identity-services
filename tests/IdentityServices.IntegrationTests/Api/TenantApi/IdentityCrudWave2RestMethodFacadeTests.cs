@@ -848,7 +848,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task EmailDomainGroupRule_Create_IntoAReadOnlyGroup_IsForbidden_ByRestAndTheMethod_AndStoresNothing()
     {
-        var group = OctoObjectId.GenerateNewId().ToString();
+        var group = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(group, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(UserManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -877,7 +877,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task EmailDomainGroupRule_Create_IntoAnUnreadableGroup_IsNotFound_WithoutTellingItExists_AndStoresNothing()
     {
-        var group = OctoObjectId.GenerateNewId().ToString();
+        var group = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(group, RtDataPermissionDecision.NotVisible));
         using var client = FacadeCaller.User(UserManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -906,7 +906,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task EmailDomainGroupRule_Update_OntoAReadOnlyGroup_IsForbidden_AndTheRuleIsUnchanged()
     {
-        var readOnly = OctoObjectId.GenerateNewId().ToString();
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(UserManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -935,12 +935,12 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task EmailDomainGroupRule_Update_AwayFromAReadOnlyGroup_IsForbidden_AndSoIsKeepingIt()
     {
-        var readOnly = OctoObjectId.GenerateNewId().ToString();
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(UserManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
         var rule = await NewRuleAsync(readOnly);
-        var writable = OctoObjectId.GenerateNewId().ToString();
+        var writable = (await NewGroupWithRolesAsync()).ToString();
 
         var away = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{rule}"),
             new EmailDomainGroupRuleDto { EmailDomainPattern = NewName("a"), TargetGroupRtId = writable }, ct);
@@ -967,7 +967,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task EmailDomainGroupRule_Delete_OfAReadOnlyGroup_IsForbidden_AndTheRuleStays()
     {
-        var readOnly = OctoObjectId.GenerateNewId().ToString();
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(UserManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -993,7 +993,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task EmailDomainGroupRule_AWritableGroup_UnderTheSamePolicy_IsCreatedMovedAndDeleted()
     {
-        var readOnly = OctoObjectId.GenerateNewId().ToString();
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(UserManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -1070,7 +1070,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task IdentityProvider_DefaultGroupUnderAnEnforcingPolicy_NeedsWriteOnTheGroup_ForCreateAndDelete()
     {
-        var readOnly = OctoObjectId.GenerateNewId().ToString();
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(TenantManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -1197,6 +1197,49 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
             .Should().BeNull();
     }
 
+    /// <summary>
+    ///     A group that no longer exists has no members to lose, so leaving it needs no write on it: a rule or provider that
+    ///     still names a deleted group can be deleted or cleared also under a policy that hides the missing group.
+    /// </summary>
+    [Fact]
+    public async Task AutomaticAssignment_LeavingADeletedGroup_UnderAPolicyThatHidesIt_IsAllowed()
+    {
+        var deleted = OctoObjectId.GenerateNewId().ToString();
+        var host = Host(evaluator: GroupNotWritable(deleted, RtDataPermissionDecision.NotVisible));
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var rule = await NewRuleAsync(deleted);
+        var provider = await NewProviderAsync(deleted);
+
+        (await client.DeleteAsync(TenantApiUrl($"emailDomainGroupRules/{rule}"), ct)).StatusCode.Should()
+            .Be(HttpStatusCode.OK);
+        var cleared = await DispatchAsync(host, Admin(TenantManagement),
+            SystemIdentityCkIds.IdentityProviderUpdateIdentityProviderMethodId, GoogleCkTypeId, provider.ToString(),
+            GoogleUpdateParameters(NewName("cl")));
+
+        cleared.Success.Should().BeTrue(cleared.Error?.Code);
+        (await LoadAsync<RtGoogleIdentityProvider>(provider))!.DefaultGroupRtId.Should().BeNull();
+    }
+
+    /// <summary>The login parses the stored group id, so it is stored trimmed and in the spelling the checks used.</summary>
+    [Fact]
+    public async Task AutomaticAssignment_GroupId_IsStoredTrimmedAndCanonical()
+    {
+        var host = Host();
+        using var client = FacadeCaller.User(UserManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+        var group = (await NewGroupWithRolesAsync()).ToString();
+        var pattern = NewName("tr");
+
+        var rest = await client.PostAsJsonAsync(TenantApiUrl("emailDomainGroupRules"),
+            new EmailDomainGroupRuleDto { EmailDomainPattern = pattern, TargetGroupRtId = $"  {group.ToUpperInvariant()} " },
+            ct);
+
+        rest.StatusCode.Should().Be(HttpStatusCode.Created, await rest.Content.ReadAsStringAsync(ct));
+        (await WithStoreAsync<IEmailDomainGroupRuleStore, RtEmailDomainGroupRule?>(x => x.GetByDomainPatternAsync(pattern)))!
+            .TargetGroupRtId.Should().Be(group);
+    }
+
     [Fact]
     public async Task EmailDomainGroupRule_RestUpdate_OntoAGroupWithABuiltInRoleTheCallerLacks_IsForbidden_AndTheRuleIsUnchanged()
     {
@@ -1249,7 +1292,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task IdentityProvider_DefaultGroupTheCallerCannotRead_IsNotFound_WithoutTellingItExists_AndStoresNothing()
     {
-        var group = OctoObjectId.GenerateNewId().ToString();
+        var group = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(group, RtDataPermissionDecision.NotVisible));
         using var client = FacadeCaller.User(TenantManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -1273,7 +1316,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task IdentityProvider_Update_OntoAReadOnlyGroup_IsForbidden_ByRestAndTheMethod_AndTheProviderIsUnchanged()
     {
-        var readOnly = OctoObjectId.GenerateNewId().ToString();
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(TenantManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
@@ -1301,12 +1344,12 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     [Fact]
     public async Task IdentityProvider_MovedAwayFromAReadOnlyGroup_OrDeletedByRest_IsForbidden_AndTheProviderStays()
     {
-        var readOnly = OctoObjectId.GenerateNewId().ToString();
+        var readOnly = (await NewGroupWithRolesAsync()).ToString();
         var host = Host(evaluator: GroupNotWritable(readOnly, RtDataPermissionDecision.NotPermitted));
         using var client = FacadeCaller.User(TenantManagement).Client(host);
         var ct = TestContext.Current.CancellationToken;
         var provider = await NewProviderAsync(readOnly);
-        var writable = OctoObjectId.GenerateNewId().ToString();
+        var writable = (await NewGroupWithRolesAsync()).ToString();
 
         var restDto = GoogleDto(NewName("mv"), null);
         restDto.DefaultGroupRtId = writable;
