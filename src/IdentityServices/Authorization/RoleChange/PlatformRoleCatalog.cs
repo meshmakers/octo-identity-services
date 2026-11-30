@@ -15,6 +15,13 @@ public interface IPlatformRoleCatalog
 {
     /// <summary><c>true</c> when <paramref name="role" /> is a built-in role seeded by <c>System.Identity.Bootstrap</c>.</summary>
     bool IsPlatformRole(RtRole role);
+
+    /// <summary>
+    ///     AB#10127: <c>true</c> when <paramref name="roleName" /> is the name of a platform role (case-insensitive), whatever
+    ///     role entity carries it. Tokens carry role <b>names</b>, so a custom or app role named like a platform role grants
+    ///     what the platform role grants. Fails closed: <c>true</c> for every name when the seed could not be read.
+    /// </summary>
+    bool IsPlatformRoleName(string roleName);
 }
 
 /// <summary>
@@ -58,6 +65,12 @@ internal sealed class BootstrapPlatformRoleCatalog : IPlatformRoleCatalog
         return roles.IsEmpty ||
                roles.WellKnownNames.Contains(role.RtWellKnownName) ||
                roles.RtIds.Contains(role.RtId.ToString());
+    }
+
+    public bool IsPlatformRoleName(string roleName)
+    {
+        var roles = _roles.Value;
+        return roles.IsEmpty || roles.WellKnownNames.Contains(roleName, StringComparer.OrdinalIgnoreCase);
     }
 
     private static PlatformRoleSet Load(IReadOnlyCollection<IBlueprintEmbeddedSource> sources, ILogger logger)

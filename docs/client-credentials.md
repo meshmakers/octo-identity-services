@@ -18,7 +18,7 @@ never wrote a `ClientSecrets` entry and never touched an association:
 |---|---|
 | `ClientSecret` (**plaintext**, optional) | Hashed with `OctoSecretHasher.HashSecret` (the same legacy SHA-256 convention `ClientsController` uses) and written as the single `ClientSecrets` entry. **Never** persisted or logged in the clear. |
 | `RequireClientSecret` (default `false`) | Written verbatim. The default reproduces the previous hard-coded behaviour, so every producer that predates this option keeps creating public clients unchanged. |
-| `AssignedRoleNames` (optional) | Additive, idempotent `AssignedRole` edges — matched on `RtRole.NormalizedName` (upper-invariant). Roles not listed are never removed; an **unknown role name is logged and skipped**, not fatal, because the tenant's role seed runs on an independent trigger (the `SuccessIdentityDataSeedPending` case) and losing the whole identity-data setup over it would be far worse. |
+| `AssignedRoleNames` (optional) | Additive, idempotent `AssignedRole` edges — matched on `RtRole.NormalizedName` (upper-invariant). Roles not listed are never removed; an **unknown role name is logged and skipped**, not fatal, because the tenant's role seed runs on an independent trigger (the `SuccessIdentityDataSeedPending` case) and losing the whole identity-data setup over it would be far worse. Since AB#10127 every declared role passes `DeclaredRolePolicy` first: platform roles outside the baseline `CommunicationManagement` / `StreamDataReader` / `FileManagement` (by name and by entity) and ambiguous names are refused, logged and counted (`docs/role-guards.md`, "Declared roles on the bus path"). |
 
 Two traps worth knowing:
 

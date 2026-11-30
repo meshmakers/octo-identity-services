@@ -5,6 +5,14 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10127 Fix: declared client roles on the identity bus path (`DistClientDto.AssignedRoleNames`, the pipeline service accounts of the
+  communication controller from blueprint apply, tenant load, workload deploy and the user-initiated reconcile) no longer reach platform
+  roles. `DeclaredRolePolicy` refuses every platform role outside the baseline `CommunicationManagement`, `StreamDataReader` and
+  `FileManagement`, by name (whichever same-named role the store returns) and by entity, and every name that resolves to several roles;
+  refusals are logged and counted (`identity.service_account.declared_role.refused`), and the declarative sync removes an edge to a refused
+  platform role. App roles and custom roles pass unchanged. Fail-closed: the bus message names no initiating principal, so a declaring
+  principal that holds a platform role gets no exception. `IPlatformRoleCatalog` gains `IsPlatformRoleName`.
+
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh
   adapter's cross-tenant guard took the 400 for a refusal of the target, so a consolidation with `onRefused: Report`

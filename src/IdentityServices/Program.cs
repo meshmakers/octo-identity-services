@@ -117,6 +117,7 @@ try
     builder.Services.AddScoped<IRoleChangeGuard, RoleChangeGuard>(); // AB#7914
     // AB#8564: platform roles = the roles of the embedded System.Identity.Bootstrap seed; other built-in roles are app roles.
     builder.Services.AddSingleton<IPlatformRoleCatalog, BootstrapPlatformRoleCatalog>();
+    builder.Services.AddSingleton<DeclaredRolePolicy>(); // AB#10127
     builder.Services.AddScoped<IRoleChangeRefusals, RoleChangeRefusals>(); // AB#7927
     builder.Services.AddSingleton<IQrCodeService, QrCodeService>();
     builder.Services

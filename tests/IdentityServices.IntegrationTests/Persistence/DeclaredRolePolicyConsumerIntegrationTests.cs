@@ -1,0 +1,417 @@
+using FluentAssertions;
+using IdentityServerPersistence;
+using IdentityServices.IntegrationTests.Fixtures;
+using IdentityServices.IntegrationTests.Infrastructure;
+using Meshmakers.Octo.Backend.IdentityServices.Consumers;
+using Meshmakers.Octo.Common.DistributionEventHub.Consumers;
+using Meshmakers.Octo.Communication.Contracts;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Meshmakers.Octo.Runtime.Contracts.Repositories;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
+using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands.Payloads;
+using Meshmakers.Octo.Services.Infrastructure.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Xunit;
+
+namespace IdentityServices.IntegrationTests.Persistence;
+
+/// <summary>
+///     AB#10127: the declared roles of a client on the identity bus path (<c>DistClientDto.AssignedRoleNames</c>, sent by
+///     the Communication Controller for a blueprint apply, a tenant load, a workload deploy or a user-initiated reconcile)
+///     pass <c>DeclaredRolePolicy</c> with the real platform role set: no platform role outside the pipeline baseline
+///     (CommunicationManagement, StreamDataReader, FileManagement), judged by name and by entity, and no ambiguous name.
+///     One test per abuse case, plus the declarations found on the clusters (Accounting, pipeline service accounts,
+///     System.Ai.Knowledge), which must keep every edge they create today.
+/// </summary>
+[Collection("Sequential")]
+public class DeclaredRolePolicyConsumerIntegrationTests : IClassFixture<IdentityServicesFixture>
+{
+    private const string UserManagement = CommonConstants.UserManagementRole;
+    private const string TenantManagement = "TenantManagement";
+    private const string DataModelManagement = "DataModelManagement";
+    private const string SecretManagement = "SecretManagement";
+    private const string FileManagement = IdentityServiceConstants.FileManagementRole;
+    private const string StreamDataReader = IdentityServiceConstants.StreamDataReaderRole;
+    private const string CommunicationManagement = CommonConstants.CommunicationManagementRole;
+
+    private readonly IdentityServicesFixture _fixture;
+
+    public DeclaredRolePolicyConsumerIntegrationTests(IdentityServicesFixture fixture, ITestOutputHelper outputHelper)
+    {
+        _fixture = fixture;
+        _fixture.OutputHelper = outputHelper;
+    }
+
+    // ---------- abuse cases ----------
+
+    [Fact]
+    public async Task A_SystemReconcile_DeclaringAPlatformRole_DoesNotMaterialiseIt()
+    {
+        await ArrangeAsync();
+        var clientId = NewClientId();
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, UserManagement]));
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().BeEquivalentTo(
+            [CommunicationManagement, FileManagement, StreamDataReader],
+            "UserManagement is a platform role outside the baseline; the rest of the declaration still applies");
+    }
+
+    [Fact]
+    public async Task B_PlatformRoleMaterialisedBefore_IsRefused_AndTheDeclarativeSyncRemovesTheEdge()
+    {
+        await ArrangeAsync();
+        var clientId = NewClientId();
+        await ConsumeAsync(Request(clientId, [CommunicationManagement]));
+        await AddRoleEdgeAsync(clientId, await RoleIdAsync(TenantManagement));
+        (await GetAssignedRoleNamesAsync(clientId)).Should().Contain(TenantManagement,
+            "precondition: the escalated state the code before AB#10127 produced");
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, TenantManagement]));
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().BeEquivalentTo(
+            [CommunicationManagement, FileManagement, StreamDataReader],
+            "a refused role counts as resolved but not declared, so the sync removes its edge");
+    }
+
+    [Fact]
+    public async Task C_CustomRoleWithAPlatformName_NextToTheRealOne_IsRefusedWhicheverTheStoreReturnsFirst()
+    {
+        await ArrangeAsync();
+        var duplicateId = await InsertRoleAsync(UserManagement, wellKnownName: null);
+        try
+        {
+            var clientId = NewClientId();
+
+            await ConsumeAsync(Request(clientId, [CommunicationManagement, UserManagement]));
+
+            var held = await GetAssignedRoleIdsAsync(clientId);
+            held.Should().NotContain(duplicateId, "the custom duplicate carries the platform name into the token");
+            held.Should().NotContain(await RoleIdAsync(UserManagement, wellKnownOnly: true));
+            (await GetAssignedRoleNamesAsync(clientId)).Should().NotContain(UserManagement);
+        }
+        finally
+        {
+            await DeleteRoleAsync(duplicateId);
+        }
+    }
+
+    [Fact]
+    public async Task D_CustomRoleNamedLikeAPlatformRole_WithoutTheRealOne_IsRefusedByName()
+    {
+        await ArrangeAsync();
+        // SecretManagement is a Bootstrap platform role; this fixture does not seed it, so the custom role stands alone.
+        (await FindRolesAsync(SecretManagement)).Should().BeEmpty("precondition: no real SecretManagement role");
+        var customId = await InsertRoleAsync(SecretManagement, wellKnownName: null);
+        try
+        {
+            var clientId = NewClientId();
+
+            await ConsumeAsync(Request(clientId, [CommunicationManagement, SecretManagement]));
+
+            (await GetAssignedRoleIdsAsync(clientId)).Should().NotContain(customId);
+        }
+        finally
+        {
+            await DeleteRoleAsync(customId);
+        }
+    }
+
+    [Fact]
+    public async Task E_UserReconcileByAUserManagementCaller_DeclaringAPlatformRoleItCouldNotGrant_IsRefused()
+    {
+        // The controller's user-initiated reconcile (caller holds UserManagement, not DataModelManagement) sends the same
+        // bus message as a system reconcile; identity judges it by the same rule as the RoleChangeGuard would.
+        await ArrangeAsync();
+        var clientId = NewClientId();
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, DataModelManagement]));
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().NotContain(DataModelManagement);
+    }
+
+    [Fact]
+    public async Task F_AdditiveClient_WithACustomClientId_DeclaringAPlatformRole_GetsNothingAdded()
+    {
+        await ArrangeAsync();
+        var clientId = $"custom-sa-{Guid.NewGuid():N}";
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, UserManagement]));
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().BeEquivalentTo([CommunicationManagement]);
+    }
+
+    [Fact]
+    public async Task PlatformRoleEntityUnderAnotherName_IsRefusedByEntity()
+    {
+        await ArrangeAsync();
+        var renamed = $"Ab10127Renamed{Guid.NewGuid():N}";
+        var renamedId = await InsertRoleAsync(renamed, wellKnownName: TenantManagement);
+        try
+        {
+            var clientId = NewClientId();
+
+            await ConsumeAsync(Request(clientId, [CommunicationManagement, renamed]));
+
+            (await GetAssignedRoleIdsAsync(clientId)).Should().NotContain(renamedId,
+                "the entity is the platform role TenantManagement whatever it is called");
+        }
+        finally
+        {
+            await DeleteRoleAsync(renamedId);
+        }
+    }
+
+    [Fact]
+    public async Task AmbiguousAppRoleName_GrantsNeither_AndRemovesNoEdgeInThisPass()
+    {
+        await ArrangeAsync();
+        var appRole = $"Ab10127App{Guid.NewGuid():N}";
+        var firstId = await InsertRoleAsync(appRole, wellKnownName: appRole);
+        var clientId = NewClientId();
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, appRole]));
+        (await GetAssignedRoleIdsAsync(clientId)).Should().Contain(firstId, "precondition: the app role is held");
+        var secondId = await InsertRoleAsync(appRole, wellKnownName: null);
+        try
+        {
+            await ConsumeAsync(Request(clientId, [CommunicationManagement, appRole]));
+
+            var held = await GetAssignedRoleIdsAsync(clientId);
+            held.Should().Contain(firstId, "an undecidable declaration removes nothing, as an unknown name");
+            held.Should().NotContain(secondId);
+        }
+        finally
+        {
+            await DeleteRoleAsync(secondId);
+        }
+    }
+
+    // ---------- declarations found on the clusters (must stay allowed) ----------
+
+    [Fact]
+    public async Task MeshmakersAccounting_Declaration_IsMaterialised_AndASecondPassRemovesNothing()
+    {
+        // prod-1 (3.29.5 / 3.29.7) and test-2 (3.3.0 / 3.11.0): app roles of the Accounting blueprint plus FileManagement.
+        await ArrangeAsync();
+        await EnsureRoleAsync("AccountingManagement", "AccountingManagement");
+        await EnsureRoleAsync("AccountingPipelineReader", "AccountingPipelineReader");
+        var clientId = NewClientId();
+        var request = Request(clientId, ["AccountingManagement", FileManagement, "AccountingPipelineReader"]);
+
+        await ConsumeAsync(request);
+        var first = await GetAssignedRoleIdsAsync(clientId);
+        await ConsumeAsync(request);
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().BeEquivalentTo(
+            ["AccountingManagement", FileManagement, "AccountingPipelineReader", StreamDataReader]);
+        (await GetAssignedRoleIdsAsync(clientId)).Should().BeEquivalentTo(first, "the sync removes no edge");
+    }
+
+    [Fact]
+    public async Task PipelineServiceAccount_DefaultDeclaration_IsMaterialised()
+    {
+        await ArrangeAsync();
+        var clientId = NewClientId();
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement]));
+        await ConsumeAsync(Request(clientId, [CommunicationManagement]));
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().BeEquivalentTo(
+            [CommunicationManagement, FileManagement, StreamDataReader]);
+    }
+
+    [Fact]
+    public async Task AiKnowledge_EmptyDeclaration_KeepsTheBaseline()
+    {
+        await ArrangeAsync();
+        var clientId = NewClientId();
+
+        await ConsumeAsync(Request(clientId, []));
+        await ConsumeAsync(Request(clientId, []));
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().BeEquivalentTo([FileManagement, StreamDataReader]);
+    }
+
+    [Fact]
+    public async Task CustomRole_IsMaterialised()
+    {
+        await ArrangeAsync();
+        var custom = $"Ab10127Custom{Guid.NewGuid():N}";
+        await EnsureRoleAsync(custom, null);
+        var clientId = NewClientId();
+
+        await ConsumeAsync(Request(clientId, [CommunicationManagement, custom]));
+
+        (await GetAssignedRoleNamesAsync(clientId)).Should().Contain(custom);
+    }
+
+    // ---------- helpers ----------
+
+    private string SystemTenantId => _fixture.GetSystemContext().TenantId;
+
+    private static string NewClientId() => $"octo-pipeline-sa-{Guid.NewGuid():N}";
+
+    private async Task ArrangeAsync()
+    {
+        await _fixture.InitializeAsync();
+        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(SystemTenantId);
+        foreach (var name in new[]
+                 {
+                     CommunicationManagement, FileManagement, StreamDataReader, UserManagement, TenantManagement,
+                     DataModelManagement
+                 })
+        {
+            await EnsureRoleAsync(name, name);
+        }
+    }
+
+    private ITenantRepository Repository => _fixture.GetSystemContext().GetSystemTenantRepositoryAsAdmin();
+
+    private async Task<IReadOnlyList<RtRole>> FindRolesAsync(string roleName)
+    {
+        using var session = await Repository.GetSessionAsync();
+        var result = await Repository.GetRtEntitiesByTypeAsync<RtRole>(session, RtEntityQueryOptions.Create()
+            .FieldFilter(nameof(RtRole.NormalizedName), FieldFilterOperator.Equals, roleName.ToUpperInvariant()));
+        return result.Items.ToList();
+    }
+
+    /// <summary>Inserts the role when no role of that name exists (another test class may have seeded it already).</summary>
+    private async Task EnsureRoleAsync(string roleName, string? wellKnownName)
+    {
+        if ((await FindRolesAsync(roleName)).Count == 0)
+        {
+            await InsertRoleAsync(roleName, wellKnownName);
+        }
+    }
+
+    private async Task<OctoObjectId> InsertRoleAsync(string roleName, string? wellKnownName)
+    {
+        using var session = await Repository.GetSessionAsync();
+        session.StartTransaction();
+        var role = new RtRole
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            Name = roleName,
+            NormalizedName = roleName.ToUpperInvariant(),
+            RtWellKnownName = wellKnownName
+        };
+        await Repository.InsertOneRtEntityAsync(session, role);
+        await session.CommitTransactionAsync();
+        return role.RtId;
+    }
+
+    private async Task DeleteRoleAsync(OctoObjectId roleId)
+    {
+        using var session = await Repository.GetSessionAsync();
+        session.StartTransaction();
+        await Repository.DeleteOneRtEntityByRtIdAsync<RtRole>(session, roleId, DeleteOptions.Erase);
+        await session.CommitTransactionAsync();
+    }
+
+    private async Task<OctoObjectId> RoleIdAsync(string roleName, bool wellKnownOnly = false)
+    {
+        var roles = await FindRolesAsync(roleName);
+        return roles.First(r => !wellKnownOnly || !string.IsNullOrEmpty(r.RtWellKnownName)).RtId;
+    }
+
+    private CreateIdentityDataCommandRequest Request(string clientId, string[]? assignedRoleNames) =>
+        new(SystemTenantId)
+        {
+            Clients =
+            [
+                new DistClientDto(clientId, "Pipeline service account", "https://communication.example.com")
+                {
+                    AllowedGrantTypes = ["client_credentials"],
+                    RedirectUris = [],
+                    PostLogoutRedirectUris = [],
+                    AllowedCorsOrigins = [],
+                    AllowedScopes = [CommonConstants.OctoApiFullAccess],
+                    AllowOfflineAccess = false,
+                    ClientSecret = "plaintext-secret-10127",
+                    RequireClientSecret = true,
+                    AssignedRoleNames = assignedRoleNames
+                }
+            ]
+        };
+
+    private async Task ConsumeAsync(CreateIdentityDataCommandRequest request)
+    {
+        var consumer = new CreateIdentityDataCommandRequestConsumer(
+            NullLogger<CreateIdentityDataCommandRequestConsumer>.Instance, _fixture.GetSystemContext(),
+            TestDeclaredRolePolicy.Real);
+        var context = new RecordingContext(request);
+        await consumer.ConsumeAsync(context);
+        context.Response.Should().NotBeNull();
+    }
+
+    private async Task<RtClient> LoadClientAsync(string clientId)
+    {
+        using var session = await Repository.GetSessionAsync();
+        var result = await Repository.GetRtEntitiesByTypeAsync<RtClient>(session,
+            RtEntityQueryOptions.Create().FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, clientId));
+        return result.Items.Single();
+    }
+
+    private async Task AddRoleEdgeAsync(string clientId, OctoObjectId roleId)
+    {
+        var client = await LoadClientAsync(clientId);
+        using var session = await Repository.GetSessionAsync();
+        session.StartTransaction();
+        await Repository.ApplyChangesAsync(session,
+            new[]
+            {
+                AssociationUpdateInfo.CreateInsert(
+                    new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtClient>(), client.RtId),
+                    new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtRole>(), roleId),
+                    IdentityAssociationConstants.AssignedRoleId)
+            }, new OperationResult());
+        await session.CommitTransactionAsync();
+    }
+
+    private async Task<IReadOnlyList<OctoObjectId>> GetAssignedRoleIdsAsync(string clientId)
+    {
+        var client = await LoadClientAsync(clientId);
+        using var session = await Repository.GetSessionAsync();
+        var associations = await Repository.GetRtAssociationsAsync(session,
+            new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtClient>(), client.RtId),
+            RtAssociationExtendedQueryOptions.Create(GraphDirections.Outbound,
+                roleId: IdentityAssociationConstants.AssignedRoleId));
+        return associations.Items.Select(a => a.TargetRtId).ToList();
+    }
+
+    private async Task<IReadOnlyList<string>> GetAssignedRoleNamesAsync(string clientId)
+    {
+        var names = new List<string>();
+        using var session = await Repository.GetSessionAsync();
+        foreach (var roleId in await GetAssignedRoleIdsAsync(clientId))
+        {
+            var role = await Repository.GetRtEntityByRtIdAsync<RtRole>(session, roleId);
+            if (role?.Name != null)
+            {
+                names.Add(role.Name);
+            }
+        }
+
+        return names;
+    }
+
+    private sealed class RecordingContext(CreateIdentityDataCommandRequest message)
+        : IDistributedContext<CreateIdentityDataCommandRequest>
+    {
+        public CreateIdentityDataCommandRequest Message { get; } = message;
+
+        public object? Response { get; private set; }
+
+        public Task RespondAsync<T>(T responseMessage) where T : class
+        {
+            Response = responseMessage;
+            return Task.CompletedTask;
+        }
+
+        public Task PublishAsync<T>(T publishedMessage) where T : class => Task.CompletedTask;
+    }
+}

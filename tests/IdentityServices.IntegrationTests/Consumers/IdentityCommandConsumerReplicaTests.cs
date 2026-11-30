@@ -1,3 +1,4 @@
+using IdentityServices.IntegrationTests.Infrastructure;
 using System.Collections.Concurrent;
 using FluentAssertions;
 using IdentityServices.IntegrationTests.Fixtures;
@@ -313,6 +314,7 @@ public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityService
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Information));
         services.AddSingleton(_fixture.GetSystemContext());
+        services.AddSingleton(TestDeclaredRolePolicy.Real); // AB#10127
         services.AddConsumeObserver(_ => new LedgerObserver(name, _ledger, _inFlight, _probesInFlight, _probesPickedUp));
         services.Configure<DistributionEventHubOptions>(o =>
         {
