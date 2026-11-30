@@ -213,8 +213,8 @@ the response.
 
 ## Hang evidence in CI
 
-The Test step of `azure-pipelines.yml` has a step timeout of 30 min. A suite that stalls used to end there
-without saying which test was running or what MongoDB waited for. A healthy agent needs 10-14 min for the
+The Test step of `azure-pipelines.yml` has a step timeout of 60 min. A suite that stalls used to end there
+without saying which test was running or what MongoDB waited for. A healthy agent needs 10-22 min for the
 whole step. A stall now leaves evidence in three places; read them in this order:
 
 1. **Build log of the Test step, `[Long Running Test]` lines.** `xunit.runner.json` sets `longRunningTestSeconds: 120` and
@@ -223,8 +223,8 @@ whole step. A stall now leaves evidence in three places; read them in this order
 2. **`--blame-hang --blame-hang-timeout 8m --blame-hang-dump-type none`.** The test host is aborted when no test has
    started or finished for 8 min. vstest measures inactivity, not the run time of one test: every start or end of a test
    (also of the other parallel ones) resets the timer, so a hang is caught 8 min after the last test activity. The step then
-   fails before its 30 min (8 min of silence after the last test activity, so a suite that is still busy for
-   more than about 20 min can reach the step timeout first; the long-running notice and the Mongo samples remain), and the log names the tests in flight. No memory dump is written (GBs), only
+   fails before its 60 min (8 min of silence after the last test activity, so a suite that is still busy for
+   more than about 50 min can reach the step timeout first; the long-running notice and the Mongo samples remain), and the log names the tests in flight. No memory dump is written (GBs), only
    `Sequence_*.xml`. The steps *Collect hang evidence* and *Publish hang evidence* print the tests that had started and
    not completed and publish the pipeline artifact **`hang-evidence-<attempt>`** (`Sequence_*.xml`, `samples.log`) when the
    job failed.
