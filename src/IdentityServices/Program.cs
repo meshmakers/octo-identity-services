@@ -122,6 +122,7 @@ try
     builder.Services.Replace(ServiceDescriptor
         .Singleton<IdentityServerPersistence.Services.Login.IExternalClaimGroupRoleClassifier,
             PlatformRoleExternalClaimClassifier>());
+    builder.Services.AddSingleton<DeclaredRolePolicy>(); // declared roles of the bus path
     builder.Services.AddScoped<IRoleChangeRefusals, RoleChangeRefusals>(); // AB#7927
     builder.Services.AddSingleton<IQrCodeService, QrCodeService>();
     builder.Services

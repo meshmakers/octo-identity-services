@@ -1,3 +1,4 @@
+using IdentityServices.IntegrationTests.Infrastructure;
 using FluentAssertions;
 using IdentityServerPersistence;
 using IdentityServices.IntegrationTests.Fixtures;
@@ -171,7 +172,8 @@ public class PipelineServiceAccountBaselineRolesConsumerIntegrationTests : IClas
     private async Task ConsumeAsync(CreateIdentityDataCommandRequest request)
     {
         var consumer = new CreateIdentityDataCommandRequestConsumer(
-            NullLogger<CreateIdentityDataCommandRequestConsumer>.Instance, _fixture.GetSystemContext());
+            NullLogger<CreateIdentityDataCommandRequestConsumer>.Instance, _fixture.GetSystemContext(),
+            TestDeclaredRolePolicy.Real);
         var context = new RecordingContext(request);
         await consumer.ConsumeAsync(context);
         context.Response.Should().NotBeNull();
