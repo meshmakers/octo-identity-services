@@ -515,8 +515,10 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
 
         var (status, body) = await AgentExchangeAsync(MintToken(new()
         {
-            ["sub"] = _userRtId!.Value.ToString(), ["tenant_id"] = NormalizedSystemTenantId,
-            ["client_id"] = "agent-run-studio", ["scope"] = AgentScope
+            ["sub"] = _userRtId!.Value.ToString(),
+            ["tenant_id"] = NormalizedSystemTenantId,
+            ["client_id"] = "agent-run-studio",
+            ["scope"] = AgentScope
         }), ct);
 
         AssertRefused(status, body);
@@ -530,8 +532,11 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
 
         var (status, body) = await AgentExchangeAsync(MintToken(new()
         {
-            ["client_id"] = AgentClientId, ["tenant_id"] = NormalizedSystemTenantId, ["scope"] = AgentScope,
-            ["act"] = ActorClientId, ["octo_run"] = RunId
+            ["client_id"] = AgentClientId,
+            ["tenant_id"] = NormalizedSystemTenantId,
+            ["scope"] = AgentScope,
+            ["act"] = ActorClientId,
+            ["octo_run"] = RunId
         }), ct);
 
         AssertRefused(status, body);
@@ -620,7 +625,8 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
 
         var (status, body) = await AgentExchangeAsync(MintDelegatedRunToken(act: new Dictionary<string, object>
         {
-            ["sub"] = AgentClientId, ["act"] = new Dictionary<string, object> { ["sub"] = "agent-run-other" }
+            ["sub"] = AgentClientId,
+            ["act"] = new Dictionary<string, object> { ["sub"] = "agent-run-other" }
         }), ct);
 
         AssertRefused(status, body);
