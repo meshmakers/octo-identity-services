@@ -76,6 +76,15 @@ Tenant owners could not hand out the roles their own blueprints seed (e.g. `Ener
   A group (or nested group tree) with app **and** platform roles needs only its platform roles held; the refusal lists only those. `self-grant` and
   `last-administrator` are unchanged and still win (a tenant owner cannot add themselves to an app-role group). Callers without `UserManagement` get no relaxation.
   The data-policy protection (`identity.administration`) is untouched.
+- **Platform names (AB#10130).** Tokens carry role **names**, so the guard judges the name the subject will carry, not only the entity:
+  a role whose `Name` or `NormalizedName` is a platform role name (`IPlatformRoleCatalog.IsPlatformRoleName`) counts as a platform role,
+  whatever its `RtWellKnownName` (a custom role or an app role named `UserManagement` must be held like the real one). A role name that
+  more than one role of the tenant carries is refused (`role-not-held`, the name listed), whether the change names it or gives its rtId;
+  the group, membership and mapping paths judge the role entities by rtId (`JudgeGrantOfTenantRoles`) instead of looking their names up
+  again. `EvaluateGrantOfRolesAsync` (AB#10248, roles of another tenant) applies the name rule, not the ambiguity check. With an
+  unreadable platform role seed every name counts as a platform name (fail closed), so then even custom roles must be held.
+  Tests: `Authorization/RoleChangeGuardPlatformNameTests` (look-alike by name, by rtId, client grant, group membership, app role with a
+  platform name, resolved roles, ambiguous name, unreadable seed; custom and held roles stay free).
 - **Log.** Refusals are unchanged (WARN + `Identity.RoleChangeRefused`). An allowed grant of app roles the caller does not hold writes one INFO line
   `Role change allowed (app-role-grant): caller …, target …, app roles [...]` (`RoleChangeDecision.AppRolesNotHeld`); it is written only when the whole change is allowed.
 - **Tests:** `Api/TenantApi/AppRoleGrantTests` (REST, real MongoDB, production catalog: direct grant to client and user, group membership, group roles, nesting, each with

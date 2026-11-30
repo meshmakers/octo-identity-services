@@ -5,6 +5,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10130 Fix (security): the role change guard judges a granted role by the name the token carries. A custom or app role
+  whose name is a platform role's (e.g. a second `UserManagement` a blueprint seed adds without `rtWellKnownName`) must be
+  held like the platform role, on every path (user, client, group roles, group membership, mappings, admin provisioning).
+  A role name more than one role of the tenant carries is refused (`role-not-held`), by name and by rtId; group and
+  mapping changes are judged by rtId instead of a second name lookup. **Behaviour change:** granting a duplicated role
+  name is refused until the duplicate is renamed; with an unreadable platform role seed custom roles must be held too.
+  Details: `docs/role-guards.md`, "App roles and platform roles".
 - AB#10232 Fix (security): e-mail domain group rules apply only to an e-mail the identity provider verified. An
   external login stores `EmailConfirmed` from the provider's verification instead of from the presence of an e-mail:
   OAuth / OpenID Connect `email_verified` = `true` on the `email` claim (Google's userinfo value is now mapped), Microsoft

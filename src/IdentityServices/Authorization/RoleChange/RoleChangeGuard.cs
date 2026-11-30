@@ -171,7 +171,9 @@ public interface IRoleChangeGuard
     ///     Checks only that the caller may grant <paramref name="addedRoleNames" />: every built-in role (a role with an
     ///     <c>rtWellKnownName</c>) must be one the caller holds; custom roles are free. AB#8564: a caller holding
     ///     <c>UserManagement</c> may also grant app roles it does not hold; only platform roles (seeded by
-    ///     <c>System.Identity.Bootstrap</c>) must be held. <paramref name="target" /> names what is changed, e.g.
+    ///     <c>System.Identity.Bootstrap</c>) must be held. AB#10130: a role that carries a platform role's name counts as a
+    ///     platform role whatever its <c>rtWellKnownName</c>, and a name that more than one role of the tenant carries is
+    ///     refused (<c>role-not-held</c> with that name). <paramref name="target" /> names what is changed, e.g.
     ///     <c>client my-client</c>, for the info log of such a grant.
     /// </summary>
     Task<RoleChangeDecision> EvaluateGrantAsync(RoleChangeCaller caller, IEnumerable<string> addedRoleNames,
@@ -181,7 +183,8 @@ public interface IRoleChangeGuard
     ///     The grant rule of <see cref="EvaluateGrantAsync" /> for role entities the caller already resolved, e.g. in
     ///     another tenant than the call's (AB#10248, cross-tenant admin provisioning): the roles are judged as given, by their
     ///     <c>rtWellKnownName</c> and the platform role catalog, and never looked up again in the call's tenant, so a role
-    ///     the call's tenant does not know is still judged.
+    ///     the call's tenant does not know is still judged. AB#10130: the name rule applies (a role named like a platform role
+    ///     must be held); the ambiguity check does not, because the call's tenant is not the roles' tenant.
     /// </summary>
     Task<RoleChangeDecision> EvaluateGrantOfRolesAsync(RoleChangeCaller caller, IEnumerable<RtRole> addedRoles,
         CancellationToken cancellationToken = default, string? target = null);
@@ -293,26 +296,83 @@ internal sealed class RoleChangeGuard(
     private async Task<RoleChangeDecision> EvaluateGrantCoreAsync(RoleChangeCaller caller,
         IEnumerable<string> addedRoleNames, CancellationToken cancellationToken)
     {
+        var tenantRoles = TenantRoles();
         var roles = new List<(RtRole Role, string Name)>();
+        var ambiguous = new List<string>();
         foreach (var name in addedRoleNames)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var role = await roleManager.FindByNameAsync(name).ConfigureAwait(false);
+            // AB#10130: every role of the name is read, so the guard never judges whichever one the store returns first.
+            IReadOnlyList<RtRole> matches = tenantRoles != null
+                ? tenantRoles.Where(r => CarriesName(r, name)).ToList()
+                : await roleManager.FindByNameAsync(name).ConfigureAwait(false) is { } found ? [found] : [];
             // A role that does not exist is the caller's 404/ROLE_NOT_FOUND.
-            if (role != null)
+            if (matches.Count > 1)
             {
-                roles.Add((role, name));
+                ambiguous.Add(name);
+            }
+            else if (matches.Count == 1)
+            {
+                roles.Add((matches[0], name));
             }
         }
 
-        return JudgeGrant(caller, roles);
+        return ambiguous.Count > 0 ? RefuseAmbiguous(ambiguous) : JudgeGrant(caller, roles);
     }
 
     /// <summary>
-    ///     The grant rule over resolved roles (<paramref name="roles" />: the role and the name to fall back on when it has
-    ///     none): a custom role (no <c>rtWellKnownName</c>) is free, a held one too, an app role is free for a holder of
-    ///     <c>UserManagement</c> (AB#8564), every other built-in role is refused.
+    ///     AB#10130: the grant rule over role entities resolved by rtId (group roles, membership, mappings): each role is
+    ///     judged as it is, and refused when another role of the tenant carries its name, because the token carries only the
+    ///     name and the subject would hold whatever that name grants.
     /// </summary>
+    private RoleChangeDecision JudgeGrantOfTenantRoles(RoleChangeCaller caller, IReadOnlyCollection<RtRole> roles)
+    {
+        var tenantRoles = TenantRoles();
+        if (tenantRoles != null)
+        {
+            var ambiguous = roles
+                .Where(role => role.Name != null &&
+                               tenantRoles.Any(other => other.RtId != role.RtId && CarriesName(other, role.Name)))
+                .Select(role => role.Name!)
+                .ToList();
+            if (ambiguous.Count > 0)
+            {
+                return RefuseAmbiguous(ambiguous);
+            }
+        }
+
+        return JudgeGrant(caller, roles.Select(r => (r, r.Name ?? r.RtWellKnownName ?? r.RtId.ToString())));
+    }
+
+    /// <summary>
+    ///     Every role of the tenant, when the role store can list them (the production store can); <c>null</c> otherwise, and
+    ///     the name lookup then sees one role per name.
+    /// </summary>
+    private List<RtRole>? TenantRoles() =>
+        roleManager.SupportsQueryableRoles ? roleManager.Roles.AsEnumerable().ToList() : null;
+
+    /// <summary>Whether a role carries the name as its <c>Name</c> or its <c>NormalizedName</c> (case-insensitive).</summary>
+    private static bool CarriesName(RtRole role, string name) =>
+        string.Equals(role.Name, name, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role.NormalizedName, name, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>AB#10130: a role name more than one role of the tenant carries is refused, with the names.</summary>
+    private static RoleChangeDecision RefuseAmbiguous(IEnumerable<string> names) =>
+        new(RoleChangeReasons.RoleNotHeld,
+            names.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList());
+
+    /// <summary>
+    ///     The grant rule over resolved roles (<paramref name="roles" />: the role and the name to fall back on when it has
+    ///     none): a held role is free; a role that carries a platform role's name (AB#10130) or is a platform role must be
+    ///     held; a custom role (no <c>rtWellKnownName</c>) is free; an app role is free for a holder of
+    ///     <c>UserManagement</c> (AB#8564); every other built-in role is refused.
+    /// </summary>
+    /// <remarks>
+    ///     AB#10130: tokens carry role names, so a custom or app role named like a platform role (for example a blueprint
+    ///     seed that adds a second <c>UserManagement</c> without an <c>rtWellKnownName</c>) grants what the platform role
+    ///     grants and is judged as one. With an unreadable platform role seed every name counts as a platform name (fail
+    ///     closed), so then every role the caller does not hold is refused.
+    /// </remarks>
     private RoleChangeDecision JudgeGrant(RoleChangeCaller caller, IEnumerable<(RtRole Role, string Name)> roles)
     {
         var administersUsers = caller.Roles.Contains(CommonConstants.UserManagementRole, StringComparer.OrdinalIgnoreCase);
@@ -320,18 +380,26 @@ internal sealed class RoleChangeGuard(
         var appRoles = new List<string>();
         foreach (var (role, name) in roles)
         {
-            if (string.IsNullOrEmpty(role.RtWellKnownName))
-            {
-                continue;
-            }
-
             var roleName = role.Name ?? name;
             if (caller.Roles.Contains(roleName, StringComparer.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (administersUsers && !platformRoles.IsPlatformRole(role))
+            var platformName = new[] { roleName, role.NormalizedName }.Any(n =>
+                !string.IsNullOrEmpty(n) && platformRoles.IsPlatformRoleName(n));
+            if (platformName || platformRoles.IsPlatformRole(role))
+            {
+                refused.Add(roleName);
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(role.RtWellKnownName))
+            {
+                continue;
+            }
+
+            if (administersUsers)
             {
                 appRoles.Add(roleName);
                 continue;
@@ -420,13 +488,16 @@ internal sealed class RoleChangeGuard(
 
         if (granted.Count > 0)
         {
-            var names = await RoleNamesAsync(granted).ConfigureAwait(false);
+            var grantedRoles = await RolesByIdAsync(granted).ConfigureAwait(false);
             if (self)
             {
-                return new RoleChangeDecision(RoleChangeReasons.SelfGrant, names);
+                return new RoleChangeDecision(RoleChangeReasons.SelfGrant, grantedRoles
+                    .Select(r => r.Name).OfType<string>().Order(StringComparer.OrdinalIgnoreCase).ToList());
             }
 
-            var grant = await EvaluateGrantCoreAsync(caller, names, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            // AB#10130: judged by rtId, never by a name lookup that may return another role of the same name.
+            var grant = JudgeGrantOfTenantRoles(caller, grantedRoles);
             if (!grant.IsAllowed)
             {
                 return grant;
@@ -472,20 +543,19 @@ internal sealed class RoleChangeGuard(
             : RoleChangeDecision.Allowed;
     }
 
-    private async Task<IReadOnlyList<string>> RoleNamesAsync(IEnumerable<string> roleIds)
+    /// <summary>The role entities of the rtIds; an rtId that names no role is left out.</summary>
+    private async Task<IReadOnlyList<RtRole>> RolesByIdAsync(IEnumerable<string> roleIds)
     {
-        var names = new List<string>();
+        var roles = new List<RtRole>();
         foreach (var id in roleIds)
         {
-            var role = await roleManager.FindByIdAsync(id).ConfigureAwait(false);
-            if (role?.Name != null)
+            if (await roleManager.FindByIdAsync(id).ConfigureAwait(false) is { } role)
             {
-                names.Add(role.Name);
+                roles.Add(role);
             }
         }
 
-        names.Sort(StringComparer.OrdinalIgnoreCase);
-        return names;
+        return roles.OrderBy(r => r.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>
