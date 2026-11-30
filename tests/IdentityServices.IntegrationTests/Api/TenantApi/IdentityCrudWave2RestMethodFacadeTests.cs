@@ -392,7 +392,6 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         methodRule.Description.Should().Be(restRule.Description);
 
         // update via REST (description omitted clears it) and via the method; unknown id = 404 / not found
-        var g2 = (await NewGroupWithRolesAsync()).ToString();
         var put = await client.PutAsJsonAsync(TenantApiUrl($"emailDomainGroupRules/{restRule.RtId}"),
             new EmailDomainGroupRuleDto { EmailDomainPattern = restRule.EmailDomainPattern, TargetGroupRtId = g2 }, ct);
         put.StatusCode.Should().Be(HttpStatusCode.OK);
