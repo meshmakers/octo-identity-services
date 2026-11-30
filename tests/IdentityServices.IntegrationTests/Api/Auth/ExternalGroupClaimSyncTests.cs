@@ -58,7 +58,10 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase, IAsyncDisposable
             {
                 await scope.ServiceProvider.GetRequiredService<ILoginGroupAssignmentService>()
                     .SyncExternalGroupClaimsAsync(user, RoleClaims(TenantOwners, groups.Nested, groups.NamedLikePlatform,
-                        caseVariant.GroupName!, groups.App, groups.Custom));
+                        caseVariant.GroupName!, groups.App, groups.Custom.ToLowerInvariant()));
+                // a lower-case claim alone (in one list, case variants of a claim are dropped as duplicates)
+                await scope.ServiceProvider.GetRequiredService<ILoginGroupAssignmentService>()
+                    .SyncExternalGroupClaimsAsync(user, RoleClaims(TenantOwners.ToLowerInvariant()));
             }
 
             (await IsMemberAsync(TenantOwners, user)).Should().BeFalse("TenantOwners carries platform roles");
