@@ -42,22 +42,49 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase
     {
         var user = await CreateTestUserAsync(NewName("xgc"));
         var groups = await NewGroupSetAsync();
+        // RoleManager refuses this name while the seeded TenantManagement exists; a blueprint seed writes past it. The role
+        // lives in the shared test tenant, so it is removed again whatever the outcome (case-insensitive role lookups).
+        var caseVariantRole = await NewRoleBypassingValidationAsync("TENANTMANAGEMENT", NewName("PIPELINEHELPER"));
+        RtGroup? caseVariant = null;
+        try
+        {
+            caseVariant = await NewGroupAsync(caseVariantRole);
+
+            using (var scope = CreateScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<ILoginGroupAssignmentService>()
+                    .SyncExternalGroupClaimsAsync(user, RoleClaims(TenantOwners, groups.Nested, groups.NamedLikePlatform,
+                        caseVariant.GroupName!, groups.App, groups.Custom));
+            }
+
+            (await IsMemberAsync(TenantOwners, user)).Should().BeFalse("TenantOwners carries platform roles");
+            (await IsMemberAsync(groups.Nested, user)).Should()
+                .BeFalse("its nested member group carries a platform role");
+            (await IsMemberAsync(groups.NamedLikePlatform, user)).Should()
+                .BeFalse("a custom role named like a platform role is a platform role for claims");
+            (await IsMemberAsync(caseVariant.GroupName!, user)).Should()
+                .BeFalse("a custom role named like a platform role in another case is a platform role for claims");
+            (await IsMemberAsync(groups.App, user)).Should().BeTrue("app roles from blueprints keep syncing");
+            (await IsMemberAsync(groups.Custom, user)).Should().BeTrue("custom roles keep syncing");
+        }
+        finally
+        {
+            if (caseVariant != null)
+            {
+                await WithGroupStoreAsync(s => s.RemoveAsync(caseVariant.RtId));
+            }
+
+            using var scope = CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IRoleStore<RtRole>>()
+                .DeleteAsync(caseVariantRole, CancellationToken.None);
+        }
 
         using (var scope = CreateScope())
         {
-            await scope.ServiceProvider.GetRequiredService<ILoginGroupAssignmentService>()
-                .SyncExternalGroupClaimsAsync(user, RoleClaims(TenantOwners, groups.Nested, groups.NamedLikePlatform,
-                    groups.CaseVariant, groups.App, groups.Custom));
+            (await scope.ServiceProvider.GetRequiredService<IRoleStore<RtRole>>()
+                    .FindByIdAsync(caseVariantRole.RtId.ToString(), CancellationToken.None))
+                .Should().BeNull("the copy of a platform role must not outlive the test");
         }
-
-        (await IsMemberAsync(TenantOwners, user)).Should().BeFalse("TenantOwners carries platform roles");
-        (await IsMemberAsync(groups.Nested, user)).Should().BeFalse("its nested member group carries a platform role");
-        (await IsMemberAsync(groups.NamedLikePlatform, user)).Should()
-            .BeFalse("a custom role named like a platform role is a platform role for claims");
-        (await IsMemberAsync(groups.CaseVariant, user)).Should()
-            .BeFalse("a custom role named like a platform role in another case is a platform role for claims");
-        (await IsMemberAsync(groups.App, user)).Should().BeTrue("app roles from blueprints keep syncing");
-        (await IsMemberAsync(groups.Custom, user)).Should().BeTrue("custom roles keep syncing");
     }
 
     [Fact]
@@ -146,7 +173,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase
             .Be("PlatformRoleExternalClaimClassifier");
     }
 
-    private sealed record GroupSet(string Nested, string NamedLikePlatform, string CaseVariant, string App, string Custom);
+    private sealed record GroupSet(string Nested, string NamedLikePlatform, string App, string Custom);
 
     private async Task<GroupSet> NewGroupSetAsync()
     {
@@ -158,10 +185,7 @@ public class ExternalGroupClaimSyncTests : IntegrationTestBase
         var inner = await NewGroupAsync(platform);
         var nested = await NewGroupAsync();
         await WithGroupStoreAsync(s => s.AddMemberGroupAsync(nested.RtId, inner.RtId.ToString()));
-        // RoleManager refuses this name while the seeded TenantManagement exists; a blueprint seed writes past it
-        var caseVariant = await NewRoleBypassingValidationAsync("TENANTMANAGEMENT", NewName("PIPELINEHELPER"));
         return new GroupSet(nested.GroupName!, (await NewGroupAsync(namedLikePlatform)).GroupName!,
-            (await NewGroupAsync(caseVariant)).GroupName!,
             (await NewGroupAsync(app)).GroupName!, (await NewGroupAsync(custom)).GroupName!);
     }
 
