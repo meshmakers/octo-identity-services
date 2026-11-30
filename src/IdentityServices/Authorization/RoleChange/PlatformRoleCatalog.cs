@@ -17,11 +17,17 @@ public interface IPlatformRoleCatalog
     bool IsPlatformRole(RtRole role);
 
     /// <summary>
-    ///     AB#10127: <c>true</c> when <paramref name="roleName" /> is the name of a platform role (case-insensitive), whatever
-    ///     role entity carries it. Tokens carry role <b>names</b>, so a custom or app role named like a platform role grants
-    ///     what the platform role grants. Fails closed: <c>true</c> for every name when the seed could not be read.
+    ///     <c>true</c> when <paramref name="roleName" /> is the name of a platform role (case-insensitive), whatever role
+    ///     entity carries it. Tokens carry role <b>names</b>, so a custom or app role named like a platform role grants what
+    ///     the platform role grants. Fails closed: <c>true</c> for every name when the seed could not be read.
     /// </summary>
     bool IsPlatformRoleName(string roleName);
+
+    /// <summary>
+    ///     <c>false</c> when the platform role set could not be read, so every answer is the fail-closed one; a caller that
+    ///     removes something on a refusal must not do it then.
+    /// </summary>
+    bool IsSeedReadable { get; }
 }
 
 /// <summary>
@@ -56,16 +62,22 @@ internal sealed class BootstrapPlatformRoleCatalog : IPlatformRoleCatalog
 
     public bool IsPlatformRole(RtRole role)
     {
+        var roles = _roles.Value;
+        // The seed's rtId counts even when the well-known name was cleared: the entity keeps its data permissions.
+        if (roles.RtIds.Contains(role.RtId.ToString()))
+        {
+            return true;
+        }
+
         if (string.IsNullOrEmpty(role.RtWellKnownName))
         {
             return false;
         }
 
-        var roles = _roles.Value;
-        return roles.IsEmpty ||
-               roles.WellKnownNames.Contains(role.RtWellKnownName) ||
-               roles.RtIds.Contains(role.RtId.ToString());
+        return roles.IsEmpty || roles.WellKnownNames.Contains(role.RtWellKnownName);
     }
+
+    public bool IsSeedReadable => !_roles.Value.IsEmpty;
 
     public bool IsPlatformRoleName(string roleName)
     {

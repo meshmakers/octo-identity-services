@@ -6,12 +6,12 @@ using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 
 namespace Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 
-/// <summary>Why a declared role of a client is refused on the bus path (AB#10127). Stable metric and log codes.</summary>
+/// <summary>Why a declared role of a client is refused on the bus path. Stable metric and log codes.</summary>
 public static class DeclaredRoleRefusalReasons
 {
     /// <summary>
-    ///     The declared name is a platform role's name, or a role it resolves to is a platform role
-    ///     (<see cref="IPlatformRoleCatalog" />), outside the pipeline baseline.
+    ///     The declared name, or the name of a role it resolves to, is a platform role's name, or a role it resolves to is a
+    ///     platform role (<see cref="IPlatformRoleCatalog" />), outside the pipeline baseline.
     /// </summary>
     public const string PlatformRole = "platform-role";
 
@@ -25,39 +25,40 @@ public static class DeclaredRoleRefusalReasons
 /// <summary>The verdict on one declared role.</summary>
 /// <param name="Reason"><c>null</c> when <paramref name="Role" /> may be materialised, otherwise a <see cref="DeclaredRoleRefusalReasons" /> code.</param>
 /// <param name="Role">The role entity to grant when allowed.</param>
-public sealed record DeclaredRoleDecision(string? Reason, RtRole? Role)
+/// <param name="BlocksRemoval">
+///     <c>true</c> when the declaration could not be judged completely (an ambiguous name, or the platform role set could not
+///     be read): the declarative sync must not remove edges in this pass, as for an unknown role name.
+/// </param>
+public sealed record DeclaredRoleDecision(string? Reason, RtRole? Role, bool BlocksRemoval = false)
 {
     /// <summary><c>true</c> when <see cref="Role" /> may be materialised.</summary>
     public bool IsAllowed => Reason == null;
-
-    /// <summary>
-    ///     <c>true</c> when the declaration cannot be judged completely (an ambiguous name): the declarative sync must not
-    ///     remove edges in this pass, as for an unknown role name.
-    /// </summary>
-    public bool BlocksRemoval => Reason == DeclaredRoleRefusalReasons.AmbiguousName;
 }
 
 /// <summary>
-///     AB#10127: what a declaration (<c>DistClientDto.AssignedRoleNames</c>, sent over the bus by the Communication
-///     Controller for pipeline service accounts from a blueprint apply, a tenant load, a workload deploy or a user-initiated
-///     reconcile) may materialise. The bus message names no initiating principal, so the rule is the one of
-///     <see cref="IRoleChangeGuard" /> for a caller who holds <c>UserManagement</c> but no platform role (AB#8564), and it
-///     fails closed: custom roles and app roles pass; platform roles pass only for the pipeline baseline
-///     <see cref="BaselineRoleNames" />.
+///     What a declaration (<c>DistClientDto.AssignedRoleNames</c>, sent over the bus by the Communication Controller for
+///     pipeline service accounts from a blueprint apply, a tenant load, a workload deploy or a user-initiated reconcile)
+///     may materialise, and which baseline role entities the bus path grants. The bus message names no initiating
+///     principal, so the rule is the one of <see cref="IRoleChangeGuard" /> for a caller who holds <c>UserManagement</c> but
+///     no platform role, and it fails closed: custom roles and app roles pass; platform roles pass only for the pipeline
+///     baseline <see cref="BaselineRoleNames" />.
 /// </summary>
 /// <remarks>
 ///     Order of the checks:
 ///     <list type="number">
-///         <item>a declared <b>name</b> that is a platform role's name (outside the baseline) is refused, whatever role entity
-///         carries it and whichever of several same-named roles the store returns first (tokens carry role names; System.Identity
-///         has no unique index on <c>NormalizedName</c>, so a blueprint can seed a custom role named like a platform role);</item>
-///         <item>a role <b>entity</b> the name resolves to that is a platform role (<c>rtWellKnownName</c> or rtId of the
-///         Bootstrap seed, <see cref="IPlatformRoleCatalog.IsPlatformRole" />) is refused, unless it is the baseline role of
-///         that name;</item>
-///         <item>a baseline name grants the platform role of that name (or the single role without a well-known name);</item>
+///         <item>by <b>name</b>: the declared name and the <c>Name</c> and <c>NormalizedName</c> of every role it resolves to
+///         are refused when one of them is a platform role's name outside the baseline, whatever role entity carries it and
+///         whichever of several same-named roles the store returns first (tokens carry <c>Name</c>; nothing keeps
+///         <c>NormalizedName</c> equal to the upper-case <c>Name</c>, and System.Identity has no unique index on
+///         <c>NormalizedName</c>);</item>
+///         <item>by <b>entity</b>: a role the name resolves to that is a platform role (<see cref="IPlatformRoleCatalog.IsPlatformRole" />)
+///         is refused, unless it is the baseline platform role of its own name;</item>
+///         <item>a baseline name grants the baseline platform role of exactly that name when one is among the roles;</item>
 ///         <item>any other name grants its single role; several roles of that name are ambiguous: nothing is granted and
 ///         nothing is removed in this pass.</item>
 ///     </list>
+///     When the platform role set could not be read, every name outside the baseline is refused and the refusal blocks the
+///     removal of existing edges, so a broken seed takes nothing away.
 ///     Extension point: an initiator field on <c>DistClientDto</c> (octo-common-services and the controller) would allow
 ///     the guard's "the caller holds it" exception; until then there is none.
 /// </remarks>
@@ -81,12 +82,12 @@ public sealed class DeclaredRolePolicy(IPlatformRoleCatalog platformRoles)
     private static readonly Meter Meter = new(MeterName);
 
     /// <summary>
-    ///     <c>identity.service_account.declared_role.refused</c>: declared roles the bus path did not materialise, by
-    ///     <c>reason</c> (<see cref="DeclaredRoleRefusalReasons" />). Never a tenant, client id or role name.
+    ///     <c>identity.service_account.declared_role.refused</c>: declared or baseline roles the bus path did not
+    ///     materialise, by <c>reason</c> (<see cref="DeclaredRoleRefusalReasons" />). Never a tenant, client id or role name.
     /// </summary>
     internal static readonly Counter<long> Refused = Meter.CreateCounter<long>(
         "identity.service_account.declared_role.refused", "{role}",
-        "Declared client roles the identity bus path refused to materialise (AB#10127)");
+        "Declared client roles the identity bus path refused to materialise");
 
     /// <summary>
     ///     Judges a declared role: <paramref name="declaredName" /> as the declaration spells it and every role entity its
@@ -101,24 +102,27 @@ public sealed class DeclaredRolePolicy(IPlatformRoleCatalog platformRoles)
             throw new ArgumentException("At least one role is required.", nameof(matches));
         }
 
-        var isBaselineName = BaselineRoleNames.Contains(declaredName, StringComparer.OrdinalIgnoreCase);
+        var blocksRemoval = !platformRoles.IsSeedReadable;
 
-        // 1. By name, whatever entity carries it.
-        if (!isBaselineName && platformRoles.IsPlatformRoleName(declaredName))
+        // 1. By name: the declared spelling and every name a token or a lookup could use.
+        var names = matches.SelectMany(role => new[] { role.Name, role.NormalizedName }).Append(declaredName);
+        if (names.Any(name => !string.IsNullOrEmpty(name) && !IsBaselineName(name) &&
+                              platformRoles.IsPlatformRoleName(name)))
         {
-            return new DeclaredRoleDecision(DeclaredRoleRefusalReasons.PlatformRole, null);
+            return new DeclaredRoleDecision(DeclaredRoleRefusalReasons.PlatformRole, null, blocksRemoval);
         }
 
-        // 2. By entity: a platform role under this name (renamed, or a platform rtId) is never granted.
-        if (matches.Any(role => platformRoles.IsPlatformRole(role) && !IsBaselineRole(role)))
+        // 2. By entity: a platform role (renamed, or under a platform rtId) is never granted unless it is a baseline role.
+        if (matches.Any(role => platformRoles.IsPlatformRole(role) && !IsBaselinePlatformRole(role)))
         {
-            return new DeclaredRoleDecision(DeclaredRoleRefusalReasons.PlatformRole, null);
+            return new DeclaredRoleDecision(DeclaredRoleRefusalReasons.PlatformRole, null, blocksRemoval);
         }
 
-        // 3. Baseline: the platform role itself, else a single role of that name.
-        if (isBaselineName)
+        // 3. Baseline: the baseline platform role of exactly this name.
+        if (IsBaselineName(declaredName))
         {
-            var platform = matches.FirstOrDefault(role => !string.IsNullOrEmpty(role.RtWellKnownName));
+            var platform = matches.FirstOrDefault(role =>
+                IsBaselinePlatformRole(role) && string.Equals(role.Name, declaredName, StringComparison.OrdinalIgnoreCase));
             if (platform != null)
             {
                 return new DeclaredRoleDecision(null, platform);
@@ -128,21 +132,22 @@ public sealed class DeclaredRolePolicy(IPlatformRoleCatalog platformRoles)
         // 4. Every other role: exactly one.
         return matches.Count == 1
             ? new DeclaredRoleDecision(null, matches[0])
-            : new DeclaredRoleDecision(DeclaredRoleRefusalReasons.AmbiguousName, null);
+            : new DeclaredRoleDecision(DeclaredRoleRefusalReasons.AmbiguousName, null, BlocksRemoval: true);
     }
 
     /// <summary>Counts one refusal.</summary>
     internal static void RecordRefusal(string reason) =>
         Refused.Add(1, new KeyValuePair<string, object?>("reason", reason));
 
+    private static bool IsBaselineName(string name) =>
+        BaselineRoleNames.Contains(name, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
-    ///     A role named like a baseline role that is either that platform role (its <c>rtWellKnownName</c> is the same name) or
-    ///     a role without a well-known name: both only put the baseline name into the token. A role that carries a baseline
-    ///     name but another role's well-known name is not baseline.
+    ///     The baseline platform role itself: a platform role whose name and <c>rtWellKnownName</c> are the same baseline name.
     /// </summary>
-    private static bool IsBaselineRole(RtRole role) =>
+    private bool IsBaselinePlatformRole(RtRole role) =>
         role.Name != null &&
-        BaselineRoleNames.Contains(role.Name, StringComparer.OrdinalIgnoreCase) &&
-        (string.IsNullOrEmpty(role.RtWellKnownName) ||
-         string.Equals(role.Name, role.RtWellKnownName, StringComparison.OrdinalIgnoreCase));
+        IsBaselineName(role.Name) &&
+        string.Equals(role.Name, role.RtWellKnownName, StringComparison.OrdinalIgnoreCase) &&
+        platformRoles.IsPlatformRole(role);
 }

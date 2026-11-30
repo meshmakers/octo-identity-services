@@ -11,7 +11,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `FileManagement`, by name (whichever same-named role the store returns) and by entity, and every name that resolves to several roles;
   refusals are logged and counted (`identity.service_account.declared_role.refused`), and the declarative sync removes an edge to a refused
   platform role. App roles and custom roles pass unchanged. Fail-closed: the bus message names no initiating principal, so a declaring
-  principal that holds a platform role gets no exception. `IPlatformRoleCatalog` gains `IsPlatformRoleName`.
+  principal that holds a platform role gets no exception. The baseline roles a pipeline service account gets on the
+  bus path go through the same rule, so a seeded role that only shares a baseline role's lookup key is not granted.
+  `IPlatformRoleCatalog` gains `IsPlatformRoleName` and `IsSeedReadable`; `IsPlatformRole` also counts a seed rtId whose
+  well-known name was cleared.
 
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh

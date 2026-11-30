@@ -26,4 +26,6 @@ internal sealed class TestPlatformRoleCatalog(BootstrapPlatformRoleCatalog boots
     public bool IsPlatformRoleName(string roleName) =>
         bootstrap.IsPlatformRoleName(roleName) ||
         roleName.StartsWith(TestPlatformRoles.Prefix, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSeedReadable => bootstrap.IsSeedReadable;
 }
