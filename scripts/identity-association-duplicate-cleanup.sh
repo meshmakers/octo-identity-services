@@ -3,7 +3,8 @@
 #
 # Input: the output of identity-association-duplicate-check.sh (TSV: tenant, role, origin, target, count, ids, ...),
 # edited down to the groups to clean if needed. For the tenant named with --tenant it keeps, per group (origin, role,
-# target), the OLDEST document (smallest ObjectId) and deletes the others by _id. Rows of other tenants are ignored.
+# target), the OLDEST document (smallest ObjectId; with --attributes-null-equals-empty in a null-vs-{} group the oldest
+# {} copy) and deletes the others by _id. Rows of other tenants are ignored.
 #
 # Default is a dry run: it prints exactly which _ids it would keep and delete and changes nothing. --apply deletes:
 #   1. plan (read only): every group is read again from the database; the run is refused when a group no longer has
@@ -42,8 +43,9 @@ usage() {
 Usage: $SCRIPT_NAME --context <kube-context> --tenant <tenant> --input <check-output.tsv> [--apply] [options]
        $SCRIPT_NAME --self-check
 
-Keeps the oldest document of each duplicate association group of one tenant and deletes the others. Dry run unless
---apply is given.
+Keeps the oldest document of each duplicate association group of one tenant (with --attributes-null-equals-empty in
+a group that differs only in attributes null vs {}: the oldest {} copy) and deletes the others. Dry run unless --apply
+is given.
 
   --tenant <id>           The one tenant to clean. Required. Only input rows of this tenant are used.
   --input <file>          Output of identity-association-duplicate-check.sh. Required.

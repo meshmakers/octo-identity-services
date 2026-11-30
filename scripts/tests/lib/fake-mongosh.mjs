@@ -10,7 +10,8 @@
 // allowDiskUse, read preference and the absence of writes.
 // Fault injection: FAKE_AGG_ERROR=<db> (aggregate throws in that db), FAKE_VANISH=<hex> (that document disappears
 // right before the first check of its existence by _id), FAKE_APPLY_INSERT=<json doc> (inserted before an apply run),
-// FAKE_APPLY_MUTATE=<json { db, target, set }> (fields set on every copy before an apply run), FAKE_REVOKE=<hex>@<hex>
+// FAKE_APPLY_MUTATE=<json { db, target, set, id? }> (fields set on every copy, or only on the copy with _id id, before an
+// apply run), FAKE_REVOKE=<hex>@<hex>
 // (the first document is deleted right before the deleteOne of the second), FAKE_WC_TIMEOUT=1 (deleteOne applies, then throws a
 // write concern timeout), FAKE_CORRUPT_BACKUP=1
 // (EJSON.stringify returns a broken document), FAKE_PRIVS=write (connectionStatus reports a user with write rights).
@@ -51,9 +52,11 @@ if (process.env.FAKE_APPLY_INSERT && code.includes('"mode":"apply"')) {
     dirty = true;
 }
 if (process.env.FAKE_APPLY_MUTATE && code.includes('"mode":"apply"')) {
-    // { db, target, set }: sets fields on every association to that target (all copies alike, so they stay identical).
+    // { db, target, set, id? }: sets fields on every association to that target (all copies alike, so they stay
+    // identical), or with id only on that one copy.
     const m = JSON.parse(process.env.FAKE_APPLY_MUTATE);
-    data[m.db].RtAssociation.filter(d => d.targetRtId.h === m.target).forEach(d => Object.assign(d, m.set));
+    data[m.db].RtAssociation.filter(d => d.targetRtId.h === m.target && (!m.id || d._id.h === m.id))
+        .forEach(d => Object.assign(d, m.set));
     dirty = true;
 }
 

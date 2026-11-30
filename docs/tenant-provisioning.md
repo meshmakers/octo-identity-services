@@ -101,15 +101,15 @@ pod, password on stdin only, the same connection options).
    aggregation operator outside that list and any `allowDiskUse` other than `false`. Before its results it warns when the
    MongoDB user has write privileges (`connectionStatus`).
 2. `scripts/identity-association-duplicate-cleanup.sh` takes that output (edited down to the groups to clean if
-   needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group and deletes the others
-   by `_id`. Without `--apply` it is a dry run that prints which `_id`s it keeps and deletes. With `--apply` it reads
+   needed) and one `--tenant`. It keeps the **oldest** document (smallest ObjectId) of each group (with
+   `--attributes-null-equals-empty`: the oldest `{}` copy, see below) and deletes the others by `_id`. Without `--apply` it is a dry run that prints which `_id`s it keeps and deletes. With `--apply` it reads
    every group again, writes the full canonical Extended JSON of every document to delete into a new local file
    (`--backup-dir`, `assoc-dup-backup-<tenant>-<UTC>.jsonl`, mode 600, never overwritten) and reads it back, checks
    everything again, deletes, and prints a re-check (remaining documents per group, kept document present). Exit 0 =
    dry run or clean result, 3 = refused (nothing deleted), 2 = stopped or re-check not clean, 1 = error.
    `--attributes-null-equals-empty` (opt-in, off by default) also accepts a group whose copies differ in nothing but
    `attributes` being `null` in some copies and an empty object `{}` in the others (`identical` = `no:attributes` in
-   the check). Both read the same (the reader returns an empty dictionary for `null`); every write since AB#5148 stores
+   the check). Both read the same (the reader returns an empty dictionary for `null`); every write since 2026-09-08 stores
    `{}`, and `null` only breaks a later `$set attributes.<name>`. In such a group it keeps the **oldest copy with
    `attributes: {}`** (the current format) and deletes the others, including older `null` copies. The plan's `reason`
    column says which rule applied per group: `identical` or `null-equals-empty`. A non-empty `attributes`, a missing

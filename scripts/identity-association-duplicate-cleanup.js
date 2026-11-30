@@ -91,7 +91,7 @@ if (associations) {
             continue;
         }
         // Opt-in rule: copies that differ only in attributes null vs {} are the same association (the reader returns
-        // an empty dictionary for null); keep the oldest {} copy, the format every write since AB#5148 stores.
+        // an empty dictionary for null); keep the oldest {} copy, the format every write since 2026-09-08 stores.
         if (PARAMS.attrNullEqualsEmpty === true) {
             const rest = withoutIdAndAttributes(docs.slice(0, 1).pop());
             const kinds = docs.map(attributesKind);

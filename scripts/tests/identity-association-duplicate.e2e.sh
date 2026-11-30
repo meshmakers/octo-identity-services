@@ -148,7 +148,7 @@ check "check --read-primary after cleanup: primary read; only the restored A and
 run identity-association-duplicate-check clean octosystem
 check "check of the clean tenants: exit 0" test "$RC" -eq 0
 
-# --attributes-null-equals-empty on a real server (AB#9803): BSON null vs an empty embedded document.
+# --attributes-null-equals-empty on a real server: BSON null vs an empty embedded document.
 run identity-association-duplicate-check attr
 cp "$TMP/out" "$TMP/attr.tsv"
 check "attr: check reports the three groups as differing in attributes" \

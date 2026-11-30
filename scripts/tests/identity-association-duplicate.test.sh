@@ -68,7 +68,7 @@ assoc() { # assoc <id> <target> [rtState]
     printf '{"_id":{"$oid":"%s"},"associationRoleId":"%s","originCkTypeId":"System.Identity/Group","originRtId":{"$oid":"%s"},"targetCkTypeId":"System.Identity/Role","targetRtId":{"$oid":"%s"}%s}' \
         "$1" "$ROLE" "$G" "$2" "${3:+,\"rtState\":$3}"
 }
-# Tenant attr (AB#9803 --attributes-null-equals-empty): copies that differ in `attributes` (null, {}, non-empty, [] or
+# Tenant attr (--attributes-null-equals-empty): copies that differ in `attributes` (null, {}, non-empty, [] or
 # missing). E null/{}; F {}/{"a":1}; H null/{} plus rtState; I null/{}/{} (oldest {} is I2); J {}/null (the {} copy is
 # the oldest); K missing/{}; L null/[]; Z {}/{} (identical).
 E1=650000000000000000001e01; E2=660000000000000000001e02
@@ -392,7 +392,7 @@ check "abuse: code in an id -> exit 3 before kubectl" test "$RC" -eq 3 -a ! -s "
 run "$CLEANUP" --tenant acme --input "$TMP/twice.tsv" --backup-dir "$BK"
 check "abuse: a group listed twice -> exit 3 before kubectl" test "$RC" -eq 3 -a ! -s "$FAKE_LOG"
 
-# --- 4. cleanup --attributes-null-equals-empty (AB#9803) --------------------------------------------------------------
+# --- 4. cleanup --attributes-null-equals-empty -----------------------------------------------------------------------
 # Abuse cases first: without the option, and for every difference other than attributes null vs {}, nothing is deleted.
 row() { # row <target> <id>...: one input row of tenant attr, ids oldest first
     local t="$1"; shift
@@ -421,6 +421,15 @@ done
 run "$CLEANUP" --tenant attr --input "$TMP/attr-ef.tsv" --backup-dir "$BK" --apply "$OPT"
 check "abuse: a qualifying group next to a {} vs {\"a\":1} group -> whole run refused, nothing deleted" \
     bash -c '[ "$1" -eq 3 ] && ! grep -q deleteOne <<<"$2" && cmp -s "$3" "$4"' _ "$RC" "$OPS" "$TMP/fixture.json" "$FAKE_DB"
+
+# Between plan and apply the older null copy becomes {}: the apply run would keep that copy instead and delete the one
+# the plan kept. The backup holds the other document, so the run is refused.
+FAKE_APPLY_MUTATE="{\"db\":\"attr\",\"target\":\"$TE\",\"id\":\"$E1\",\"set\":{\"attributes\":{}}}" \
+    run "$CLEANUP" --tenant attr --input "$TMP/attr-e.tsv" --backup-dir "$BK" --apply "$OPT"
+check "abuse: the older null copy becomes {} between plan and apply (kept copy would change) -> exit 3, nothing deleted" \
+    bash -c '[ "$1" -eq 3 ] && grep -q "not exactly the backed-up ones" <<<"$2" && ! grep -q deleteOne <<<"$3" && [ "$(ids_in_db attr "$4")" = "$5,$6" ]' \
+    _ "$RC" "$ERR" "$OPS" "$TE" "$E1" "$E2"
+rm -f "$BK"/*
 
 run "$CLEANUP" --tenant attr --input "$TMP/attr-e.tsv" --backup-dir "$BK" "$OPT"
 check "null-equals-empty dry run: keeps the {} copy (not the older null copy), reason column names the rule, nothing deleted" \
