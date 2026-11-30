@@ -10,6 +10,22 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   effective, also not for a member client of the group (`AssociationDuplicateRevokeIntegrationTests`). The fix is in the
   engine packages (a delete removes every stored copy, unique association index): this service needs the
   octo-construction-kit-engine and engine-mongodb releases of AB#10148; no code change here.
+- AB#8967 Docs: `docs/authentication.md` names both answers to a changed OIDC tenant marker. A code or refresh token
+  whose client does not exist or does not authenticate in the marker's tenant fails with `invalid_client` (401), because
+  client authentication fails first; when the client authenticates there it fails with `invalid_grant`
+  (`invalid_request` for a `request_uri`). Both are fail-closed; the `invalid_client` case is now covered by integration
+  tests. No behaviour change.
+- AB#10127 Fix: declared client roles on the identity bus path (`DistClientDto.AssignedRoleNames`, the pipeline service accounts of the
+  communication controller from blueprint apply, tenant load, workload deploy and the user-initiated reconcile) no longer reach platform
+  roles. `DeclaredRolePolicy` refuses every platform role outside the baseline `CommunicationManagement`, `StreamDataReader` and
+  `FileManagement`, by name (whichever same-named role the store returns) and by entity; a name that resolves to several roles grants
+  nothing, unless it is a baseline name and its baseline platform role is among them (then exactly that role is granted).
+  Refusals are logged and counted (`identity.service_account.declared_role.refused`), and the declarative sync removes an edge to a refused
+  platform role, also in a pass whose declaration has an unknown or ambiguous name (judged on the edge's own target role). App roles and custom roles pass unchanged. Fail-closed: the bus message names no initiating principal, so a declaring
+  principal that holds a platform role gets no exception. The baseline roles a pipeline service account gets on the
+  bus path go through the same rule, so a seeded role that only shares a baseline role's lookup key is not granted.
+  `IPlatformRoleCatalog` gains `IsPlatformRoleName` and `IsSeedReadable`; `IsPlatformRole` also counts a seed rtId whose
+  well-known name was cleared.
 
 - AB#9854 Fix: a service-account token exchange whose gate cannot read its state (the tenant registry or a tenant
   database throws) answers `temporarily_unavailable` with HTTP 503 instead of `access_denied` with HTTP 400. The mesh
@@ -30,6 +46,15 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   (`AgentClient`), so a token the agent requested without any scope cannot take that path either; every refusal is
   audited. Details: `docs/cross-tenant-authentication.md`, "Agent token exchange".
 
+- AB#9803 New: duplicate association check and cleanup. `scripts/identity-association-duplicate-check.sh` (read-only)
+  reports every group of `RtAssociation` documents with the same origin, role and target per tenant database (all
+  associations, not only the seed): count, `_id`s oldest first with their ObjectId creation time, and whether the copies
+  are identical; one bounded aggregation per tenant (`$group`/`$match`/`$sort`/`$limit`, `allowDiskUse: false`,
+  `maxTimeMS`, secondaryPreferred), guard against deletes and output stages. `scripts/identity-association-duplicate-cleanup.sh`
+  keeps the oldest copy per group of one tenant and deletes the others by `_id`: dry run by default, `--apply` writes a
+  local backup of every document first, deletes only documents equal to their backup line, and refuses on stale input, differing copies, an unwritable or incomplete
+  backup or more than `--max-delete`, then re-checks. Shared MongoDB access in `scripts/lib/identity-mongo.sh`.
+  A revoke deleted only one of two copies, so the grant stayed. Details: `docs/tenant-provisioning.md`.
 - AB#9803 New: read-only seed check `scripts/identity-bootstrap-seed-check.sh`. Lists per tenant database whether the 41
   entities and 23 associations of System.Identity.Bootstrap 1.10.0 exist exactly once, with their CK type, and whether a
   seed client carries `provisionedByParentTenantId` of a tenant outside the tenant's ancestors - the traces concurrent
