@@ -43,8 +43,8 @@ internal static partial class HostErrorLog
     {
         var result = BearerPattern().Replace(text, "Bearer [redacted]");
         result = BasicPattern().Replace(result, "Basic [redacted]");
-        result = JwtPattern().Replace(result, "[redacted-jwt]");
-        result = AspNetCookiePattern().Replace(result, "[redacted-cookie]");
+        result = JwtPattern().Replace(result, "[redacted]");
+        result = AspNetCookiePattern().Replace(result, "[redacted]");
         result = UrlCredentialPattern().Replace(result, "$1[redacted]@");
         result = SecretAssignmentPattern().Replace(result, "$1[redacted]");
         return result;
