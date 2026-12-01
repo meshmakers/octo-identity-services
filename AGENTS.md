@@ -94,8 +94,8 @@ and octo-asset-repo-services do); `dotnet test Octo.Identity.sln -c DebugL` is t
 ## Before you commit
 
 1. `dotnet test Octo.Identity.sln -c DebugL`: all four test projects green, unit and integration (the integration
-   tests need Docker for the MongoDB Testcontainer). Without Docker say so and wait for the developer's go; never run
-   only the unit tests silently, never `--no-verify`. The rule in full follows below.
+   tests need Docker for the MongoDB Testcontainer). Before every commit and every push; the rule below has the
+   details.
 2. Touched `src/IdentityServices/ClientApp/`: `npm run lint` in that folder (`docs/angular-clientapp.md`).
 3. Update the doc in `docs/` that covers the code you changed, in the same commit.
 4. Touched `AGENTS.md` or a file in `docs/`: `Test-OctoAgentDocs -Fix` (octo-tools) reports 0 errors. It rewrites the
@@ -103,36 +103,28 @@ and octo-asset-repo-services do); `dotnet test Octo.Identity.sln -c DebugL` is t
 
 ### Pre-Commit & Pre-Push Rule (CRITICAL — NO EXCEPTIONS)
 
-**IMMER vor JEDEM `git commit` UND vor JEDEM `git push` lokal die volle Test-Suite ausführen:**
+**ALWAYS run the full test suite locally before EVERY `git commit` AND before EVERY `git push`:**
 
 ```bash
 dotnet test Octo.Identity.sln -c DebugL
 ```
 
-🔴 **`-c Release` funktioniert lokal auf `test/0.2-dev` nicht — das ist kein kaputter Branch.**
-Die Paket-Lane kommt aus der Pipeline: `azure-pipelines.yml` reicht `octoCoreLibVersion` als
-`octoCoreLibVersionOverride` ans CI-Template, und nur dort steht die 0.2-Lane. Lokal greift der
-Fallback in `Directory.Build.props` — `0.1.*` mit privatem Feed, sonst gar keiner (seit der Umstellung
-gibt es keinen Release-Fallback mehr; ohne Version bricht der Build mit `OCTO0001` ab) —, also nie
-die 0.2-Lane, und ohne konfigurierten `OctoNugetPrivateServer` sind `0.2.*`-Pakete
-ohnehin nicht erreichbar. Der Build bricht dann mit einer Wand aus `CS0246` auf Typen ab, die es nur
-in der 0.2-Lane gibt (z.B. `DataPermissionDto` aus `Communication.Contracts` im
-`DataPermissionsController`). Das sieht nach einem kaputten Merge aus, ist aber die Lane.
+🔴 **`-c Release` stops locally with `OCTO0001`, and that does not mean the branch is broken.** Without a pipeline
+version, `Directory.Build.props` stops the build; a local Release build needs an explicit version or feed, as described
+under "Build commands" above. `DebugL` resolves against `999.0.0` from `../nuget` and is the configuration that works
+locally without further setup, as in all other repositories. The CI covers the release configuration because it
+injects the version.
 
-`DebugL` löst gegen `999.0.0` aus `../nuget` auf und ist deshalb die einzige lokal funktionierende
-Konfiguration auf diesem Branch — so wie in allen anderen Repos auch. Die Release-Absicherung leistet
-die CI, die die Lane injiziert.
+- Applies to **every** commit and **every** push, including seemingly trivial changes, doc updates, renames or "just
+  adding an index".
+- Applies to unit **and** integration tests. If Testcontainers/Docker is not available locally, report that to the
+  user **explicitly** and wait for approval; do **not** silently run only the unit tests.
+- **Never** use `--no-verify`, `git commit -n` or hook skips to get around this rule.
+- **Never** rely on "the CI will catch it": the CI is the last line of defence, not the first.
+- If a test is red: fix it first, then commit. Never promise "fix in a follow-up commit".
 
-- Gilt für **jeden** Commit und **jeden** Push — auch für vermeintlich triviale Änderungen, Doc-Updates, Renames oder
-  "nur einen Index hinzufügen".
-- Gilt für Unit- **und** Integration-Tests. Wenn Testcontainers/Docker lokal nicht verfügbar sind, das **explizit** dem
-  User melden und auf Freigabe warten — **nicht** stillschweigend nur Unit-Tests laufen lassen.
-- **Niemals** `--no-verify`, `git commit -n` oder Hook-Skips verwenden, um diese Regel zu umgehen.
-- **Niemals** auf "die CI fängt es schon ab" verlassen — die CI ist die letzte, nicht die erste Verteidigungslinie.
-- Bei rotem Test: erst fixen, dann committen. Niemals "fix in einem nachfolgenden Commit" versprechen.
-
-Der Build von PR #95 ist genau wegen Verstoß gegen diese Regel fehlgeschlagen. Wenn lokale Validierung übersprungen
-wird, sind alle anderen Pre-Commit-Regeln (Lint etc.) ebenfalls hinfällig.
+The build of PR #95 failed exactly because this rule was violated. If local validation is skipped, all other
+pre-commit rules (lint etc.) are void as well.
 
 ## Rules
 
