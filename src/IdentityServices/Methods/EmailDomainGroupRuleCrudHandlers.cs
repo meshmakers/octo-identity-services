@@ -21,7 +21,7 @@ internal static class EmailDomainGroupRuleMethodErrors
     /// <summary>
     ///     Validates the parameters (both required, as the REST DTO), checks the target group (<see cref="AutoGroupAssignmentRules" />:
     ///     a rule adds users to it at their first login; it also refuses a group that does not exist), checks that no other
-    ///     rule has the pattern (AB#9904) and stores the rule (insert or replace).
+    ///     rule has the pattern and stores the rule (insert or replace).
     ///     <paramref name="storedTargetGroupRtId" /> is the target of the stored rule (<c>null</c> for a create). <c>null</c> on
     ///     success, else the failure; nothing is stored on a failure.
     /// </summary>
@@ -49,7 +49,7 @@ internal static class EmailDomainGroupRuleMethodErrors
 
         var store = call.Services.GetRequiredService<IEmailDomainGroupRuleStore>();
 
-        // AB#9904: the pattern is unique per tenant, compared as the login compares it (ignoring case). The collection has no
+        // The pattern is unique per tenant, compared as the login compares it (ignoring case). The collection has no
         // unique index (that would be a CK model change); two concurrent writes of the same new pattern can still both pass.
         var pattern = emailDomainPattern.Trim();
         if ((await store.GetAllAsync().ConfigureAwait(false)).Any(r =>

@@ -13,7 +13,7 @@ using Xunit;
 namespace Authentication.UnitTests.Google;
 
 /// <summary>
-///     AB#10232: Google's userinfo response carries <c>email_verified</c>, which the default claim actions of the Google
+///     Google's userinfo response carries <c>email_verified</c>, which the default claim actions of the Google
 ///     handler drop. The scheme creator maps it, so the login can tell a verified address from an unverified one.
 /// </summary>
 public class GoogleEmailVerifiedClaimTests

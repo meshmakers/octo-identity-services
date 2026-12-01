@@ -101,7 +101,7 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
     #region REST runs the method
 
     /// <summary>
-    ///     AB#9256: a client secret add or remove that keeps losing against concurrent writes answers 409 over REST, as before
+    ///     A client secret add or remove that keeps losing against concurrent writes answers 409 over REST, as before
     ///     the facade (#313), and nothing is written; the method answers METHOD_HANDLER_FAILED with reason concurrent-change
     ///     (no new error code on Client.AddSecret-1 / RemoveSecret-1). Once the writers stop, the same calls succeed.
     /// </summary>
@@ -560,7 +560,7 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
 
                 if (versionConflicts != null)
                 {
-                    // AB#9256: the tenant repository of the handlers refuses every version-checked replace of a client
+                    // The tenant repository of the handlers refuses every version-checked replace of a client
                     // while the switch is armed, as a concurrent writer that always wins would.
                     services.RemoveAll<IMultiTenancyResolverService>();
                     services.AddScoped<MethodTenantResolverService>();

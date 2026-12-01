@@ -37,22 +37,20 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
 ///     <para>
 ///         <b>Limit.</b> A provider write judges the rule targets that exist at that time (<see cref="CheckRuleTargetsAsync" />);
 ///         a rule written later is judged only for its own writer. A rule applies only to an e-mail the identity provider
-///         verified (AB#10232, <c>ExternalEmailVerification</c>), so a self-registering provider created before a rule
+///         verified (<c>ExternalEmailVerification</c>), so a self-registering provider created before a rule
 ///         feeds that rule's group only with addresses its identity provider reports as verified; a provider whose
 ///         identity provider its writer controls can still assert any address. Closing that needs rules bound to
 ///         providers; until then operators review self-registering providers when they add a rule.
 ///     </para>
 ///     <para>
-///         <b>Explicit mappings (AB#10233).</b> An explicit cross-tenant user mapping admits its person even through an
+///         <b>Explicit mappings.</b> An explicit cross-tenant user mapping admits its person even through an
 ///         Octo tenant provider with self-registration off, and the first login adds the new shadow user to that provider's
 ///         default group and to every matching e-mail domain rule target. The mapping writes of the tenant's own
 ///         administrators (<c>CreateMapping</c>, <c>UpdateMapping</c> and their REST facades) therefore judge those groups
 ///         like a provider write (<see cref="CheckMappingFirstLoginGroupsAsync" />). Admin provisioning
-///         (<c>ProvisionAdmin</c>, <c>ProvisionAdminWithGroups</c>, <c>ProvisionCurrentUser</c>) is not judged here: it is
-///         unguarded on purpose (<c>docs/role-guards.md</c>), its caller can put the mapping into any group of the target or
-///         give it <c>TenantManagement</c> directly, so a check of the first-login groups would refuse nothing the caller
-///         cannot grant anyway; and its target is often another tenant, whose groups the role graph and data policy of the
-///         call's tenant cannot judge.
+///         (<c>ProvisionAdmin</c>, <c>ProvisionAdminWithGroups</c>, <c>ProvisionCurrentUser</c>) judges the same groups: the
+///         provisioning service grants their effective roles, resolved in the target tenant, under the grant rule of the
+///         role change guard on every target, and for a target equal to the call's tenant the handlers also run this check.
 ///     </para>
 /// </remarks>
 internal static class AutoGroupAssignmentRules
@@ -121,7 +119,7 @@ internal static class AutoGroupAssignmentRules
 
     /// <summary>
     ///     Checks the write (create or update) of an explicit cross-tenant user mapping for a user of
-    ///     <paramref name="sourceTenantId" /> (AB#10233). The first login of the mapped person creates a shadow user and adds
+    ///     <paramref name="sourceTenantId" />. The first login of the mapped person creates a shadow user and adds
     ///     it to the default group of the enabled Octo tenant provider for that source tenant and to the target group of every
     ///     e-mail domain rule whose domain matches the e-mail the source tenant sends at that login; the mapping admits the
     ///     person even when the provider has self-registration off. A mapping is therefore a deferred member change of each of

@@ -29,7 +29,7 @@ public class LoginGroupAssignmentService(
         }
 
         // 2. Email domain rules (may not be available if the CK type is not imported in this tenant). Only a confirmed
-        // e-mail counts: an external login confirms it only when its provider verified the address (AB#10232,
+        // e-mail counts: an external login confirms it only when its provider verified the address (see
         // ExternalEmailVerification), so an unverified address never makes a user join a rule target.
         if (!string.IsNullOrEmpty(user.Email) && user.Email.Contains('@') && !user.EmailConfirmed)
         {

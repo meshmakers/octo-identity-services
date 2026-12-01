@@ -327,7 +327,7 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         var callerUser = await InsertUserAsync(NormalizedSystemTenantId, "admin");
         var caller = callerUser.UserName;
         var client = AdminClient(caller, callerUser.Id);
-        // The source user must exist in the source tenant (AB#9903).
+        // The source user must exist in the source tenant.
         var sourceUser = await InsertUserAsync(NormalizedSystemTenantId, "prov");
         var sourceUserName = sourceUser.UserName;
 

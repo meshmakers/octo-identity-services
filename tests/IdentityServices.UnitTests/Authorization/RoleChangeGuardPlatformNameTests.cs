@@ -13,7 +13,7 @@ using Xunit;
 namespace IdentityServices.UnitTests.Authorization;
 
 /// <summary>
-///     AB#10130: tokens carry role <b>names</b>, so the role change guard judges a grant by the name the subject will carry.
+///     Tokens carry role <b>names</b>, so the role change guard judges a grant by the name the subject will carry.
 ///     Abuse case: a blueprint seed adds a second role named like a platform role (here <c>SecretManagement</c>) without an
 ///     <c>rtWellKnownName</c>, or an app role with a platform role's name; a caller holding <c>UserManagement</c> but not
 ///     <c>SecretManagement</c> grants it by name, by rtId, to a client or through a group. Every path is refused, and a name
@@ -201,6 +201,54 @@ public class RoleChangeGuardPlatformNameTests
     {
         ShouldBeRefused(await _sut.EvaluateGrantOfRolesAsync(Admin(), [_lookAlike],
             TestContext.Current.CancellationToken, "admin provisioning into tenant t2"));
+    }
+
+    /// <summary>
+    ///     Resolved roles of another tenant, ambiguous name: the target holds a custom role <c>Reports</c> and an app role
+    ///     <c>Reports</c>. A caller with <c>TenantManagement</c> but neither <c>UserManagement</c> nor <c>Reports</c> grants the
+    ///     custom one; the token would carry <c>Reports</c> and the app role's rights, so it is refused with the name. The
+    ///     ambiguity is judged over the target's roles, not the call tenant's (which has no <c>Reports</c> at all).
+    /// </summary>
+    [Fact]
+    public async Task GrantOfResolvedRoles_ANameAnotherRoleOfTheirTenantCarries_IsRefused()
+    {
+        var custom = TargetRole("Reports", null);
+        var app = TargetRole("Reports", "SomeApp.Reports");
+
+        var decision = await _sut.EvaluateGrantOfRolesAsync(new RoleChangeCaller("user-1", "studio", ["TenantManagement"]),
+            [custom], TestContext.Current.CancellationToken, "admin provisioning into tenant t2",
+            [custom, app, TargetRole(SecretManagement, SecretManagement)]);
+
+        decision.IsAllowed.Should().BeFalse("the token carries the name, which grants what the app role grants");
+        decision.Reason.Should().Be(RoleChangeReasons.RoleNotHeld);
+        decision.RoleNames.Should().Equal("Reports");
+    }
+
+    /// <summary>
+    ///     Regression: custom roles of the target are free for the same caller when no other role of the target carries their
+    ///     names; an app role of another name beside them changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task GrantOfResolvedRoles_UniqueCustomRolesOfTheirTenant_StayFree()
+    {
+        var custom = TargetRole("Reports", null);
+        var other = TargetRole(Custom, null);
+
+        var decision = await _sut.EvaluateGrantOfRolesAsync(new RoleChangeCaller("user-1", "studio", ["TenantManagement"]),
+            [custom, other], TestContext.Current.CancellationToken, "admin provisioning into tenant t2",
+            [custom, other, TargetRole("Dashboards", "SomeApp.Dashboards")]);
+
+        decision.IsAllowed.Should().BeTrue(decision.Reason);
+    }
+
+    /// <summary>A role of another tenant than the call's: never added to the call tenant's role list.</summary>
+    private static RtRole TargetRole(string name, string? wellKnownName)
+    {
+        var role = new RtRoleBuilder().WithName(name).Build();
+        role.RtId = OctoObjectId.GenerateNewId();
+        role.NormalizedName = name.ToUpperInvariant();
+        role.RtWellKnownName = wellKnownName;
+        return role;
     }
 
     [Fact]

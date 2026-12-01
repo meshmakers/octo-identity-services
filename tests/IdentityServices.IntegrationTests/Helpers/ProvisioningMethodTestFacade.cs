@@ -55,8 +55,8 @@ internal sealed class ProvisioningMethodTestFacade : IIdentityMethodFacade
             roleChangeGuard = Substitute.For<IRoleChangeGuard>();
             roleChangeGuard.EvaluateAsync(default!, default(RoleGraphChange)!, default)
                 .ReturnsForAnyArgs(RoleChangeDecision.Allowed);
-            // AB#10248: the grant rule of provisioning is tested on the real host (AdminProvisioningRestMethodFacadeTests B1-B7).
-            roleChangeGuard.EvaluateGrantOfRolesAsync(default!, default!, default, default)
+            // The grant rule of provisioning is tested on the real host (AdminProvisioningRestMethodFacadeTests B1-B7).
+            roleChangeGuard.EvaluateGrantOfRolesAsync(default!, default!, default, default, default)
                 .ReturnsForAnyArgs(RoleChangeDecision.Allowed);
         }
 

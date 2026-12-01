@@ -273,7 +273,7 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
         var resolver = new FixedTenantResolver(childRepo);
         var store = new ExternalTenantUserMappingStore(resolver);
 
-        // The source user exists in the source tenant: admin provisioning refuses an unknown one (AB#9903).
+        // The source user exists in the source tenant: admin provisioning refuses an unknown one.
         var login = new CrossTenantAuthResult
         {
             SourceTenantId = systemContext.TenantId,
@@ -335,7 +335,7 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..20];
 
-    /// <summary>A user of the source (system) tenant; admin provisioning only maps users the source tenant has (AB#9903).</summary>
+    /// <summary>A user of the source (system) tenant; admin provisioning only maps users the source tenant has.</summary>
     private static async Task<OctoObjectId> InsertSourceUserAsync(ISystemContext systemContext)
     {
         var repo = systemContext.GetSystemTenantRepositoryAsAdmin();

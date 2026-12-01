@@ -32,7 +32,17 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `UserManagement` could give a mapping `TenantOwners` or make itself owner of a child tenant.
   **Behaviour change:** a role id the target tenant does not know is now refused with `METHOD_VALIDATION_FAILED` on
   `roleIds` (REST 400) instead of being stored. Callers that held only `TenantManagement` and `UserManagement` need every
-  built-in role they grant (a `TenantOwners` member has them).
+  built-in role they grant (a `TenantOwners` member has them). The groups the provisioned person's first login joins in
+  the target (the default group of each enabled Octo tenant provider for the source tenant, every e-mail domain rule
+  target) count as granted too: their effective roles, resolved in the target, are judged the same way on all three
+  methods and every target, and when the target is the call's own tenant the mapping check of `CreateMapping` (write data
+  permission and the role change guard per group) runs as well. Before, a `UserManagement`-only administrator refused by
+  `CreateMapping` could provision the same person into its own tenant and let the first login join such a group.
+- AB#10255 Fix (security): cross-tenant admin provisioning refuses a granted role whose name another role of the target
+  tenant carries (`role-not-held` with the name, REST 403), as the other grant paths do. Before, a caller with
+  `TenantManagement` but without `UserManagement` could map a custom role named like an app role of the target, and the
+  token carried the app role's name. `IRoleChangeGuard.EvaluateGrantOfRolesAsync` takes the role list of the roles' own
+  tenant for this check. **Behaviour change:** `ProvisionCurrentUser` into a tenant with two roles of one name is refused.
 - AB#10233 Fix (security): creating or updating an explicit cross-tenant user mapping (`ExternalTenantUserMapping.CreateMapping`
   / `UpdateMapping` and the REST facades `POST` / `PUT externalTenantUserMappings`) also needs what adding a member to every
   group the mapped person's first login joins needs: the default group of each enabled Octo tenant provider for the
@@ -41,7 +51,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   or `data-permission`), REST 403, nothing stored. Before, a mapping admitted its person through a provider with
   self-registration off into those groups without judging the writer. Behaviour change: an administrator who lacks a
   built-in role of a rule target or such a default group can no longer create or edit mappings in that tenant. Admin
-  provisioning (`ProvisionAdmin*`, `ProvisionCurrentUser`) is unchanged here (`docs/role-guards.md`). Details:
+  provisioning (`ProvisionAdmin*`, `ProvisionCurrentUser`) judges the same groups (AB#10248 entry). Details:
   `docs/identity-methods.md`, "Automatic group assignments".
 - AB#9256 Fix: a REST client secret add or remove (`POST system/v1/apiSecrets/client/{clientId}`, `.../delete` and the legacy
   `DELETE`) that keeps losing against concurrent writes answers `409` again, as before the method facade (#313), instead of

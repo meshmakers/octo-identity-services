@@ -8,7 +8,7 @@ using Xunit;
 namespace IdentityServerPersistence.UnitTests.Services.Login;
 
 /// <summary>
-///     AB#10232: when does an external login count as a verified e-mail? Fail closed: only an explicit verification of the
+///     When does an external login count as a verified e-mail? Fail closed: only an explicit verification of the
 ///     address the login stores, or an administrator-managed directory (LDAP / Active Directory).
 /// </summary>
 public class ExternalEmailVerificationTests

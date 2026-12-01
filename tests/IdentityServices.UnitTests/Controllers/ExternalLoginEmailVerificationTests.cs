@@ -28,7 +28,7 @@ using Xunit;
 namespace IdentityServices.UnitTests.Controllers;
 
 /// <summary>
-///     AB#10232: the user an external login creates stores <c>EmailConfirmed</c> from the provider's verification
+///     The user an external login creates stores <c>EmailConfirmed</c> from the provider's verification
 ///     (<c>email_verified</c>, Entra ID <c>xms_edov</c>, LDAP by configuration), never from the presence of an e-mail, and
 ///     e-mail domain group rules read it (<c>LoginGroupAssignmentService</c>). These tests run the real login paths
 ///     (<c>ExternalLoginCallback</c>, <c>LdapLogin</c>) and read the user handed to <c>UserManager.CreateAsync</c>.

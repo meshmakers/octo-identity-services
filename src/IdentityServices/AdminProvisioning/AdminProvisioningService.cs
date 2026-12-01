@@ -50,16 +50,16 @@ internal enum AdminProvisioningStatus
     /// <summary>The target tenant has no mapping with the id.</summary>
     MappingNotFound,
 
-    /// <summary>The source tenant has no user with the source user id (AB#9903); nothing was written.</summary>
+    /// <summary>The source tenant has no user with the source user id; nothing was written.</summary>
     SourceUserNotFound,
 
     /// <summary>
-    ///     AB#10248: the call would grant in the target tenant a built-in role the caller does not hold (the grant rule of the
+    ///     The call would grant in the target tenant a built-in role the caller does not hold (the grant rule of the
     ///     role change guard, <see cref="AdminProvisioningOutcome.Decision" />); nothing was written.
     /// </summary>
     GrantRefused,
 
-    /// <summary>AB#10248: a role id names no role of the target tenant (fail closed); nothing was written.</summary>
+    /// <summary>A role id names no role of the target tenant (fail closed); nothing was written.</summary>
     RoleIdUnknown
 }
 
@@ -94,9 +94,9 @@ internal sealed record AdminProvisioningOutcome(
 /// </summary>
 /// <remarks>
 ///     <para>
-///     AB#10248, the grant rule: before any write, every role a call grants in the target tenant is resolved <b>in the
+///     The grant rule: before any write, every role a call grants in the target tenant is resolved <b>in the
 ///     target tenant</b> and judged with <see cref="IRoleChangeGuard.EvaluateGrantOfRolesAsync" />, so the caller may grant
-///     only the built-in roles it holds (app roles: AB#8564). Granted are the mapped role ids (<c>ProvisionAdmin</c>), every
+///     only the built-in roles it holds (app roles follow the app role rule of the guard). Granted are the mapped role ids (<c>ProvisionAdmin</c>), every
 ///     role of <c>TenantOwners</c> when they contain <c>TenantManagement</c>, the effective roles (own and nested groups)
 ///     of every chosen group (<c>ProvisionAdminWithGroups</c>) and every role <c>ProvisionCurrentUser</c> gives on create
 ///     or repair. A role id the target does not know is refused (<see cref="AdminProvisioningStatus.RoleIdUnknown" />,
@@ -104,10 +104,13 @@ internal sealed record AdminProvisioningOutcome(
 ///     the grant rule already limits every call to the roles the caller holds.
 ///     </para>
 ///     <para>
-///     The groups the mapped person's first login joins (provider default group, e-mail domain rule targets; AB#10233
-///     judges them for <c>CreateMapping</c> / <c>UpdateMapping</c>) are not judged here: the target is usually another
-///     tenant, whose groups the role graph and data policy of the call's tenant cannot judge. Pinned by
-///     <c>AdminProvisioningRestMethodFacadeTests.AdminProvisioning_IsNotJudgedForFirstLoginGroups</c>.
+///     The groups the mapped person's first login joins are granted too: the default group of every enabled Octo tenant
+///     provider of the target for the source tenant and the target group of every e-mail domain rule of the target
+///     (<see cref="FirstLoginGroupIdsAsync" />). Their effective roles, resolved in the target like the chosen groups, are
+///     judged with the same grant rule on all three methods and every target. When the target is the call's own tenant
+///     the method handlers additionally run the mapping check of <c>CreateMapping</c> (write data permission and the role
+///     change guard per group); for another target the call's data policy cannot judge the target's groups, so only the
+///     grant rule applies there.
 ///     </para>
 /// </remarks>
 internal sealed class AdminProvisioningService(
@@ -155,7 +158,7 @@ internal sealed class AdminProvisioningService(
     }
 
     /// <summary>
-    /// Whether the source tenant has a user with <paramref name="sourceUserId" /> (AB#9903): a mapping for a user the
+    /// Whether the source tenant has a user with <paramref name="sourceUserId" />: a mapping for a user the
     /// source tenant does not have grants nobody access and only leaves a dead row. A source tenant without a repository
     /// or an id that is no object id has no such user.
     /// </summary>
@@ -223,7 +226,7 @@ internal sealed class AdminProvisioningService(
         using var session = await tenantRepository.GetSessionAsync();
         session.StartTransaction();
 
-        // AB#10248: resolve every granted role in the target and judge the grant before the first write.
+        // Resolve every granted role in the target and judge the grant before the first write.
         var mappedRoles = await ResolveRoleIdsAsync(tenantRepository, session, roleIds ?? []);
         if (mappedRoles == null)
         {
@@ -245,7 +248,10 @@ internal sealed class AdminProvisioningService(
             granted.AddRange(await EffectiveGroupRolesAsync(tenantRepository, session, [tenantOwnersGroup.RtId]));
         }
 
-        if (await JudgeGrantAsync(caller, granted, targetTenantId, cancellationToken) is { } refusal)
+        granted.AddRange(await FirstLoginGroupRolesAsync(tenantRepository, session, sourceTenantId));
+
+        if (await JudgeGrantAsync(tenantRepository, session, caller, granted, targetTenantId, cancellationToken) is
+            { } refusal)
         {
             await session.CommitTransactionAsync();
             return refusal;
@@ -328,10 +334,12 @@ internal sealed class AdminProvisioningService(
             }
         }
 
-        // AB#10248: the effective roles of every chosen group, own and nested, resolved in the target, are judged before
+        // The effective roles of every chosen group, own and nested, resolved in the target, are judged before
         // the first write.
         var granted = await EffectiveGroupRolesAsync(tenantRepository, session, groups.Select(g => g.RtId));
-        if (await JudgeGrantAsync(caller, granted, targetTenantId, cancellationToken) is { } refusal)
+        granted.AddRange(await FirstLoginGroupRolesAsync(tenantRepository, session, sourceTenantId));
+        if (await JudgeGrantAsync(tenantRepository, session, caller, granted, targetTenantId, cancellationToken) is
+            { } refusal)
         {
             await session.CommitTransactionAsync();
             return refusal;
@@ -590,7 +598,7 @@ internal sealed class AdminProvisioningService(
         var provisionedRoles = roleResult.Items.Where(r => !IsNeverProvisionedRole(r)).ToList();
         var roleIds = provisionedRoles.Select(r => r.RtId.ToString()).ToList();
 
-        // AB#10248: what a create or a repair grants - every provisioned role and every role of TenantOwners - is judged
+        // What a create or a repair grants - every provisioned role and every role of TenantOwners - is judged
         // before the first write. A confirmed mapping grants nothing and is not judged.
         var grant = new Func<Task<AdminProvisioningOutcome?>>(async () =>
         {
@@ -600,7 +608,9 @@ internal sealed class AdminProvisioningService(
                 granted.AddRange(await EffectiveGroupRolesAsync(tenantRepository, session, [owners.RtId]));
             }
 
-            return await JudgeGrantAsync(caller, granted, tenantRepository.TenantId, cancellationToken);
+            granted.AddRange(await FirstLoginGroupRolesAsync(tenantRepository, session, tenantId));
+            return await JudgeGrantAsync(tenantRepository, session, caller, granted, tenantRepository.TenantId,
+                cancellationToken);
         });
 
         if (existingMapping != null)
@@ -710,7 +720,7 @@ internal sealed class AdminProvisioningService(
             return new AdminProvisioningOutcome(AdminProvisioningStatus.AlreadyProvisioned, mapping, groupNames);
         }
 
-        // AB#10248: a repair that fills roles grants them; a name correction alone grants nothing.
+        // A repair that fills roles grants them; a name correction alone grants nothing.
         if (!grantsRole && await judgeGrant() is { } refusal)
         {
             await session.CommitTransactionAsync();
@@ -759,7 +769,7 @@ internal sealed class AdminProvisioningService(
         string.Equals(role.Name, CommonConstants.TenantManagementRole, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    ///     AB#10248: the roles of the target tenant the ids name, or <c>null</c> when one id is no object id or names no role
+    ///     The roles of the target tenant the ids name, or <c>null</c> when one id is no object id or names no role
     ///     there (fail closed: seeded role ids are fixed, so an id unknown today could grant a role tomorrow).
     /// </summary>
     private static async Task<List<RtRole>?> ResolveRoleIdsAsync(ITenantRepository tenantRepository,
@@ -786,7 +796,7 @@ internal sealed class AdminProvisioningService(
     }
 
     /// <summary>
-    ///     AB#10248: the roles a member of the groups receives in the target tenant - the roles of each group and of every
+    ///     The roles a member of the groups receives in the target tenant - the roles of each group and of every
     ///     nested (child) group, depth 10, cycle-safe, the walk of <c>GroupRoleResolver</c>. Role edges that name no role
     ///     are left out.
     /// </summary>
@@ -829,14 +839,62 @@ internal sealed class AdminProvisioningService(
     }
 
     /// <summary>
-    ///     AB#10248: judges the roles a call grants in the target tenant with the grant rule of the role change guard;
-    ///     <c>null</c> when allowed, else the <see cref="AdminProvisioningStatus.GrantRefused" /> outcome.
+    ///     The groups the first login of a person of <paramref name="sourceTenantId" /> joins in the target: the default group
+    ///     of every enabled Octo tenant provider for that source tenant and the target group of every e-mail domain rule, as
+    ///     in <c>AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync</c>. Fail closed: every rule target counts, not
+    ///     only those matching the person's e-mail today, because the login reads the e-mail the source tenant sends then.
     /// </summary>
-    private async Task<AdminProvisioningOutcome?> JudgeGrantAsync(RoleChangeCaller caller, IEnumerable<RtRole> granted,
-        string targetTenantId, CancellationToken cancellationToken)
+    private static async Task<List<OctoObjectId>> FirstLoginGroupIdsAsync(ITenantRepository tenantRepository,
+        IOctoSession session, string sourceTenantId)
     {
-        var decision = await roleChangeGuard.EvaluateGrantOfRolesAsync(caller,
-            granted.DistinctBy(r => r.RtId).ToList(), cancellationToken, $"admin provisioning into tenant {targetTenantId}");
+        var source = sourceTenantId.Trim();
+        var ids = new List<OctoObjectId>();
+        var providers = await tenantRepository
+            .GetRtEntitiesByTypeAsync<RtOctoTenantIdentityProvider>(session, RtEntityQueryOptions.Create());
+        foreach (var provider in providers.Items.Where(p =>
+                     p.IsEnabled && string.Equals(p.ParentTenantId?.Trim(), source, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (OctoObjectId.TryParse(provider.DefaultGroupRtId?.Trim() ?? string.Empty, out var groupId))
+            {
+                ids.Add(groupId);
+            }
+        }
+
+        var rules = await tenantRepository
+            .GetRtEntitiesByTypeAsync<RtEmailDomainGroupRule>(session, RtEntityQueryOptions.Create());
+        foreach (var rule in rules.Items)
+        {
+            if (OctoObjectId.TryParse(rule.TargetGroupRtId?.Trim() ?? string.Empty, out var groupId))
+            {
+                ids.Add(groupId);
+            }
+        }
+
+        return ids.Distinct().ToList();
+    }
+
+    /// <summary>The effective roles (own and nested groups) of the first-login groups, resolved in the target.</summary>
+    private static async Task<List<RtRole>> FirstLoginGroupRolesAsync(ITenantRepository tenantRepository,
+        IOctoSession session, string sourceTenantId) =>
+        await EffectiveGroupRolesAsync(tenantRepository, session,
+            await FirstLoginGroupIdsAsync(tenantRepository, session, sourceTenantId));
+
+    /// <summary>
+    ///     Judges the roles a call grants in the target tenant with the grant rule of the role change guard, including its
+    ///     ambiguity check over every role of the target (a granted role whose name another role of the target carries is
+    ///     refused, because the token carries only the name); <c>null</c> when allowed, else the
+    ///     <see cref="AdminProvisioningStatus.GrantRefused" /> outcome.
+    /// </summary>
+    private async Task<AdminProvisioningOutcome?> JudgeGrantAsync(ITenantRepository tenantRepository, IOctoSession session,
+        RoleChangeCaller caller, IEnumerable<RtRole> granted, string targetTenantId, CancellationToken cancellationToken)
+    {
+        var grantedRoles = granted.DistinctBy(r => r.RtId).ToList();
+        IReadOnlyCollection<RtRole> targetRoles = grantedRoles.Count == 0
+            ? []
+            : (await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, RtEntityQueryOptions.Create())).Items
+            .ToList();
+        var decision = await roleChangeGuard.EvaluateGrantOfRolesAsync(caller, grantedRoles, cancellationToken,
+            $"admin provisioning into tenant {targetTenantId}", targetRoles);
         if (decision.IsAllowed)
         {
             return null;

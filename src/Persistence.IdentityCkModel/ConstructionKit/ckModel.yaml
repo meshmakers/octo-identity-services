@@ -1,6 +1,6 @@
 "$schema": "https://schemas.meshmakers.cloud/construction-kit-meta.schema.json"
-# 3.9.1 (AB#9360) corrects the description of the parameter allowSelfRegistration of IdentityProvider.UpdateIdentityProvider-1:
-# an omitted value keeps the stored one (behaviour since 3.8.0, AB#9042); the create still defaults it to true. Description
+# 3.9.1 corrects the description of the parameter allowSelfRegistration of IdentityProvider.UpdateIdentityProvider-1:
+# an omitted value keeps the stored one (behaviour since 3.8.0); the create still defaults it to true. Description
 # only (row M14): Patch, nothing to acknowledge, no behaviour or data change. Service-managed: ships with the identity
 # release, no catalog import, no FixAll.
 #

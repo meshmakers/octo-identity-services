@@ -171,7 +171,7 @@ public interface IRoleChangeGuard
     ///     Checks only that the caller may grant <paramref name="addedRoleNames" />: every built-in role (a role with an
     ///     <c>rtWellKnownName</c>) must be one the caller holds; custom roles are free. AB#8564: a caller holding
     ///     <c>UserManagement</c> may also grant app roles it does not hold; only platform roles (seeded by
-    ///     <c>System.Identity.Bootstrap</c>) must be held. AB#10130: a role that carries a platform role's name counts as a
+    ///     <c>System.Identity.Bootstrap</c>) must be held. A role that carries a platform role's name counts as a
     ///     platform role whatever its <c>rtWellKnownName</c>, and a name that more than one role of the tenant carries is
     ///     refused (<c>role-not-held</c> with that name). <paramref name="target" /> names what is changed, e.g.
     ///     <c>client my-client</c>, for the info log of such a grant.
@@ -181,13 +181,17 @@ public interface IRoleChangeGuard
 
     /// <summary>
     ///     The grant rule of <see cref="EvaluateGrantAsync" /> for role entities the caller already resolved, e.g. in
-    ///     another tenant than the call's (AB#10248, cross-tenant admin provisioning): the roles are judged as given, by their
+    ///     another tenant than the call's (cross-tenant admin provisioning): the roles are judged as given, by their
     ///     <c>rtWellKnownName</c> and the platform role catalog, and never looked up again in the call's tenant, so a role
-    ///     the call's tenant does not know is still judged. AB#10130: the name rule applies (a role named like a platform role
-    ///     must be held); the ambiguity check does not, because the call's tenant is not the roles' tenant.
+    ///     the call's tenant does not know is still judged. The name rule applies (a role named like a platform role
+    ///     must be held). The ambiguity check runs over <paramref name="rolesOfTheirTenant" />, every role of the tenant the
+    ///     roles belong to (never the call's tenant, which is not the roles' tenant): a role whose name another role there
+    ///     carries is refused (<c>role-not-held</c> with that name), because the token carries only the name. Without
+    ///     <paramref name="rolesOfTheirTenant" /> no ambiguity check runs.
     /// </summary>
     Task<RoleChangeDecision> EvaluateGrantOfRolesAsync(RoleChangeCaller caller, IEnumerable<RtRole> addedRoles,
-        CancellationToken cancellationToken = default, string? target = null);
+        CancellationToken cancellationToken = default, string? target = null,
+        IReadOnlyCollection<RtRole>? rolesOfTheirTenant = null);
 
     /// <summary>
     ///     Checks a change of the direct roles of a client (AB#8569), in the order of the user path: self-grant (a
@@ -267,10 +271,14 @@ internal sealed class RoleChangeGuard(
     }
 
     public Task<RoleChangeDecision> EvaluateGrantOfRolesAsync(RoleChangeCaller caller, IEnumerable<RtRole> addedRoles,
-        CancellationToken cancellationToken = default, string? target = null)
+        CancellationToken cancellationToken = default, string? target = null,
+        IReadOnlyCollection<RtRole>? rolesOfTheirTenant = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var decision = JudgeGrant(caller, addedRoles.Select(r => (r, r.Name ?? r.RtWellKnownName ?? r.RtId.ToString())));
+        var roles = addedRoles.ToList();
+        var decision = rolesOfTheirTenant != null && AmbiguousNames(roles, rolesOfTheirTenant) is { Count: > 0 } ambiguous
+            ? RefuseAmbiguous(ambiguous)
+            : JudgeGrant(caller, roles.Select(r => (r, r.Name ?? r.RtWellKnownName ?? r.RtId.ToString())));
         return Task.FromResult(decision.IsAllowed ? LogAppRoleGrant(caller, decision, target ?? "unspecified") : decision);
     }
 
@@ -302,7 +310,7 @@ internal sealed class RoleChangeGuard(
         foreach (var name in addedRoleNames)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // AB#10130: every role of the name is read, so the guard never judges whichever one the store returns first.
+            // Every role of the name is read, so the guard never judges whichever one the store returns first.
             IReadOnlyList<RtRole> matches = tenantRoles != null
                 ? tenantRoles.Where(r => CarriesName(r, name)).ToList()
                 : await roleManager.FindByNameAsync(name).ConfigureAwait(false) is { } found ? [found] : [];
@@ -321,28 +329,31 @@ internal sealed class RoleChangeGuard(
     }
 
     /// <summary>
-    ///     AB#10130: the grant rule over role entities resolved by rtId (group roles, membership, mappings): each role is
+    ///     The grant rule over role entities resolved by rtId (group roles, membership, mappings): each role is
     ///     judged as it is, and refused when another role of the tenant carries its name, because the token carries only the
     ///     name and the subject would hold whatever that name grants.
     /// </summary>
     private RoleChangeDecision JudgeGrantOfTenantRoles(RoleChangeCaller caller, IReadOnlyCollection<RtRole> roles)
     {
         var tenantRoles = TenantRoles();
-        if (tenantRoles != null)
+        if (tenantRoles != null && AmbiguousNames(roles, tenantRoles) is { Count: > 0 } ambiguous)
         {
-            var ambiguous = roles
-                .Where(role => role.Name != null &&
-                               tenantRoles.Any(other => other.RtId != role.RtId && CarriesName(other, role.Name)))
-                .Select(role => role.Name!)
-                .ToList();
-            if (ambiguous.Count > 0)
-            {
-                return RefuseAmbiguous(ambiguous);
-            }
+            return RefuseAmbiguous(ambiguous);
         }
 
         return JudgeGrant(caller, roles.Select(r => (r, r.Name ?? r.RtWellKnownName ?? r.RtId.ToString())));
     }
+
+    /// <summary>
+    ///     The names of the <paramref name="roles" /> that another role of <paramref name="tenantRoles" /> (the roles' own
+    ///     tenant) carries as well.
+    /// </summary>
+    private static List<string> AmbiguousNames(IEnumerable<RtRole> roles, IReadOnlyCollection<RtRole> tenantRoles) =>
+        roles
+            .Where(role => role.Name != null &&
+                           tenantRoles.Any(other => other.RtId != role.RtId && CarriesName(other, role.Name)))
+            .Select(role => role.Name!)
+            .ToList();
 
     /// <summary>
     ///     Every role of the tenant, when the role store can list them (the production store can); <c>null</c> otherwise, and
@@ -356,19 +367,19 @@ internal sealed class RoleChangeGuard(
         string.Equals(role.Name, name, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(role.NormalizedName, name, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>AB#10130: a role name more than one role of the tenant carries is refused, with the names.</summary>
+    /// <summary>A role name more than one role of the tenant carries is refused, with the names.</summary>
     private static RoleChangeDecision RefuseAmbiguous(IEnumerable<string> names) =>
         new(RoleChangeReasons.RoleNotHeld,
             names.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList());
 
     /// <summary>
     ///     The grant rule over resolved roles (<paramref name="roles" />: the role and the name to fall back on when it has
-    ///     none): a held role is free; a role that carries a platform role's name (AB#10130) or is a platform role must be
+    ///     none): a held role is free; a role that carries a platform role's name or is a platform role must be
     ///     held; a custom role (no <c>rtWellKnownName</c>) is free; an app role is free for a holder of
-    ///     <c>UserManagement</c> (AB#8564); every other built-in role is refused.
+    ///     <c>UserManagement</c>; every other built-in role is refused.
     /// </summary>
     /// <remarks>
-    ///     AB#10130: tokens carry role names, so a custom or app role named like a platform role (for example a blueprint
+    ///     Tokens carry role names, so a custom or app role named like a platform role (for example a blueprint
     ///     seed that adds a second <c>UserManagement</c> without an <c>rtWellKnownName</c>) grants what the platform role
     ///     grants and is judged as one. With an unreadable platform role seed every name counts as a platform name (fail
     ///     closed), so then every role the caller does not hold is refused.
@@ -496,7 +507,7 @@ internal sealed class RoleChangeGuard(
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            // AB#10130: judged by rtId, never by a name lookup that may return another role of the same name.
+            // Judged by rtId, never by a name lookup that may return another role of the same name.
             var grant = JudgeGrantOfTenantRoles(caller, grantedRoles);
             if (!grant.IsAllowed)
             {

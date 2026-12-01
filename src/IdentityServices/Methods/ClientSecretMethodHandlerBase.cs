@@ -35,7 +35,7 @@ internal static class ClientSecretMethodErrors
     public const string ConcurrentChange = "CONCURRENT_CHANGE";
 
     /// <summary>
-    ///     AB#9256: the <c>reason</c> of the <c>METHOD_HANDLER_FAILED</c> answer of <c>Client.AddSecret-1</c> /
+    ///     The <c>reason</c> of the <c>METHOD_HANDLER_FAILED</c> answer of <c>Client.AddSecret-1</c> /
     ///     <c>Client.RemoveSecret-1</c> when the write kept losing against concurrent writers; the REST facade answers it
     ///     with <c>409</c>, as before the facade (octo-identity-services#313).
     /// </summary>
@@ -218,7 +218,7 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
     ///     removed, and two concurrent adds both keep their secret. <paramref name="mutate" /> returns a failure to answer
     ///     without writing, or <c>null</c> to write. After <see cref="MaxConcurrencyAttempts" /> lost writes the call answers
     ///     <paramref name="concurrentChangeCode" /> when the method declares one, else <c>METHOD_HANDLER_FAILED</c> with
-    ///     <c>reason</c> = <see cref="ClientSecretMethodErrors.ConcurrentChangeReason" /> (AB#9256: a platform code and a
+    ///     <c>reason</c> = <see cref="ClientSecretMethodErrors.ConcurrentChangeReason" /> (a platform code and a
     ///     parameter, no new error code). After the commit <see cref="AfterCommitAsync" /> runs (best effort).
     /// </summary>
     protected async Task<CkMethodFailure?> MutateOwnerAsync(OctoObjectId ownerRtId,

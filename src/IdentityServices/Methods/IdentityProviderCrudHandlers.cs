@@ -311,7 +311,7 @@ internal static class IdentityProviderMethodSupport
             return new CkMethodFailure(IdentityProviderMethodErrors.ParentTenantNotAncestor);
         }
 
-        // AB#9904: the provider name is unique per tenant (ignoring case), over every provider type, enabled or not. The
+        // The provider name is unique per tenant (ignoring case), over every provider type, enabled or not. The
         // collection has no unique index (that would be a CK model change); two concurrent writes of the same new name can
         // still both pass.
         var name = configuration.Name!.Trim();

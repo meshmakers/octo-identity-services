@@ -543,7 +543,7 @@ public class ApiSecretsController : ControllerBase
                     ValidationMessage(error.Parameters.GetValueOrDefault("field")));
                 return BadRequest(ModelState);
             })
-            // AB#9256: Client.AddSecret / RemoveSecret carry the lost concurrent write as METHOD_HANDLER_FAILED + reason (no
+            // Client.AddSecret / RemoveSecret carry the lost concurrent write as METHOD_HANDLER_FAILED + reason (no
             // declared CONCURRENT_CHANGE on them); REST answers it with 409 as before the facade.
             .MapError(CkMethodErrorCodes.MethodHandlerFailed, error =>
                 error.Parameters.GetValueOrDefault(CkMethodErrorParameters.Reason) ==

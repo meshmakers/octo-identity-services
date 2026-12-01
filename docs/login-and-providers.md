@@ -76,7 +76,7 @@ Additionally, **`EmailDomainGroupRule`** entities map email domain patterns to g
 - **`EmailDomainPattern`**: Domain to match (e.g., "meshmakers.com"), case-insensitive
 - **`TargetGroupRtId`**: Group to add matching users to
 - Unique index on `EmailDomainPattern`
-- **Only a verified e-mail counts (AB#10232).** A rule applies to a new user only when `EmailConfirmed` is set, and an
+- **Only a verified e-mail counts.** A rule applies to a new user only when `EmailConfirmed` is set, and an
   external login sets it only when the identity provider verified the address (`ExternalEmailVerification`,
   `IdentityServerPersistence/Services/Login/`):
   - OAuth / OpenID Connect: the e-mail comes from the `email` claim and the provider sends `email_verified` = `true`.
@@ -88,8 +88,8 @@ Additionally, **`EmailDomainGroupRule`** entities map email domain patterns to g
   - Facebook and Microsoft personal accounts send no verification: their users join no rule target.
   - LDAP / Active Directory: verified by configuration, the directory is managed by the administrators who configured
     the provider.
-  - Cross-tenant (Octo tenant provider) shadow users keep the e-mail of their home tenant as confirmed (AB#10233 judges
-    the mapping writes instead).
+  - Cross-tenant (Octo tenant provider) shadow users keep the e-mail of their home tenant as confirmed (the mapping
+    writes are judged instead).
 
   `EmailConfirmed` is stored from the same verdict (before, an e-mail was confirmed whenever the provider sent one). The
   provider's default group is not an e-mail decision and applies regardless. Existing memberships stay. Limit: a provider

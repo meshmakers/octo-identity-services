@@ -862,7 +862,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     // (and the group a rule leaves). Abuse cases: a read-only group, an unreadable group, moving a rule onto a read-only group,
     // moving a rule away from a read-only group, deleting a rule of a read-only group. Every refusal stores nothing.
 
-    // AB#9904: e-mail domain patterns and identity provider names are unique per tenant (ignoring case), and a rule must point
+    // E-mail domain patterns and identity provider names are unique per tenant (ignoring case), and a rule must point
     // at an existing group - on REST and on the method alike.
 
     [Fact]
@@ -1607,10 +1607,10 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         (await LoadAsync<RtGoogleIdentityProvider>(provider))!.DefaultGroupRtId.Should().Be(readOnly);
     }
 
-    #region AB#10233: a mapping write judges the groups the mapped person's first login joins
+    #region A mapping write judges the groups the mapped person's first login joins
 
     /// <summary>
-    ///     AB#10233 abuse cases 1 and 3, and the fail-closed rule: a rule into a group with a built-in role the caller lacks
+    ///     Abuse cases 1 and 3, and the fail-closed rule: a rule into a group with a built-in role the caller lacks
     ///     refuses a mapping update on both transports, also though the mapped person's e-mail matches no rule today (the
     ///     login reads the e-mail the source tenant sends at the first login); the mapping stays unchanged.
     /// </summary>
@@ -1641,7 +1641,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     }
 
     /// <summary>
-    ///     AB#10233 abuse case 2: the default group of the enabled Octo tenant provider for the mapping's source tenant (with
+    ///     Abuse case 2: the default group of the enabled Octo tenant provider for the mapping's source tenant (with
     ///     self-registration off, so only the mapping admits the person) refuses the update on both transports. A disabled
     ///     provider and a provider of another source tenant add nobody and do not count.
     /// </summary>
@@ -1684,7 +1684,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         }
     }
 
-    /// <summary>AB#10233: a first-login group the caller may not write refuses the update (<c>data-permission</c>).</summary>
+    /// <summary>A first-login group the caller may not write refuses the update (<c>data-permission</c>).</summary>
     [Fact]
     public async Task MappingUpdate_WhileARuleTargetsAGroupTheCallerMayNotWrite_IsForbidden_DataPermission()
     {
@@ -1704,7 +1704,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     }
 
     /// <summary>
-    ///     AB#10233 regression: a caller who holds every role of the first-login groups may update the mapping, and the first
+    ///     Regression: a caller who holds every role of the first-login groups may update the mapping, and the first
     ///     login still adds the person to the provider's default group and to the matching rule's target (the fix does not
     ///     change the login).
     /// </summary>
@@ -1746,10 +1746,10 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
 
     #endregion
 
-    #region AB#10232: e-mail domain rules apply only to an e-mail the identity provider verified
+    #region E-mail domain rules apply only to an e-mail the identity provider verified
 
     /// <summary>
-    ///     AB#10232 abuse case A1 (order): an enabled self-registering provider exists first; then a caller without a built-in
+    ///     Abuse case A1 (order): an enabled self-registering provider exists first; then a caller without a built-in
     ///     role of G writes a rule into G. The rule write is judged as a member change of G for its writer: refused
     ///     (<c>role-not-held</c>), nothing stored. A caller who holds the role passes.
     /// </summary>
@@ -1798,7 +1798,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     }
 
     /// <summary>
-    ///     AB#10232 abuse case A2 against the stored data: a new external user whose e-mail the provider did not verify
+    ///     Abuse case A2 against the stored data: a new external user whose e-mail the provider did not verify
     ///     (<c>EmailConfirmed</c> false) joins no rule target, but the provider's default group; a verified one joins both.
     /// </summary>
     [Fact]

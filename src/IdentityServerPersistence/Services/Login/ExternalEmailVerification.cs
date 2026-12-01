@@ -4,7 +4,7 @@ using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 namespace IdentityServerPersistence.Services.Login;
 
 /// <summary>
-///     Decides whether the identity provider of an external login verified the e-mail address it sent (AB#10232). The
+///     Decides whether the identity provider of an external login verified the e-mail address it sent. The
 ///     verdict is stored as <c>EmailConfirmed</c> of the new user, and only a confirmed e-mail makes the user join the
 ///     target group of an e-mail domain rule (<see cref="LoginGroupAssignmentService" />).
 /// </summary>

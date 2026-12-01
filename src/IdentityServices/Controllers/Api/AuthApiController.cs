@@ -765,7 +765,7 @@ public class AuthApiController(
             NormalizedUserName = userName.ToUpperInvariant(),
             Email = email,
             NormalizedEmail = email?.ToUpperInvariant(),
-            // AB#10232: confirmed only when the provider verified the address (email_verified, Entra xms_edov, LDAP by
+            // Confirmed only when the provider verified the address (email_verified, Entra xms_edov, LDAP by
             // configuration), never because an e-mail is present; e-mail domain group rules read this.
             EmailConfirmed = ExternalEmailVerification.IsVerified(rtIdentityProvider, claims, email, directoryManaged),
             FirstName = givenName ?? string.Empty,
@@ -1375,7 +1375,7 @@ public class AuthApiController(
             // SECURITY: We intentionally do NOT auto-link LDAP logins to existing users
             // found by email. This prevents privilege escalation where an LDAP user could
             // inherit the roles of an existing local user with the same email address.
-            // The directory is administrator-managed: its e-mail counts as verified by configuration (AB#10232).
+            // The directory is administrator-managed: its e-mail counts as verified by configuration.
             user = await CreateUserFromExternalProvider(claims, loginInfo.LoginProvider, rtLdapProvider,
                 directoryManaged: true);
             if (user == null)

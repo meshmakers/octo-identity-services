@@ -12,7 +12,7 @@ using Xunit;
 namespace IdentityServerPersistence.UnitTests.Services.Login;
 
 /// <summary>
-///     AB#10232: group membership is never granted on an e-mail address the identity provider did not verify. The verdict
+///     Group membership is never granted on an e-mail address the identity provider did not verify. The verdict
 ///     (<see cref="ExternalEmailVerification" />) is stored as <c>EmailConfirmed</c>; only a confirmed e-mail makes a new user
 ///     join the target of a matching e-mail domain rule. The provider's default group is not an e-mail decision and stays.
 /// </summary>

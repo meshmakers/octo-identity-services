@@ -165,7 +165,7 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
         var groupRtId = await SeedGroupInTenantAsync(childTenantId, "Viewers");
 
         var marker = Guid.NewGuid().ToString("N")[..12];
-        // The source user exists in the source tenant (AB#9903: an unknown source user is refused).
+        // The source user exists in the source tenant (an unknown source user is refused).
         var sourceUserRtId = await SeedUserInSystemTenantAsync($"cwg-{marker}", $"cwg-{marker}@example.io");
         var controller = CreateController(systemContext);
 
