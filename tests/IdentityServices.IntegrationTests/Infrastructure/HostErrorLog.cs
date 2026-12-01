@@ -7,9 +7,9 @@ namespace IdentityServices.IntegrationTests.Infrastructure;
 
 /// <summary>
 ///     Makes the server-side errors (log level Error and above) of the in-process test hosts
-///     visible (AB#10306). A test that sees an HTTP 500 only sees the status code; the exception stays in the host's own
-///     log, and the CI test step neither prints the host's console output nor keeps it in the TRX (build 155262: two
-///     different 500s, no way to tell the cause afterwards).
+///     visible. A test that sees an HTTP 500 only sees the status code; the exception stays in the host's own
+///     log, and the CI test step neither prints the host's console output nor keeps it in the TRX (two
+///     different 500s in one CI run, no way to tell the cause afterwards).
 ///     <para>
 ///         Every error of every host (each factory and each <c>WithWebHostBuilder</c> derivative) is written to the
 ///         standard error stream and, when the directory variable <see cref="DirectoryVariable" /> names one, appended to
@@ -42,8 +42,11 @@ internal static partial class HostErrorLog
     internal static string Redact(string text)
     {
         var result = BearerPattern().Replace(text, "Bearer [redacted]");
+        result = BasicPattern().Replace(result, "Basic [redacted]");
+        result = JwtPattern().Replace(result, "[redacted-jwt]");
+        result = AspNetCookiePattern().Replace(result, "[redacted-cookie]");
         result = UrlCredentialPattern().Replace(result, "$1[redacted]@");
-        result = SecretAssignmentPattern().Replace(result, "$1$2[redacted]");
+        result = SecretAssignmentPattern().Replace(result, "$1[redacted]");
         return result;
     }
 
@@ -68,12 +71,20 @@ internal static partial class HostErrorLog
         return text.Length <= MaxEntryLength ? text : text[..MaxEntryLength] + " ...[cut]";
     }
 
+    /// <summary>When set on the current async flow, entries only reach <see cref="EntryWritten" /> (self-tests).</summary>
+    internal static readonly AsyncLocal<bool> Quiet = new();
+
     /// <summary>Test hook: called with every written entry (the tests of this class look for their own marker).</summary>
     internal static event Action<string>? EntryWritten;
 
     internal static void Write(string entry)
     {
         EntryWritten?.Invoke(entry);
+        if (Quiet.Value)
+        {
+            return;
+        }
+
         Console.Error.WriteLine(entry);
         Console.Error.Flush();
 
@@ -139,7 +150,17 @@ internal static partial class HostErrorLog
     [GeneratedRegex(@"(://)[^/\s:@]+:[^/\s@]+@")]
     private static partial Regex UrlCredentialPattern();
 
-    [GeneratedRegex(@"((?:password|passwd|pwd|secret|token|api[-_]?key|authorization)""?\s*[=:]\s*)(""?)[^\s"";,&]+",
+    [GeneratedRegex(@"Basic\s+[A-Za-z0-9+/\-_.~]+=*", RegexOptions.IgnoreCase)]
+    private static partial Regex BasicPattern();
+
+    [GeneratedRegex(@"eyJ[\w-]+\.[\w-]+\.[\w-]*")]
+    private static partial Regex JwtPattern();
+
+    [GeneratedRegex(@"CfDJ8[\w-]+")]
+    private static partial Regex AspNetCookiePattern();
+
+    // A quoted value is redacted up to its closing quote (it may hold spaces), an unquoted one up to a delimiter.
+    [GeneratedRegex(@"((?:password|passwd|pwd|secret|token|assertion|cookie|[\w.:-]*key|authorization)""?\s*[=:]\s*)(?:""[^""]*""|'[^']*'|[^\s"";,&]+)",
         RegexOptions.IgnoreCase)]
     private static partial Regex SecretAssignmentPattern();
 
@@ -186,7 +207,14 @@ internal static partial class HostErrorLog
                 // No xunit context on this thread: the entry just has no test name.
             }
 
-            Write(Format(DateTimeOffset.Now, hostName, testName, category, eventId, logLevel, message, exception));
+            try
+            {
+                Write(Format(DateTimeOffset.Now, hostName, testName, category, eventId, logLevel, message, exception));
+            }
+            catch (Exception)
+            {
+                // Diagnostics must never change the behaviour of the code that logged (also a throwing Exception.ToString).
+            }
         }
     }
 }

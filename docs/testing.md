@@ -221,8 +221,10 @@ whole step. A stall now leaves evidence in three places; read them in this order
    fails before its 60 min (8 min of silence after the last test activity, so a suite that is still busy for
    more than about 50 min can reach the step timeout first; the long-running notice and the Mongo samples remain), and the log names the tests in flight. No memory dump is written (GBs), only
    `Sequence_*.xml`. The steps *Collect hang evidence* and *Publish hang evidence* print the tests that had started and
-   not completed and publish the pipeline artifact **`hang-evidence-<attempt>`** (`Sequence_*.xml`, `samples.log`) when the
-   job failed.
+   not completed and publish the pipeline artifact **`hang-evidence-<attempt>`** (`Sequence_*.xml`, `samples.log`, `host-errors/`) when the
+   job failed. `host-errors/` holds the server errors (log level Error and above) of the in-process test hosts, one file
+   per test process, written to the directory named by `OCTO_TEST_HOST_ERROR_LOG_DIR` (secrets redacted); the step also
+   prints the first 200 lines of each file.
 3. **Step *Mongo hang evidence*, filtered `$currentOp` summary of the Testcontainers MongoDB**
    (`scripts/ci/mongo-hang-diagnostics.sh`). A sampler started before the tests writes one heartbeat line a minute
    (`activeOps`, `notable`) and one line per operation that runs >= 20 s or waits for a lock: `op`, `ns`, `secs_running`,

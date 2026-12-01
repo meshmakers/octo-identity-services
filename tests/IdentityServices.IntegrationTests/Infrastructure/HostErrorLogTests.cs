@@ -6,7 +6,7 @@ using Xunit;
 namespace IdentityServices.IntegrationTests.Infrastructure;
 
 /// <summary>
-///     AB#10306: the errors of the test hosts reach the standard error stream and the CI error file
+///     The errors of the test hosts reach the standard error stream and the CI error file
 ///     (<see cref="HostErrorLog" />), also those of a <c>WithWebHostBuilder</c> host, without secrets.
 /// </summary>
 public class HostErrorLogTests(CustomWebApplicationFactory factory) : IntegrationTestBase(factory)
@@ -59,9 +59,33 @@ public class HostErrorLogTests(CustomWebApplicationFactory factory) : Integratio
     [InlineData("password=hunter2 next", "hunter2")]
     [InlineData("{\"client_secret\": \"hunter2\"}", "hunter2")]
     [InlineData("api_key:hunter2;", "hunter2")]
+    [InlineData("Authorization: Basic aHVudGVyMjpodW50ZXIy", "aHVudGVyMjpodW50ZXIy")]
+    [InlineData("SigningKey=hunter2 end", "hunter2")]
+    [InlineData("failed id_token_hint=eyJhbGciOi.eyJzdWIi.c2ln here", "eyJhbGciOi")]
+    [InlineData("client_assertion=eyJhbGciOi.eyJzdWIi.c2ln", "eyJhbGciOi")]
+    [InlineData("password=\"hunter2 and more\" next", "more")]
+    [InlineData("cookie .AspNetCore.Identity=CfDJ8Abc-123_xyz end", "CfDJ8Abc")]
     public void Redact_RemovesCredentials(string text, string secret)
     {
         HostErrorLog.Redact(text).Should().NotContain(secret).And.Contain("[redacted]");
+    }
+
+    [Fact]
+    public void AnExceptionWhoseToStringThrows_DoesNotReachTheCaller()
+    {
+        var marker = $"marker-{Guid.NewGuid():N}";
+        var entries = Collect(marker, () =>
+        {
+            var logger = Factory.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Test.Throwing");
+            logger.LogError(new ThrowingToStringException(), "failed " + marker);
+        });
+
+        entries.Should().BeEmpty("the entry is dropped, the logging call must not throw");
+    }
+
+    private sealed class ThrowingToStringException : Exception
+    {
+        public override string ToString() => throw new InvalidOperationException("ToString failed");
     }
 
     [Fact]
@@ -91,12 +115,14 @@ public class HostErrorLogTests(CustomWebApplicationFactory factory) : Integratio
         }
 
         HostErrorLog.EntryWritten += Handler;
+        HostErrorLog.Quiet.Value = true;
         try
         {
             action();
         }
         finally
         {
+            HostErrorLog.Quiet.Value = false;
             HostErrorLog.EntryWritten -= Handler;
         }
 
