@@ -109,10 +109,11 @@ and octo-asset-repo-services do); `dotnet test Octo.Identity.sln -c DebugL` is t
 dotnet test Octo.Identity.sln -c DebugL
 ```
 
-🔴 **`-c Release` does not work locally, and that does not mean the branch is broken.** Without a pipeline version,
-`Directory.Build.props` stops the build with `OCTO0001` (see "Build commands" above). `DebugL` resolves against
-`999.0.0` from `../nuget` and is the only configuration that works locally, as in all other repositories. The CI
-covers the release configuration because it injects the version.
+🔴 **`-c Release` stops locally with `OCTO0001`, and that does not mean the branch is broken.** Without a pipeline
+version, `Directory.Build.props` stops the build; a local Release build needs an explicit version or feed, as described
+under "Build commands" above. `DebugL` resolves against `999.0.0` from `../nuget` and is the configuration that works
+locally without further setup, as in all other repositories. The CI covers the release configuration because it
+injects the version.
 
 - Applies to **every** commit and **every** push, including seemingly trivial changes, doc updates, renames or "just
   adding an index".
