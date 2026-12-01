@@ -259,6 +259,10 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // Identity:DataProtectionKeysPath made tests fail on developer machines only). Inherited by WithWebHostBuilder.
         builder.UseSetting(UserSecretsConfiguration.DisableSettingKey, "true");
 
+        // AB#10306: the errors the host logs (the cause behind a 500) are written to stderr and to the error file the CI
+        // publishes; derived hosts (WithWebHostBuilder) pass through here too, so every host of the suite is covered.
+        builder.ConfigureLogging(logging => logging.AddProvider(HostErrorLog.CreateProvider(_systemDatabaseName)));
+
         builder.ConfigureAppConfiguration((_, config) =>
         {
             Console.Error.WriteLine("[WebFactory] ConfigureAppConfiguration called");

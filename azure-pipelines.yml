@@ -228,6 +228,9 @@ stages:
               DOCKER_HOST: unix:///var/run/docker.sock
               TESTCONTAINERS_RYUK_DISABLED: 'true'
               TESTCONTAINERS_HOST_OVERRIDE: '172.17.0.1'
+              # AB#10306: the errors (log level Error and above) of the in-process test hosts, i.e. the cause behind a
+              # server 500, one file per test process (tests/IdentityServices.IntegrationTests/Infrastructure/HostErrorLog.cs).
+              OCTO_TEST_HOST_ERROR_LOG_DIR: '$(Agent.TempDirectory)/identity-host-errors'
           # Must run before the cleanup step below, which removes the Mongo container.
           - script: scripts/ci/mongo-hang-diagnostics.sh report "$(Agent.TempDirectory)/mongo-hang" "$(Agent.JobStatus)"
             displayName: 'Mongo hang evidence (on a failed Test step)'
@@ -249,6 +252,19 @@ stages:
                 echo "No Sequence_*.xml: no test host crash or hang timeout in this run."
               fi
               cp "$(Agent.TempDirectory)/mongo-hang/samples.log" "$OUT/" 2>/dev/null || true
+              # AB#10306: server errors of the test hosts (already redacted by the test project), kept as artifact and
+              # printed (capped) so a 500 in a failed test can be diagnosed from the build log.
+              if ls "$(Agent.TempDirectory)"/identity-host-errors/identity-host-errors-*.log >/dev/null 2>&1; then
+                mkdir -p "$OUT/host-errors"
+                cp "$(Agent.TempDirectory)"/identity-host-errors/identity-host-errors-*.log "$OUT/host-errors/"
+                echo "Server errors logged by the test hosts (first 200 lines per process):"
+                for f in "$OUT"/host-errors/identity-host-errors-*.log; do
+                  echo "--- $(basename "$f")"
+                  head -n 200 "$f"
+                done
+              else
+                echo "No server errors were logged by the test hosts."
+              fi
             displayName: 'Collect hang evidence'
             condition: and(always(), ne(variables['CiGuardEnded'], 'true'))
             continueOnError: true
