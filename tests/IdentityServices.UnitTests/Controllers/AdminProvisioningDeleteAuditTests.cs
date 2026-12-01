@@ -2,6 +2,7 @@ using FluentAssertions;
 using IdentityServerPersistence;
 using IdentityServerPersistence.Services;
 using Meshmakers.Octo.Backend.Authentication.DynamicAuth;
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.AdminProvisioning;
 using Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -77,5 +78,6 @@ public class AdminProvisioningDeleteAuditTests
 
     private AdminProvisioningService Service() => new(_systemContext,
         Substitute.For<IDynamicAuthSchemeService>(), Substitute.For<ICrossTenantShadowUserChainResolver>(),
-        Substitute.For<ICrossTenantAncestryGuard>(), _audit, NullLogger<AdminProvisioningService>.Instance);
+        Substitute.For<ICrossTenantAncestryGuard>(), _audit, Substitute.For<IRoleChangeGuard>(),
+        NullLogger<AdminProvisioningService>.Instance);
 }

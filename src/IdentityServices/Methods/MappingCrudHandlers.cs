@@ -57,8 +57,9 @@ internal static class MappingGrantAudit
 /// <summary>
 ///     Handler of <c>System.Identity/ExternalTenantUserMapping.UpdateMapping-1</c> (System.Identity 3.8.0): replaces the roles of
 ///     a mapping, as <c>PUT {tenant}/v1/externalTenantUserMappings/{rtId}</c> did. The role change guard refuses a role
-///     the caller does not hold or a grant to the caller itself (<c>METHOD_FORBIDDEN</c>); the grant audit records
-///     <c>GrantChanged</c>.
+///     the caller does not hold or a grant to the caller itself (<c>METHOD_FORBIDDEN</c>), and the groups the mapped
+///     person's first login joins are judged (<see cref="AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync" />);
+///     the grant audit records <c>GrantChanged</c>.
 /// </summary>
 internal sealed class ExternalTenantUserMappingUpdateMappingHandler(IServiceProvider services)
     : IdentityAdminMethodHandlerBase<ExternalTenantUserMappingUpdateMappingParameters>(services)
@@ -81,6 +82,14 @@ internal sealed class ExternalTenantUserMappingUpdateMappingHandler(IServiceProv
         if (!decision.IsAllowed)
         {
             return call.Refuse(decision);
+        }
+
+        // The mapping still admits its person, whose first login joins the Octo tenant provider's default group
+        // and the e-mail domain rule targets; the caller must be able to add a member to each of them directly.
+        if (await AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync(call, existing.SourceTenantId,
+                cancellationToken).ConfigureAwait(false) is { } firstLogin)
+        {
+            return CkMethodOutcome.Fail(firstLogin);
         }
 
         existing.MappedRoleIds = roleIds != null ? new AttributeStringValueList(roleIds) : null;

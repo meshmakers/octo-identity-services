@@ -5,6 +5,69 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10130 Fix (security): the role change guard judges a granted role by the name the token carries. A custom or app role
+  whose name is a platform role's (e.g. a second `UserManagement` a blueprint seed adds without `rtWellKnownName`) must be
+  held like the platform role, on every path (user, client, group roles, group membership, mappings, admin provisioning).
+  A role name more than one role of the tenant carries is refused (`role-not-held`), by name and by rtId; group and
+  mapping changes are judged by rtId instead of a second name lookup. **Behaviour change:** granting a duplicated role
+  name is refused until the duplicate is renamed; with an unreadable platform role seed custom roles must be held too.
+  Details: `docs/role-guards.md`, "App roles and platform roles".
+- AB#10232 Fix (security): e-mail domain group rules apply only to an e-mail the identity provider verified. An
+  external login stores `EmailConfirmed` from the provider's verification instead of from the presence of an e-mail:
+  OAuth / OpenID Connect `email_verified` = `true` on the `email` claim (Google's userinfo value is now mapped), Microsoft
+  Entra ID also the optional claim `xms_edov` = `true`, LDAP / Active Directory verified by configuration. A new user
+  whose e-mail is not verified joins no rule target; the provider's default group still applies. Before, anyone who could
+  sign up through a self-registering provider with an arbitrary e-mail joined the group of a matching rule. Existing
+  memberships stay. **Behaviour change:** new users from Entra ID without `xms_edov` (add it to the app registration's
+  token configuration) or with an e-mail taken from `upn` / `preferred_username`, from Facebook and from Microsoft
+  personal accounts no longer join e-mail domain rule targets, and their `EmailConfirmed` is false (so the e-mail code is
+  not offered to them as a second factor until they confirm the address). Details: `docs/login-and-providers.md`.
+- AB#10248 Fix (security): cross-tenant admin provisioning grants only the built-in roles the caller holds.
+  `ExternalTenantUserMapping.ProvisionAdmin-1`, `ProvisionAdminWithGroups-1` and `ProvisionCurrentUser-1` (REST
+  `POST adminProvisioning/{targetTenantId}`, `…/withGroups`, `…/provisionCurrentUser`) resolve every granted role in the
+  target tenant (mapped role ids, `TenantOwners` when they contain `TenantManagement`, the effective roles of the chosen
+  groups including nested groups, every role `ProvisionCurrentUser` gives on create or repair) and judge them with the
+  grant rule of the role change guard before any write (new `IRoleChangeGuard.EvaluateGrantOfRolesAsync`). A refusal is
+  `METHOD_FORBIDDEN` with `reason=role-not-held` (REST 403) and nothing is written. Before, a caller with only
+  `UserManagement` could give a mapping `TenantOwners` or make itself owner of a child tenant.
+  **Behaviour change:** a role id the target tenant does not know is now refused with `METHOD_VALIDATION_FAILED` on
+  `roleIds` (REST 400) instead of being stored. Callers that held only `TenantManagement` and `UserManagement` need every
+  built-in role they grant (a `TenantOwners` member has them). The groups the provisioned person's first login joins in
+  the target (the default group of each enabled Octo tenant provider for the source tenant, every e-mail domain rule
+  target) count as granted too: their effective roles, resolved in the target, are judged the same way on all three
+  methods and every target, and when the target is the call's own tenant the mapping check of `CreateMapping` (write data
+  permission and the role change guard per group) runs as well. Before, a `UserManagement`-only administrator refused by
+  `CreateMapping` could provision the same person into its own tenant and let the first login join such a group.
+- AB#10255 Fix (security): cross-tenant admin provisioning refuses a granted role whose name another role of the target
+  tenant carries (`role-not-held` with the name, REST 403), as the other grant paths do. Before, a caller with
+  `TenantManagement` but without `UserManagement` could map a custom role named like an app role of the target, and the
+  token carried the app role's name. `IRoleChangeGuard.EvaluateGrantOfRolesAsync` takes the role list of the roles' own
+  tenant for this check. **Behaviour change:** `ProvisionCurrentUser` into a tenant with two roles of one name is refused.
+- AB#10233 Fix (security): creating or updating an explicit cross-tenant user mapping (`ExternalTenantUserMapping.CreateMapping`
+  / `UpdateMapping` and the REST facades `POST` / `PUT externalTenantUserMappings`) also needs what adding a member to every
+  group the mapped person's first login joins needs: the default group of each enabled Octo tenant provider for the
+  mapping's source tenant and the target group of every e-mail domain rule (all rules, not only those matching the source
+  user's e-mail today). Write data permission and the role change guard; a refusal is `METHOD_FORBIDDEN` (`role-not-held`
+  or `data-permission`), REST 403, nothing stored. Before, a mapping admitted its person through a provider with
+  self-registration off into those groups without judging the writer. Behaviour change: an administrator who lacks a
+  built-in role of a rule target or such a default group can no longer create or edit mappings in that tenant. Admin
+  provisioning (`ProvisionAdmin*`, `ProvisionCurrentUser`) judges the same groups (AB#10248 entry). Details:
+  `docs/identity-methods.md`, "Automatic group assignments".
+- AB#9256 Fix: a REST client secret add or remove (`POST system/v1/apiSecrets/client/{clientId}`, `.../delete` and the legacy
+  `DELETE`) that keeps losing against concurrent writes answers `409` again, as before the method facade (#313), instead of
+  `400`. `Client.AddSecret-1` / `RemoveSecret-1` answer it with the platform code `METHOD_HANDLER_FAILED` and the parameter
+  `reason` = `concurrent-change` (no new error code, so no Major of System.Identity); every other answer is unchanged.
+- AB#9904 Fix: e-mail domain patterns and identity provider names are unique per tenant, as documented, and an e-mail domain
+  rule must point at an existing group. Create and update (`EmailDomainGroupRule.*` / `IdentityProvider.*` methods and their
+  REST facades) compare the pattern / name with every other rule / provider of the tenant, ignoring case:
+  `EMAIL_DOMAIN_GROUP_RULE_ALREADY_EXISTS` / `IDENTITY_PROVIDER_ALREADY_EXISTS`, REST 409. A target group that does not
+  exist is `METHOD_VALIDATION_FAILED` on `targetGroupRtId`, REST 400. REST behaviour change: these writes used to be
+  accepted and stored. No CK model change (the collections keep their non-unique indexes; two concurrent writes of the same
+  new value can still both pass). Existing duplicates stay until an administrator removes them.
+- AB#9903 Fix: admin provisioning (`ExternalTenantUserMapping.ProvisionAdmin` / `ProvisionAdminWithGroups` and the REST
+  facades `POST adminProvisioning/{target}` and `…/withGroups`) refuses a `sourceUserId` the source tenant has no user for
+  (also one that is no object id): `METHOD_VALIDATION_FAILED` on `sourceUserId`, REST 400, no mapping written. REST
+  behaviour change: these calls used to answer 201 and store a mapping that granted nobody access. No new error code.
 - AB#10148 Test (security): a role assignment stored twice (group or client -> role, as found on a production tenant) is
   revoked completely by `GroupStore.SetRoleIdsAsync` and `ClientRoleStore.RemoveRoleAsync`; the role is no longer
   effective, also not for a member client of the group (`AssociationDuplicateRevokeIntegrationTests`). The fix is in the
@@ -36,6 +99,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   the `emailDomainGroupRules` REST facades) need write on the target group, update to another group and delete need write on
   the group the rule leaves: unreadable group `METHOD_VALIDATION_FAILED` (REST 400), read-only `METHOD_FORBIDDEN` (REST 403).
   Without an enforcing data policy nothing changes. Details: `docs/identity-methods.md`.
+- AB#9360 Docs: System.Identity 3.9.1 corrects the description of `allowSelfRegistration` of `IdentityProvider.UpdateIdentityProvider-1`
+  (an omitted value keeps the stored one).
 - AB#9803 New: `scripts/identity-association-duplicate-cleanup.sh --attributes-null-equals-empty` (opt-in). A
   duplicate group whose copies differ only in `attributes` being `null` vs `{}` (empty, no keys) counts as identical:
   the oldest `{}` copy (current format) is kept, the others are deleted with the usual backup and re-checks. Any other

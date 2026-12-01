@@ -36,9 +36,21 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
 ///     </para>
 ///     <para>
 ///         <b>Limit.</b> A provider write judges the rule targets that exist at that time (<see cref="CheckRuleTargetsAsync" />);
-///         a rule written later is judged only for its own writer. A self-registering provider created before a rule
-///         therefore feeds that rule's group with the unverified e-mail it sends. Closing this needs rules bound to a
-///         provider or verified e-mail; until then operators review self-registering providers when they add a rule.
+///         a rule written later is judged only for its own writer. A rule applies only to an e-mail the identity provider
+///         verified (<c>ExternalEmailVerification</c>), so a self-registering provider created before a rule
+///         feeds that rule's group only with addresses its identity provider reports as verified; a provider whose
+///         identity provider its writer controls can still assert any address. Closing that needs rules bound to
+///         providers; until then operators review self-registering providers when they add a rule.
+///     </para>
+///     <para>
+///         <b>Explicit mappings.</b> An explicit cross-tenant user mapping admits its person even through an
+///         Octo tenant provider with self-registration off, and the first login adds the new shadow user to that provider's
+///         default group and to every matching e-mail domain rule target. The mapping writes of the tenant's own
+///         administrators (<c>CreateMapping</c>, <c>UpdateMapping</c> and their REST facades) therefore judge those groups
+///         like a provider write (<see cref="CheckMappingFirstLoginGroupsAsync" />). Admin provisioning
+///         (<c>ProvisionAdmin</c>, <c>ProvisionAdminWithGroups</c>, <c>ProvisionCurrentUser</c>) judges the same groups: the
+///         provisioning service grants their effective roles, resolved in the target tenant, under the grant rule of the
+///         role change guard on every target, and for a target equal to the call's tenant the handlers also run this check.
 ///     </para>
 /// </remarks>
 internal static class AutoGroupAssignmentRules
@@ -101,11 +113,56 @@ internal static class AutoGroupAssignmentRules
             return null;
         }
 
+        return await CheckExistingGroupsAsync(call, await RuleTargetsAsync(call).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     Checks the write (create or update) of an explicit cross-tenant user mapping for a user of
+    ///     <paramref name="sourceTenantId" />. The first login of the mapped person creates a shadow user and adds
+    ///     it to the default group of the enabled Octo tenant provider for that source tenant and to the target group of every
+    ///     e-mail domain rule whose domain matches the e-mail the source tenant sends at that login; the mapping admits the
+    ///     person even when the provider has self-registration off. A mapping is therefore a deferred member change of each of
+    ///     these groups: every existing one needs write data permission and the role change guard. <c>null</c> when allowed.
+    /// </summary>
+    /// <remarks>
+    ///     Fail closed: every rule target is judged, not only those matching the source user's e-mail today, because the
+    ///     login reads the e-mail the source tenant sends at the first login, which can change after the mapping was
+    ///     written; and the default group of every enabled Octo tenant provider for the source tenant, not only the one the
+    ///     login picks. The groups are not named by the caller, so a refusal is <c>METHOD_FORBIDDEN</c> (data permission) or
+    ///     the guard's reason and does not tell which group refused. A group that does not exist grants nothing.
+    /// </remarks>
+    public static async Task<CkMethodFailure?> CheckMappingFirstLoginGroupsAsync(IdentityMethodCall call,
+        string? sourceTenantId, CancellationToken cancellationToken)
+    {
+        var source = sourceTenantId?.Trim() ?? string.Empty;
+        var providers = await call.Services.GetRequiredService<IOctoIdentityProviderStore>().GetAllAsync()
+            .ConfigureAwait(false);
+        var defaultGroups = providers.OfType<RtOctoTenantIdentityProvider>()
+            .Where(p => p.IsEnabled && string.Equals(p.ParentTenantId?.Trim(), source, StringComparison.OrdinalIgnoreCase))
+            .Select(p => Normalize(p.DefaultGroupRtId)).OfType<string>().Select(CanonicalId);
+        var groups = defaultGroups.Concat(await RuleTargetsAsync(call).ConfigureAwait(false))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return await CheckExistingGroupsAsync(call, groups, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The target group of every e-mail domain rule, canonical and distinct.</summary>
+    private static async Task<IReadOnlyList<string>> RuleTargetsAsync(IdentityMethodCall call)
+    {
         var rules = await call.Services.GetRequiredService<IEmailDomainGroupRuleStore>().GetAllAsync()
             .ConfigureAwait(false);
-        var targets = rules.Select(r => Normalize(r.TargetGroupRtId)).OfType<string>().Select(CanonicalId)
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-        foreach (var target in targets)
+        return rules.Select(r => Normalize(r.TargetGroupRtId)).OfType<string>().Select(CanonicalId)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    ///     Write data permission and the role change guard for each group of <paramref name="groupRtIds" /> that exists (one
+    ///     that does not exist grants nothing and is skipped). <c>null</c> when all are allowed.
+    /// </summary>
+    private static async Task<CkMethodFailure?> CheckExistingGroupsAsync(IdentityMethodCall call,
+        IEnumerable<string> groupRtIds, CancellationToken cancellationToken)
+    {
+        foreach (var target in groupRtIds)
         {
             if (!await GroupExistsAsync(call, target).ConfigureAwait(false))
             {

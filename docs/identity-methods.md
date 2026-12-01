@@ -232,7 +232,8 @@ secret write endpoints of `ApiSecretsController` are their facades (`docs/identi
 - **Owner data permission.** Before anything is changed the owner is evaluated for `Write` with the caller's roles: not visible =
   `METHOD_TARGET_NOT_FOUND`, readable but not writable = `METHOD_FORBIDDEN` / `data-permission`. Open without an enforcing policy on the owner type.
 - **Concurrency.** `CONCURRENT_CHANGE` after 20 lost version-checked writes on the four new methods; `Client.AddSecret` / `Client.RemoveSecret` keep their error list
-  (a new code would be a Major, row M8) and answer `METHOD_HANDLER_FAILED` in that case.
+  (a new code would be a Major, row M8) and answer `METHOD_HANDLER_FAILED` with `reason` = `concurrent-change` in that case,
+  which their REST facades map to `409` as before the facade.
 
 | Rule | REST before the facades (`ApiSecretsController`) | Method |
 |------|------|------|
@@ -348,7 +349,7 @@ are the Feature's `Tenant.ProvisionAdmin`.
 
 | Method | Parameters | Result | Errors | Roles / timeout |
 |---|---|---|---|---|
-| `ProvisionAdmin` | `targetTenantId`, `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `roleIds` | `AdminProvisioningResult` | `TENANT_NOT_FOUND`, `SOURCE_TENANT_NOT_ANCESTOR`, `MAPPING_ALREADY_EXISTS` | `TenantManagement`, `UserManagement` / 60 s |
+| `ProvisionAdmin` | `targetTenantId`, `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `roleIds` | `AdminProvisioningResult` | `TENANT_NOT_FOUND`, `SOURCE_TENANT_NOT_ANCESTOR`, `MAPPING_ALREADY_EXISTS`; a `sourceUserId` the source tenant has no user for is `METHOD_VALIDATION_FAILED` (`field` = `sourceUserId`) | `TenantManagement`, `UserManagement` / 60 s |
 | `ProvisionAdminWithGroups` | `targetTenantId`, `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `groupIds` | `AdminProvisioningResult` | as `ProvisionAdmin` | `TenantManagement`, `UserManagement` / 60 s |
 | `ProvisionCurrentUser` | `targetTenantId` | `AdminProvisioningResult` with `outcome` = `created` / `repaired` / `already-provisioned` | `TENANT_NOT_FOUND`, `CALLER_NOT_A_USER`, `HOME_IDENTITY_UNRESOLVED`, `TENANT_INITIALIZING` | `TenantManagement`, `UserManagement` / 90 s, idempotent |
 | `RemoveAdminProvisioning` | `targetTenantId`, `mappingRtId` | - | `TENANT_NOT_FOUND`, `MAPPING_NOT_FOUND` | `TenantManagement`, `UserManagement` / 60 s |
@@ -417,9 +418,9 @@ Handlers in `Methods/IdentityProviderCrudHandlers.cs`, `EmailDomainGroupRuleCrud
 
 | Method | Parameters | Result | Errors | Roles |
 |---|---|---|---|---|
-| static `IdentityProvider.CreateIdentityProvider` / `IdentityProvider.UpdateIdentityProvider` | `name`; optional `enabled` (omitted false), `description`, `allowSelfRegistration` (omitted: true on create, the stored value on update), `defaultGroupRtId`, `clientId`, `clientSecret` (sensitive), `tenantId`, `authority`, `host`, `port`, `useTls`, `userBaseDn`, `userNameAttribute`, `parentTenantId` | create: rtId | `IDENTITY_PROVIDER_ALREADY_EXISTS`, `PARENT_TENANT_NOT_ANCESTOR`, `SECRET_ENCRYPTION_NOT_CONFIGURED` | `TenantManagement`, `UserManagement` |
+| static `IdentityProvider.CreateIdentityProvider` / `IdentityProvider.UpdateIdentityProvider` | `name`; optional `enabled` (omitted false), `description`, `allowSelfRegistration` (omitted: true on create, the stored value on update), `defaultGroupRtId`, `clientId`, `clientSecret` (sensitive), `tenantId`, `authority`, `host`, `port`, `useTls`, `userBaseDn`, `userNameAttribute`, `parentTenantId` | create: rtId | `IDENTITY_PROVIDER_ALREADY_EXISTS` (another provider of any type has the name, ignoring case), `PARENT_TENANT_NOT_ANCESTOR`, `SECRET_ENCRYPTION_NOT_CONFIGURED` | `TenantManagement`, `UserManagement` |
 | `IdentityProvider.DeleteIdentityProvider` | - | - | - | `TenantManagement`, `UserManagement` |
-| static `EmailDomainGroupRule.CreateEmailDomainGroupRule` / `UpdateEmailDomainGroupRule` | `emailDomainPattern`, `targetGroupRtId`, optional `description` (omitted clears it) | create: rtId | `EMAIL_DOMAIN_GROUP_RULE_ALREADY_EXISTS` | `TenantManagement`, `UserManagement` |
+| static `EmailDomainGroupRule.CreateEmailDomainGroupRule` / `UpdateEmailDomainGroupRule` | `emailDomainPattern`, `targetGroupRtId`, optional `description` (omitted clears it) | create: rtId | `EMAIL_DOMAIN_GROUP_RULE_ALREADY_EXISTS` (another rule has the pattern, ignoring case); a `targetGroupRtId` that names no group of the tenant is `METHOD_VALIDATION_FAILED` (`field` = `targetGroupRtId`, "not found", as for an unreadable group) | `TenantManagement`, `UserManagement` |
 | `EmailDomainGroupRule.DeleteEmailDomainGroupRule` | - | - | - | `TenantManagement`, `UserManagement` |
 | `ExternalTenantUserMapping.UpdateMapping` | optional `roleIds` (omitted clears them) | - | guard `role-not-held`, `self-grant`, ... | `UserManagement` |
 | `ExternalTenantUserMapping.DeleteMapping` | - | - | guard | `UserManagement` |
@@ -452,19 +453,37 @@ members like `Group.AddMember` does. The rules live in `Methods/AutoGroupAssignm
 - Taking the assignment away from a group (another group, cleared, provider or rule deleted) needs write on that group
   (`METHOD_FORBIDDEN`).
 - A provider that admits new users (enabled, self-registration on) also feeds every e-mail domain rule: each new user
-  joins the target group of every rule whose domain matches the e-mail the provider sends, and that e-mail is not
-  verified. Every create or update of such a provider therefore runs the write check and the guard for each existing
+  joins the target group of every rule whose domain matches the e-mail the provider sends, when the provider reports
+  that e-mail as verified (`docs/login-and-providers.md`); a provider can assert that for any address of an
+  identity provider its writer controls. Every create or update of such a provider therefore runs the write check and the guard for each existing
   rule target as well (`CheckRuleTargetsAsync`): a target with a built-in role the caller does not hold is
   `METHOD_FORBIDDEN` (`role-not-held`), a target the caller may not write `METHOD_FORBIDDEN` (`data-permission`), even
   when the provider has no default group. A provider with self-registration off admits nobody new and is not affected.
   Limit: a rule written after a self-registering provider is judged only for the rule's writer, not against the
-  providers that already exist, so the earlier provider feeds the new rule's group with the e-mail it sends. Review the
-  self-registering providers (who configured them, which identity provider they trust) before adding a rule into a
-  group with built-in roles.
+  providers that already exist. Since e-mail domain rules apply only to verified e-mails, an earlier provider feeds the new rule's group only with e-mails its
+  identity provider reports as verified (`email_verified`, Entra ID `xms_edov`, LDAP by configuration), so an outsider
+  can no longer join with an address they merely typed in; a provider whose identity provider its writer controls can
+  still assert any address. Review the self-registering providers (who configured them, which identity provider they
+  trust) before adding a rule into a group with built-in roles; binding rules to providers is a follow-up.
+
+- An explicit cross-tenant user mapping admits its person also through an Octo tenant provider with
+  self-registration off, and the first login of that person creates a shadow user and adds it to the provider's default
+  group and to every e-mail domain rule target whose domain matches the e-mail the source tenant sends at that login. A
+  mapping is therefore a deferred member change of those groups: `ExternalTenantUserMapping.CreateMapping` and
+  `UpdateMapping` (REST `POST` / `PUT externalTenantUserMappings`) run the write check and the guard for the default group
+  of every enabled Octo tenant provider whose parent tenant is the mapping's source tenant and for **every** existing rule
+  target (`CheckMappingFirstLoginGroupsAsync`), after the role change guard of the mapped roles. Every rule target counts,
+  not only those that match the source user's e-mail today: the e-mail can change in the source tenant before the first
+  login (fail closed, as for a self-registering provider). A refusal is `METHOD_FORBIDDEN` (`role-not-held` or
+  `data-permission`, REST 403) and stores nothing; a group that does not exist is skipped. So an administrator who lacks
+  a built-in role of a rule target or of such a default group can no longer create or edit mappings in that tenant.
+  Admin provisioning (`ProvisionAdmin`, `ProvisionAdminWithGroups`, `ProvisionCurrentUser`) grants the same groups and
+  judges their roles with the grant rule in the target tenant, plus this check when the target is the call's own tenant;
+  see `docs/role-guards.md`, "Cross-tenant admin provisioning".
 
 Nothing is stored on a refusal. Without an enforcing data policy every group is writable; the guard applies always.
 The effective roles of a group include those of its nested member groups, so a group that gets a built-in role only
-through a nested group is refused the same way. These rules cover the two configurations above only; the group sync from
+through a nested group is refused the same way. These rules cover the configurations above only; the group sync from
 external role claims at login (`LoginGroupAssignmentService.SyncExternalGroupClaimsAsync`) is not guarded by them.
 
 - **Concrete provider type.** The provider methods are declared on the abstract `IdentityProvider`; the handlers read the concrete type from

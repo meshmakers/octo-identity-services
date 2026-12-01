@@ -1,3 +1,7 @@
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Meshmakers.Octo.Services.Infrastructure.Services;
+using System.Runtime.ExceptionServices;
+using System.Reflection;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -95,6 +99,51 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
     }
 
     #region REST runs the method
+
+    /// <summary>
+    ///     A client secret add or remove that keeps losing against concurrent writes answers 409 over REST, as before
+    ///     the facade (#313), and nothing is written; the method answers METHOD_HANDLER_FAILED with reason concurrent-change
+    ///     (no new error code on Client.AddSecret-1 / RemoveSecret-1). Once the writers stop, the same calls succeed.
+    /// </summary>
+    [Fact]
+    public async Task ClientSecretAddAndRemove_LosingEveryConcurrentRetry_Are409_AndWriteNothing()
+    {
+        var conflicts = new VersionConflictSwitch();
+        var host = Host(false, versionConflicts: conflicts);
+        var owner = await NewOwnerAsync(ClientKind);
+        var existing = await AddRawSecretAsync(ClientKind, owner.Name, null, "kept");
+        using var http = FacadeCaller.User(SecretManagement).Client(host);
+        var ct = TestContext.Current.CancellationToken;
+
+        conflicts.Armed = true;
+        var add = await http.PostAsJsonAsync(SecretsUrl(ClientKind, owner.Name), new { description = "lost" }, ct);
+        var addBody = await add.Content.ReadAsStringAsync(ct);
+        add.StatusCode.Should().Be(HttpStatusCode.Conflict, addBody);
+        addBody.Should().Contain("changed concurrently");
+        var remove = await http.PostAsJsonAsync(SecretsUrl(ClientKind, owner.Name) + "/delete",
+            new { valueEncrypted = existing }, ct);
+        remove.StatusCode.Should().Be(HttpStatusCode.Conflict, await remove.Content.ReadAsStringAsync(ct));
+        var legacyRemove = await http.DeleteAsync(
+            SecretsUrl(ClientKind, owner.Name) + "/" + Uri.EscapeDataString(existing.EncodeBase64()), ct);
+        legacyRemove.StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        var method = await DispatchAsync(host, Admin(), SystemIdentityCkIds.ClientAddSecretMethodId, ClientKind,
+            owner.RtId, new ClientAddSecretParameters { Description = "lost" });
+        method.Error!.Code.Should().Be(CkMethodErrorCodes.MethodHandlerFailed);
+        method.Error.Parameters.Should().Contain("reason", ClientSecretMethodErrors.ConcurrentChangeReason);
+
+        conflicts.Refused.Should().BeGreaterThanOrEqualTo(4 * SecretOwnerMethodHandlerBase<RtClient>.MaxConcurrencyAttempts,
+            "every attempt of every call lost its replace");
+        (await StoredAsync(ClientKind, owner.Name)).Should().ContainSingle(s => s.Value == existing,
+            "a lost write changes nothing");
+
+        conflicts.Armed = false;
+        (await http.PostAsJsonAsync(SecretsUrl(ClientKind, owner.Name), new { description = "won" }, ct)).StatusCode.Should()
+            .Be(HttpStatusCode.OK);
+        (await http.PostAsJsonAsync(SecretsUrl(ClientKind, owner.Name) + "/delete", new { valueEncrypted = existing }, ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StoredAsync(ClientKind, owner.Name)).Should().ContainSingle(s => s.Description == "won");
+    }
 
     [Theory]
     [MemberData(nameof(OwnersAndSwitch))]
@@ -472,7 +521,8 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
     private string SecretsUrl(string kind, string name) => TenantApiUrl($"apiSecrets/{kind}/{name}");
 
     private WebApplicationFactory<Program> Host(bool enablePasswordMethods, bool enforceSecretManagement = false,
-        bool enforceTenantGate = false, IRtDataPermissionEvaluator? evaluator = null)
+        bool enforceTenantGate = false, IRtDataPermissionEvaluator? evaluator = null,
+        VersionConflictSwitch? versionConflicts = null)
     {
         var host = Factory.WithWebHostBuilder(b =>
         {
@@ -507,10 +557,80 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
                 {
                     services.AddSingleton(evaluator);
                 }
+
+                if (versionConflicts != null)
+                {
+                    // The tenant repository of the handlers refuses every version-checked replace of a client
+                    // while the switch is armed, as a concurrent writer that always wins would.
+                    services.RemoveAll<IMultiTenancyResolverService>();
+                    services.AddScoped<MethodTenantResolverService>();
+                    services.AddScoped<IMultiTenancyResolverService>(sp =>
+                        new VersionConflictTenantResolver(sp.GetRequiredService<MethodTenantResolverService>(),
+                            versionConflicts));
+                }
             });
         });
         _hosts.Add(host);
         return host;
+    }
+
+    /// <summary>Arms the refused client replaces of <see cref="VersionConflictTenantResolver" />; counts them.</summary>
+    public sealed class VersionConflictSwitch
+    {
+        private int _refused;
+
+        public volatile bool Armed;
+
+        public int Refused => Volatile.Read(ref _refused);
+
+        public void CountRefusal() => Interlocked.Increment(ref _refused);
+    }
+
+    private sealed class VersionConflictTenantResolver(IMultiTenancyResolverService inner, VersionConflictSwitch conflicts)
+        : IMultiTenancyResolverService
+    {
+        public ITenantRepository GetTenantRepository() => VersionConflictRepository.Wrap(inner.GetTenantRepository(), conflicts);
+
+        public string GetTenantId() => inner.GetTenantId();
+    }
+
+    /// <summary>
+    ///     Forwards every call to the real repository, except a version-checked replace of a client while the switch is
+    ///     armed: that one throws <see cref="RtVersionConflictException" /> and writes nothing.
+    /// </summary>
+    public class VersionConflictRepository : DispatchProxy
+    {
+        private ITenantRepository _target = null!;
+        private VersionConflictSwitch _conflicts = null!;
+
+        public static ITenantRepository Wrap(ITenantRepository target, VersionConflictSwitch conflicts)
+        {
+            var proxy = Create<ITenantRepository, VersionConflictRepository>();
+            var self = (VersionConflictRepository)(object)proxy;
+            self._target = target;
+            self._conflicts = conflicts;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (_conflicts.Armed && targetMethod?.Name == nameof(ITenantRepository.ReplaceOneRtEntityByIdAsync) &&
+                args is [_, _, RtClient client, ulong expectedVersion])
+            {
+                _conflicts.CountRefusal();
+                return Task.FromException(new RtVersionConflictException(client.ToRtEntityId(), expectedVersion));
+            }
+
+            try
+            {
+                return targetMethod!.Invoke(_target, args);
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException != null)
+            {
+                ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
     }
 
     /// <summary>An enforcing data policy for the owner: every Write evaluation answers <paramref name="decision" />.</summary>

@@ -65,7 +65,7 @@ types:
           - { name: name, valueType: String, description: "Unique provider name (same rule as on create)." }
           - { name: enabled, valueType: Boolean, isOptional: true, description: "Omitted is false, as in the REST body." }
           - { name: description, valueType: String, isOptional: true }
-          - { name: allowSelfRegistration, valueType: Boolean, isOptional: true, description: "Omitted is true, as in the REST body." }
+          - { name: allowSelfRegistration, valueType: Boolean, isOptional: true, description: "Omitted keeps the stored value (the create defaults an omitted value to true)." }
           - { name: defaultGroupRtId, valueType: String, isOptional: true }
           - { name: clientId, valueType: String, isOptional: true }
           - { name: clientSecret, valueType: String, isOptional: true, sensitive: true, description: "Omitted or empty keeps the stored secret. Write-only." }

@@ -651,7 +651,7 @@ public class AuthApiController(
             // found by email. An attacker could register a Google/Microsoft account with the
             // same email as an existing local user and inherit their roles and permissions.
             // Instead, each external provider login always creates a dedicated external user.
-            user = await CreateUserFromExternalProvider(claims, provider);
+            user = await CreateUserFromExternalProvider(claims, provider, rtIdentityProvider);
             if (user == null)
             {
                 return Redirect($"/{tenantId}/error?error=Failed to create user account");
@@ -711,7 +711,8 @@ public class AuthApiController(
     /// escalation where an external identity could inherit roles of an existing local user
     /// with the same email address.
     /// </summary>
-    private async Task<RtUser?> CreateUserFromExternalProvider(List<Claim> claims, string provider)
+    private async Task<RtUser?> CreateUserFromExternalProvider(List<Claim> claims, string provider,
+        RtIdentityProvider? rtIdentityProvider, bool directoryManaged = false)
     {
         // Try multiple claim types (different providers use different formats)
         var email = GetEmailFromClaims(claims);
@@ -764,7 +765,9 @@ public class AuthApiController(
             NormalizedUserName = userName.ToUpperInvariant(),
             Email = email,
             NormalizedEmail = email?.ToUpperInvariant(),
-            EmailConfirmed = email != null, // Trust external provider's email verification
+            // Confirmed only when the provider verified the address (email_verified, Entra xms_edov, LDAP by
+            // configuration), never because an e-mail is present; e-mail domain group rules read this.
+            EmailConfirmed = ExternalEmailVerification.IsVerified(rtIdentityProvider, claims, email, directoryManaged),
             FirstName = givenName ?? string.Empty,
             LastName = surname ?? string.Empty,
             SecurityStamp = Guid.NewGuid().ToString()
@@ -1372,7 +1375,9 @@ public class AuthApiController(
             // SECURITY: We intentionally do NOT auto-link LDAP logins to existing users
             // found by email. This prevents privilege escalation where an LDAP user could
             // inherit the roles of an existing local user with the same email address.
-            user = await CreateUserFromExternalProvider(claims, loginInfo.LoginProvider);
+            // The directory is administrator-managed: its e-mail counts as verified by configuration.
+            user = await CreateUserFromExternalProvider(claims, loginInfo.LoginProvider, rtLdapProvider,
+                directoryManaged: true);
             if (user == null)
             {
                 return new LdapLoginResultDto

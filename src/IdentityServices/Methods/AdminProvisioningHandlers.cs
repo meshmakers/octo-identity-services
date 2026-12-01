@@ -119,11 +119,25 @@ internal abstract class ExternalTenantUserMappingHandlerBase<TParameters, TResul
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    ///     When the target is the call's own tenant, the mapping check of <c>CreateMapping</c>: the groups the mapped person's
+    ///     first login joins there (provider default groups for <paramref name="sourceTenantId" />, every e-mail domain rule
+    ///     target) each need write data permission and the role change guard. Another target is judged by the grant rule of
+    ///     the service only, because the call's data policy cannot judge that tenant's groups. <c>null</c> when allowed.
+    /// </summary>
+    protected static async Task<CkMethodFailure?> CheckOwnTenantFirstLoginGroupsAsync(IdentityMethodCall call,
+        string tenantId, string? targetTenantId, string? sourceTenantId, CancellationToken cancellationToken) =>
+        string.Equals(targetTenantId?.Trim(), tenantId.Trim(), StringComparison.OrdinalIgnoreCase)
+            ? await AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync(call, sourceTenantId, cancellationToken)
+                .ConfigureAwait(false)
+            : null;
+
     /// <summary>The service that writes into the target tenant (created per call, from the services of the invocation).</summary>
     protected AdminProvisioningService Provisioning => ActivatorUtilities.CreateInstance<AdminProvisioningService>(Services);
 
     /// <summary>The declared failure of a provisioning outcome, or <c>null</c> when it is a success.</summary>
-    protected static CkMethodFailure? FailureOf(AdminProvisioningOutcome outcome) => outcome.Status switch
+    protected static CkMethodFailure? FailureOf(IdentityMethodCall call, AdminProvisioningOutcome outcome) =>
+        outcome.Status switch
     {
         AdminProvisioningStatus.TenantNotFound => new CkMethodFailure(AdminProvisioningMethodErrors.TenantNotFound),
         AdminProvisioningStatus.SourceTenantNotAncestor =>
@@ -137,6 +151,12 @@ internal abstract class ExternalTenantUserMappingHandlerBase<TParameters, TResul
             new CkMethodFailure(AdminProvisioningMethodErrors.HomeIdentityUnresolved),
         AdminProvisioningStatus.TenantInitializing => new CkMethodFailure(AdminProvisioningMethodErrors.TenantInitializing),
         AdminProvisioningStatus.MappingNotFound => new CkMethodFailure(AdminProvisioningMethodErrors.MappingNotFound),
+        // No new error code (that would be a Major of System.Identity); REST answers 400.
+        AdminProvisioningStatus.SourceUserNotFound => CrossTenantMethodSupport.ValidationFailed("sourceUserId"),
+        // The grant rule of the role change guard, judged in the target tenant (METHOD_FORBIDDEN, reason
+        // role-not-held); a role id the target does not know fails closed as a validation error (REST 400).
+        AdminProvisioningStatus.GrantRefused => call.Refuse(outcome.Decision!).Failure,
+        AdminProvisioningStatus.RoleIdUnknown => CrossTenantMethodSupport.ValidationFailed("roleIds"),
         _ => null
     };
 
@@ -172,7 +192,9 @@ internal abstract class ExternalTenantUserMappingHandlerBase<TParameters, TResul
 /// <remarks>
 ///     Before any write: the caller rule, the target-tenant rule (<c>tenant-out-of-scope</c>), the target tenant exists
 ///     (<c>TENANT_NOT_FOUND</c>), the source tenant is a registry ancestor of the target (<c>SOURCE_TENANT_NOT_ANCESTOR</c>)
-///     and no mapping exists for the source user (<c>MAPPING_ALREADY_EXISTS</c>, naming the existing one). Data access beyond
+///     and no mapping exists for the source user (<c>MAPPING_ALREADY_EXISTS</c>, naming the existing one); every
+///     role id names a role of the target (<c>METHOD_VALIDATION_FAILED</c> on <c>roleIds</c>) and the caller holds every
+///     built-in role the mapping gets there, <c>TenantOwners</c> included (<c>METHOD_FORBIDDEN</c>, <c>role-not-held</c>). Data access beyond
 ///     the call's tenant: the mapping, the <c>TenantOwners</c> membership and the identity provider in the target tenant,
 ///     written through the system context like the REST endpoint did; the target-tenant rule is the access rule for them.
 /// </remarks>
@@ -190,10 +212,17 @@ internal sealed class ExternalTenantUserMappingProvisionAdminHandler(IServicePro
             return refused;
         }
 
+        if (await CheckOwnTenantFirstLoginGroupsAsync(call, tenantId, parameters.TargetTenantId,
+                parameters.SourceTenantId, cancellationToken).ConfigureAwait(false) is { } firstLogin)
+        {
+            return firstLogin;
+        }
+
         var outcome = await Provisioning.CreateAsync(parameters.TargetTenantId, parameters.SourceTenantId,
             parameters.SourceUserId, parameters.SourceUserName, parameters.RoleIds,
-            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false)).ConfigureAwait(false);
-        return FailureOf(outcome) is { } failure
+            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false), call.Caller,
+            cancellationToken).ConfigureAwait(false);
+        return FailureOf(call, outcome) is { } failure
             ? failure
             : new ExternalTenantUserMappingProvisionAdminResult
                 { Value = ToRecord(call, outcome.Mapping!, outcome.GroupNames ?? []) };
@@ -220,10 +249,17 @@ internal sealed class ExternalTenantUserMappingProvisionAdminWithGroupsHandler(I
             return refused;
         }
 
+        if (await CheckOwnTenantFirstLoginGroupsAsync(call, tenantId, parameters.TargetTenantId,
+                parameters.SourceTenantId, cancellationToken).ConfigureAwait(false) is { } firstLogin)
+        {
+            return firstLogin;
+        }
+
         var outcome = await Provisioning.CreateWithGroupsAsync(parameters.TargetTenantId, parameters.SourceTenantId,
             parameters.SourceUserId, parameters.SourceUserName, parameters.GroupIds,
-            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false)).ConfigureAwait(false);
-        return FailureOf(outcome) is { } failure
+            await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false), call.Caller,
+            cancellationToken).ConfigureAwait(false);
+        return FailureOf(call, outcome) is { } failure
             ? failure
             : new ExternalTenantUserMappingProvisionAdminWithGroupsResult
                 { Value = ToRecord(call, outcome.Mapping!, outcome.GroupNames ?? []) };
@@ -268,10 +304,16 @@ internal sealed class ExternalTenantUserMappingProvisionCurrentUserHandler(IServ
                 });
         }
 
+        if (await CheckOwnTenantFirstLoginGroupsAsync(call, tenantId, parameters.TargetTenantId, callerTenantId,
+                cancellationToken).ConfigureAwait(false) is { } firstLogin)
+        {
+            return firstLogin;
+        }
+
         var (outcome, _) = await Provisioning.ProvisionCurrentUserAsync(parameters.TargetTenantId, userId, callerTenantId,
-            null, await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false),
+            null, await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false), call.Caller,
             cancellationToken).ConfigureAwait(false);
-        return FailureOf(outcome) is { } failure
+        return FailureOf(call, outcome) is { } failure
             ? failure
             : new ExternalTenantUserMappingProvisionCurrentUserResult
             {
@@ -362,7 +404,8 @@ internal sealed class ExternalTenantUserMappingRemoveAdminProvisioningHandler(IS
 ///         tenant or permits it, and the user exists there (<c>SOURCE_TENANT_NOT_PERMITTED</c>, one answer for every
 ///         refused source); no mapping exists for the source user (<c>MAPPING_ALREADY_EXISTS</c>); every group id names a
 ///         group of this tenant (<c>UNKNOWN_GROUP</c>); the role change guard admits the roles the mapping gains
-///         (<c>METHOD_FORBIDDEN</c> with the guard's <c>reason</c>). The stored user name is the one of the source
+///         (<c>METHOD_FORBIDDEN</c> with the guard's <c>reason</c>); the caller may add a member to every group the mapped
+///         person's first login joins (<see cref="AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync" />). The stored user name is the one of the source
 ///         tenant's user record.
 ///     </para>
 ///     <para>
@@ -435,6 +478,14 @@ internal sealed class ExternalTenantUserMappingCreateMappingHandler(IServiceProv
         if (!decision.IsAllowed)
         {
             return call.Refuse(decision).Failure!;
+        }
+
+        // The first login of the mapped person joins the Octo tenant provider's default group and the e-mail
+        // domain rule targets; the caller must be able to add a member to each of them directly.
+        if (await AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync(call, source.SourceTenantId,
+                cancellationToken).ConfigureAwait(false) is { } firstLogin)
+        {
+            return firstLogin;
         }
 
         var mapping = new RtExternalTenantUserMapping

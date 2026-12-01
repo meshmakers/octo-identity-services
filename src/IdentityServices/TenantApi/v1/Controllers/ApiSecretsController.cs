@@ -543,7 +543,13 @@ public class ApiSecretsController : ControllerBase
                     ValidationMessage(error.Parameters.GetValueOrDefault("field")));
                 return BadRequest(ModelState);
             })
-            .MapError(CkMethodErrorCodes.MethodHandlerFailed, _ => BadRequest(new InternalServerErrorDto(failedMessage)));
+            // Client.AddSecret / RemoveSecret carry the lost concurrent write as METHOD_HANDLER_FAILED + reason (no
+            // declared CONCURRENT_CHANGE on them); REST answers it with 409 as before the facade.
+            .MapError(CkMethodErrorCodes.MethodHandlerFailed, error =>
+                error.Parameters.GetValueOrDefault(CkMethodErrorParameters.Reason) ==
+                ClientSecretMethodErrors.ConcurrentChangeReason
+                    ? Problem(detail: ConcurrentChangeMessage, statusCode: StatusCodes.Status409Conflict)
+                    : BadRequest(new InternalServerErrorDto(failedMessage)));
 
     private static string ValidationMessage(string? field) => field switch
     {

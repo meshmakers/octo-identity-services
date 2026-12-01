@@ -12,7 +12,8 @@ public interface ILoginGroupAssignmentService
     /// <summary>
     /// Assigns groups to a newly created user based on:
     /// 1. The provider's DefaultGroupRtId (if set)
-    /// 2. Email domain group rules matching the user's email
+    /// 2. Email domain group rules matching the user's email, only when <c>EmailConfirmed</c> is set (the provider
+    ///    verified the address)
     /// </summary>
     Task AssignGroupsAsync(RtUser user, RtIdentityProvider? provider);
 

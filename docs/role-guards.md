@@ -76,6 +76,16 @@ Tenant owners could not hand out the roles their own blueprints seed (e.g. `Ener
   A group (or nested group tree) with app **and** platform roles needs only its platform roles held; the refusal lists only those. `self-grant` and
   `last-administrator` are unchanged and still win (a tenant owner cannot add themselves to an app-role group). Callers without `UserManagement` get no relaxation.
   The data-policy protection (`identity.administration`) is untouched.
+- **Platform names.** Tokens carry role **names**, so the guard judges the name the subject will carry, not only the entity:
+  a role whose `Name` or `NormalizedName` is a platform role name (`IPlatformRoleCatalog.IsPlatformRoleName`) counts as a platform role,
+  whatever its `RtWellKnownName` (a custom role or an app role named `UserManagement` must be held like the real one). A role name that
+  more than one role of the tenant carries is refused (`role-not-held`, the name listed), whether the change names it or gives its rtId;
+  the group, membership and mapping paths judge the role entities by rtId (`JudgeGrantOfTenantRoles`) instead of looking their names up
+  again. `EvaluateGrantOfRolesAsync` (roles of another tenant) applies the name rule and runs the ambiguity check over the role list
+  of the roles' own tenant its caller passes (`rolesOfTheirTenant`), never over the call's tenant. With an
+  unreadable platform role seed every name counts as a platform name (fail closed), so then even custom roles must be held.
+  Tests: `Authorization/RoleChangeGuardPlatformNameTests` (look-alike by name, by rtId, client grant, group membership, app role with a
+  platform name, resolved roles, ambiguous name, unreadable seed; custom and held roles stay free).
 - **Log.** Refusals are unchanged (WARN + `Identity.RoleChangeRefused`). An allowed grant of app roles the caller does not hold writes one INFO line
   `Role change allowed (app-role-grant): caller …, target …, app roles [...]` (`RoleChangeDecision.AppRolesNotHeld`); it is written only when the whole change is allowed.
 - **Tests:** `Api/TenantApi/AppRoleGrantTests` (REST, real MongoDB, production catalog: direct grant to client and user, group membership, group roles, nesting, each with
@@ -99,7 +109,7 @@ and gain the app role: `self-grant` only knew user sessions. Decision by Gerald 
   + `reason=self-grant`, WARN `caller client <id>` + `Identity.RoleChangeRefused`). The `title` reads "You cannot grant additional roles to yourself." for both callers.
 - **Free:** removing its own roles or memberships, granting to other clients and users (unchanged), and every path that does not call the guard: the bus
   path (`DistClientDto.AssignedRoleNames`, pipeline service accounts of the communication controller), Bootstrap seed, setup, the scratch-tenant creator grant
-  (`TenantOwners`), cross-tenant provisioning.
+  (`TenantOwners`). Cross-tenant admin provisioning applies the grant rule only, not the self-grant rule (see "Cross-tenant admin provisioning" below).
 - **Consequence:** a scratch-tenant creator client (`Create --scratch`, member of `TenantOwners`) can no longer give itself an app role a blueprint seeds later;
   a user administrator or another client grants it.
 - **Tests:** `Authorization/RoleChangeGuardClientSelfTests` (unit: membership by rtId and client id, group roles direct and nested, nesting, other client,
@@ -133,8 +143,30 @@ and gain the app role: `self-grant` only knew user sessions. Decision by Gerald 
 - **Role definitions:** `Role.UpdateRole` / `Role.DeleteRole` (REST `PUT` / `DELETE roles/{name}`) refuse a built-in role (`EvaluateRoleDefinition`,
   `built-in-role`, 409 on REST).
 - **Not guarded on purpose:** `GroupStore`/`ExternalTenantUserMappingStore` and everything that uses them directly: Bootstrap seed, setup, scratch-tenant grant,
-  cross-tenant provisioning (`AdminProvisioningController`), `LoginGroupAssignmentService`. Group methods call `EvaluateAsync(caller, RoleGraphChange)`
-  and answer `METHOD_FORBIDDEN` with the `reason`; direct client roles: see the section on client roles.
+  `LoginGroupAssignmentService`. Group methods call `EvaluateAsync(caller, RoleGraphChange)` and answer `METHOD_FORBIDDEN` with the `reason`; direct client
+  roles: see the section on client roles.
+- **Cross-tenant admin provisioning:** `ExternalTenantUserMapping.ProvisionAdmin-1`, `ProvisionAdminWithGroups-1` and `ProvisionCurrentUser-1`
+  (REST `POST adminProvisioning/{targetTenantId}`, `…/withGroups`, `…/provisionCurrentUser`) write into another tenant through the system context and
+  apply the **grant rule**: the caller may grant there only the built-in roles it holds (app roles free for a holder of `UserManagement`). Before
+  any write, `AdminProvisioningService` resolves every granted role **in the target tenant** - the mapped role ids, every role of `TenantOwners` when they
+  contain `TenantManagement`, the effective roles (own and nested groups, depth 10) of every chosen group, every role `ProvisionCurrentUser` gives on create
+  or repair (all but `AiBudgetAdmin`) - and judges the role entities with `IRoleChangeGuard.EvaluateGrantOfRolesAsync`, which reads `rtWellKnownName` and
+  the platform role catalog from the entity and looks nothing up again in the call's tenant (a role only the target knows is still judged). It passes
+  every role of the target, read in the same session, so a granted role whose name another role of the target carries (a custom role `Reports` beside
+  an app role `Reports`) is refused with its name: the token carries only the name. A refusal is
+  `METHOD_FORBIDDEN` with `reason=role-not-held` and `roleNames` (REST 403); a role id that names no role of the target is `METHOD_VALIDATION_FAILED` on
+  `roleIds` (REST 400, fail closed: seeded role ids are fixed, so an id unknown today could grant later). Nothing is written then: no mapping, no
+  membership, no identity provider. The self-grant and last-administrator rules do not apply: `ProvisionCurrentUser` provisions the caller by purpose,
+  and the grant rule already limits every call to the roles the caller holds. Before this rule these paths were unguarded, so a caller with only
+  `UserManagement` could give a mapping `TenantOwners`. The groups the mapped person's first login joins in the target are granted too and judged the same
+  way: the default group of every enabled Octo tenant provider of the target for the source tenant and the target group of every e-mail domain rule of the
+  target (all rule targets, fail closed); their effective roles are resolved in the target and added to the granted roles on all three methods and every
+  target. When the target is the call's own tenant, the handlers also run the mapping check of `CreateMapping` (`CheckMappingFirstLoginGroupsAsync`: write
+  data permission and the guard per group); for another target only the grant rule applies, because the call's data policy cannot judge that tenant's
+  groups. Tests: `AdminProvisioningRestMethodFacadeTests.B1_…` to `B7b_…` (real MongoDB, real child tenants; B1, B2, B4 and B6 over the method and REST,
+  B3, B5, B7 and B7b over the method, whose REST facade is the same handler), `FirstLogin_…` (first-login groups, own tenant and child target) and
+  `Ambiguous_…` (a role name two roles of the target carry, on all three methods, own tenant and child; ProvisionAdmin also over REST; a unique custom
+  role stays free).
 - **Tests:** `Api/TenantApi/GroupRoleChangeGuardTests` (REST on real MongoDB: self-grant direct / via parent / via child / via mapping, role-not-held for roles, members,
   clients, nested groups, mappings, idempotent re-add, last administrator for member removal, role removal, delete, child group, mapping update / delete, mapping-in-group,
   clients not counting, built-in role rename / delete, audit record, unchanged flows) and `Authorization/RoleGraphTests` (holders, clone, cycle, references).
@@ -183,7 +215,8 @@ fallback for a tenant without a usable group. `TenantOwners` carries every built
 administrator lacks the role until then (see "API secret writes need `SecretManagement`" in `docs/architecture.md`); the XML doc of `AddToTenantOwnersAsync` ("every non-secret built-in role") predates that change. The step is idempotent (an existing membership is not added again; a setup
 re-run is refused anyway while users exist) and optional like the file roles: a tenant without the group logs a warning and keeps the direct roles. The setup goes
 through the stores, not the guarded controllers, on purpose. The scratch-tenant creator (`ScratchTenantGrantService`) and cross-tenant admin provisioning
-(`AdminProvisioningController`) already put their subject into `TenantOwners`; nothing changed there.
+(`AdminProvisioningController`) already put their subject into `TenantOwners`; nothing changed there (provisioning now judges that grant with
+the grant rule, see above).
 The direct-role fallback (tenant without `TenantOwners`, `AddDirectAdministratorRolesAsync`) also grants `DataModelManagement`: the asset
 repository's `DataModelManagementPolicy` requires that role for `ImportCk`, catalog imports, `FixAll`, blueprint install/update/uninstall and catalog
 refresh, so a fallback administrator would otherwise be locked out of every data model change. `TenantOwners` already carries the role (bootstrap seed,

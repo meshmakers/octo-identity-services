@@ -165,12 +165,14 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
         var groupRtId = await SeedGroupInTenantAsync(childTenantId, "Viewers");
 
         var marker = Guid.NewGuid().ToString("N")[..12];
+        // The source user exists in the source tenant (an unknown source user is refused).
+        var sourceUserRtId = await SeedUserInSystemTenantAsync($"cwg-{marker}", $"cwg-{marker}@example.io");
         var controller = CreateController(systemContext);
 
         var action = await controller.CreateWithGroups(childTenantId, new CreateExternalTenantUserGroupMappingDto
         {
             SourceTenantId = systemContext.TenantId,
-            SourceUserId = OctoObjectId.GenerateNewId().ToString(),
+            SourceUserId = sourceUserRtId.ToString(),
             SourceUserName = $"cwg-{marker}@example.io",
             GroupIds = [groupRtId]
         });
@@ -264,16 +266,17 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
         return tenantId;
     }
 
-    private async Task SeedUserInSystemTenantAsync(string userName, string email)
+    private async Task<OctoObjectId> SeedUserInSystemTenantAsync(string userName, string email)
     {
         var repo = _fixture.GetSystemContext().GetSystemTenantRepositoryAsAdmin();
         using var session = await repo.GetSessionAsync();
         session.StartTransaction();
+        var rtId = OctoObjectId.GenerateNewId();
         try
         {
             await repo.InsertOneRtEntityAsync(session, new RtUser
             {
-                RtId = OctoObjectId.GenerateNewId(),
+                RtId = rtId,
                 UserName = userName,
                 NormalizedUserName = userName.ToUpperInvariant(),
                 Email = email,
@@ -281,6 +284,7 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
                 SecurityStamp = Guid.NewGuid().ToString()
             });
             await session.CommitTransactionAsync();
+            return rtId;
         }
         catch
         {
