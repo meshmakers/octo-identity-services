@@ -5,7 +5,7 @@ applies_to: "tests/**"
 
 # Integration-test fixtures and parallel hosts
 
-## Integration-Test-Fixtures: fünf Collections, fünf Container
+## Integration-test fixtures: five collections, five containers
 
 > **State of the code (checked 2026-11-16):** the collection classes this section names
 > (`IdentityPersistenceCollection`, `WebFactoryCollection`, the folder `tests/…/Collections/`) do not exist in this
@@ -15,43 +15,41 @@ applies_to: "tests/**"
 > The container counts, test counts and run times in this section and in the last section of this file were measured
 > with the collection fixtures and do not describe the current code; the advice to re-run serially (`-m:1`) holds.
 
-`IdentityServices.IntegrationTests` teilt seine MongoDB-Testcontainer über **Collection**-Fixtures, nicht
-mehr über `IClassFixture` (das erzeugt eine Fixture-Instanz **pro Testklasse** — vorher 32 Container pro
-Lauf, davon ~50 % der CI-Testzeit reines Setup). Die Definitionen liegen in `tests/…/Collections/`:
+`IdentityServices.IntegrationTests` shares its MongoDB Testcontainers through **collection** fixtures, no longer through
+`IClassFixture` (which creates one fixture instance **per test class** — formerly 32 containers per run, about 50 % of
+the CI test time pure setup). The definitions live in `tests/…/Collections/`:
 
-| Collection | Fixture | Wer |
+| Collection | Fixture | Used by |
 | --- | --- | --- |
-| `IdentityPersistence` | `IdentityServicesFixture` | 14 Persistence-Klassen |
-| `DataProtectionKeySeed` | `IdentityServicesFixture` | nur `DataProtectionKeySeedIntegrationTests` |
-| `DataProtectionKeyEncryption` | `IdentityServicesFixture` | nur `DataProtectionKeyEncryptionIntegrationTests` (leert den Key-Store je Fact) |
-| `VirginBootstrap` | `VirginBootstrapFixture` | nur `VirginSystemDatabaseBootstrapIntegrationTests` |
-| `ZWebFactory` | `CustomWebApplicationFactory` | 15 HTTP-Klassen (Basis `IntegrationTestBase`) |
-| `ZSetupApi` | `CustomWebApplicationFactory` | nur `SetupApiTests` |
+| `IdentityPersistence` | `IdentityServicesFixture` | 14 persistence classes |
+| `DataProtectionKeySeed` | `IdentityServicesFixture` | only `DataProtectionKeySeedIntegrationTests` |
+| `DataProtectionKeyEncryption` | `IdentityServicesFixture` | only `DataProtectionKeyEncryptionIntegrationTests` (empties the key store per fact) |
+| `VirginBootstrap` | `VirginBootstrapFixture` | only `VirginSystemDatabaseBootstrapIntegrationTests` |
+| `ZWebFactory` | `CustomWebApplicationFactory` | 15 HTTP classes (base `IntegrationTestBase`) |
+| `ZSetupApi` | `CustomWebApplicationFactory` | only `SetupApiTests` |
 
-**Regel für neue Testklassen:** `[Collection(IdentityPersistenceCollection.Name)]` bzw.
-`[Collection(WebFactoryCollection.Name)]` setzen und alle Entitäten mit GUID-Suffix anlegen
-(`$"foo-{Guid.NewGuid():N}"`) — dann ist der akkumulierte Zustand der Geschwisterklassen unsichtbar.
-Wer auf den Zustand der **ganzen** Datenbank angewiesen ist (leere Collection erwartet, alles löscht,
-System-Tenant droppt), bekommt eine **eigene** Collection — so wie die drei Einzelgänger oben. Ein
-Container mehr ist billiger als ein flakiger oder vakuum-grüner Test; niemals stattdessen die Assertion
-aufweichen. Vorbild: `octo-asset-repo-services` (7 Collections) / `octo-communication-controller-services`
-.
+**Rule for new test classes:** set `[Collection(IdentityPersistenceCollection.Name)]` or
+`[Collection(WebFactoryCollection.Name)]` and create all entities with a GUID suffix
+(`$"foo-{Guid.NewGuid():N}"`) — then the accumulated state of the sibling classes is invisible.
+Whoever depends on the state of the **whole** database (expects an empty collection, deletes everything, drops the
+system tenant) gets a collection of **its own** — like the three loners above. One more container is cheaper than a
+flaky or vacuously green test; never weaken the assertion instead. Model: `octo-asset-repo-services` (7 collections) /
+`octo-communication-controller-services`.
 
-## 🔴 Collections laufen PARALLEL — prozessweiter Zustand ist die Fehlerklasse
+## 🔴 Collections run IN PARALLEL — process-wide state is the error class
 
-`xunit.runner.json` hält `parallelizeTestCollections: true` mit `maxParallelThreads: 4`. (Diese Doku
-behauptete früher `false`; das war falsch.) Nur **ein** MongoDB-Container lebt
-gleichzeitig — die Isolationsgrenze ist die **Datenbank**, nicht der Server —, aber bis zu
-vier Collections bauen gleichzeitig Hosts hoch und ab.
+`xunit.runner.json` keeps `parallelizeTestCollections: true` with `maxParallelThreads: 4`. (This doc used to claim
+`false`; that was wrong.) Only **one** MongoDB container lives at a time — the isolation boundary is the **database**,
+not the server —, but up to four collections build up and tear down hosts at the same time.
 
-Damit ist **jeder prozessweite Zustand ein Race**, und das ist die einzige Fehlerklasse, die diese
-Suite wirklich flakig macht. Bisher dreimal getreten:
+So **every piece of process-wide state is a race**, and that is the only class of error that really makes this suite
+flaky. It has occurred three times so far:
 
-| Geteilter Zustand | Symptom | Behandlung |
+| Shared state | Symptom | Handling |
 | --- | --- | --- |
-| Test-Tenant-ID `test-tenant` (⇒ DB-Name, serverweiter Namensraum) | Fixtures überschreiben sich | GUID-Suffix |
-| System-Tenant-ID `octosystem` ⇒ statisches `DefaultConfigurationCreatorServiceBase.TenantsInHandling` | Fixtures überspringen still den CK-Import, dann `CkCacheException` | GUID-Suffix, Präfix gekürzt |
-| **statisches `NLog.LogManager.Configuration`** | `ConfigurationException: LogManager configuration not found` aus `HostedInitializer.StartAsync`, wandernde Testmenge | Aufrufer tolerant |
+| Test tenant id `test-tenant` (⇒ DB name, server-wide namespace) | Fixtures overwrite each other | GUID suffix |
+| System tenant id `octosystem` ⇒ static `DefaultConfigurationCreatorServiceBase.TenantsInHandling` | Fixtures silently skip the CK import, then `CkCacheException` | GUID suffix, prefix shortened |
+| **static `NLog.LogManager.Configuration`** | `ConfigurationException: LogManager configuration not found` from `HostedInitializer.StartAsync`, a wandering set of tests | Caller tolerant |
 
 **Machine-wide state counts too.** In the Development environment `OpenIddictConfiguration`
 calls `AddDevelopmentSigningCertificate()`, which publishes **every** certificate with subject
@@ -153,47 +151,44 @@ unrelated classes, a run that never ends. `Infrastructure/TestHostMongoClientRel
 (`$currentOp` by the host's system database name) and turns red within seconds against such a feed — then rebuild the chain
 (`Invoke-BuildRange` from `octo-construction-kit-engine-mongodb`, or the whole DebugL chain) before you hunt for test defects.
 
-Der NLog-Fall ist der einzige, den man **nicht** per-Fixture eindeutig machen kann: `Program.cs` lädt
-die globale Konfiguration am Entry-Point und räumt sie im `finally` mit `LogManager.Shutdown()` wieder
-ab (dort gegen den Segfault beim Prozessende auf Linux). Unter `WebApplicationFactory<Program>` läuft
-der Entry-Point pro Factory-Instanz und `app.Run()` wird kurzgeschlossen — das `finally` feuert also
-direkt nach dem Host-Build, während eine andere Factory die Konfiguration gerade liest. Deshalb fängt
-`DefaultConfigurationCreatorService.InitializeAsync` die `ConfigurationException` und warnt nur;
-`DiagnosticsService` selbst **wirft weiter**, weil sein anderer Aufrufer der operator-sichtbare
-`DiagnosticsController` ist, wo ein stiller No-op der schlimmere Fehler wäre.
+The NLog case is the only one that **cannot** be made unique per fixture: `Program.cs` loads the global configuration
+at the entry point and clears it again in the `finally` with `LogManager.Shutdown()` (there against the segfault at
+process end on Linux). Under `WebApplicationFactory<Program>` the entry point runs once per factory instance and
+`app.Run()` is short-circuited — so the `finally` fires right after the host build, while another factory is just
+reading the configuration. That is why `DefaultConfigurationCreatorService.InitializeAsync` catches the
+`ConfigurationException` and only warns; `DiagnosticsService` itself **keeps throwing**, because its other caller is the
+operator-visible `DiagnosticsController`, where a silent no-op would be the worse error.
 
-**Regel für neue Tests und neuen Startup-Code:** bevor du etwas in einen `static` legst oder aus einem
-`static` liest, das ein Host beim Start oder beim Dispose anfasst — annehmen, dass vier Hosts es
-gleichzeitig tun. Ein wandernder Satz fehlgeschlagener Tests über mehrere Retry-Versuche ist die
-Signatur dieser Klasse, nie ein Testdefekt.
+**Rule for new tests and new startup code:** before you put something into a `static`, or read something from a
+`static`, that a host touches at start or at dispose — assume that four hosts do it at the same time. A wandering set
+of failed tests across several retry attempts is the signature of this class, never a test defect.
 
-## 🔴 `dotnet test` auf der Solution startet alle vier Testhosts gleichzeitig
+## 🔴 `dotnet test` on the solution starts all four test hosts at the same time
 
-`dotnet test <sln>` baut und startet die vier Testprojekte **parallel** (ein Testhost-Prozess pro Projekt).
-`IdentityServices.IntegrationTests` fährt dabei seine MongoDB-Testcontainer hoch, während die drei Unit-Test-Hosts
-dieselbe Maschine belegen — Container-Kontention, die es beim Einzelaufruf nicht gibt. Vor der Umstellung auf
-Collection-Fixtures, als jede Testklasse ihren eigenen Container bekam (32 Container pro Lauf), war das massiv: dasselbe
-Integrationsprojekt **einzeln** 4:48 mit 188/188 grün — **in der Solution** 27 min, mit sporadischem `commitTransaction
-... has been aborted`, weil der Tenant-Setup in einer Mongo-Transaktion läuft und unter Last das 60-s-Default-Limit
-riss.
+`dotnet test <sln>` builds and starts the four test projects **in parallel** (one test host process per project).
+`IdentityServices.IntegrationTests` starts its MongoDB Testcontainers while the three unit-test hosts occupy the same
+machine — container contention that does not exist for a single call. Before the switch to collection fixtures, when
+every test class got its own container (32 containers per run), this was massive: the same integration project
+**alone** took 4:48 with 188/188 green — **in the solution** 27 min, with sporadic `commitTransaction
+... has been aborted`, because the tenant setup runs in a Mongo transaction and under load exceeded the 60 s default
+limit.
 
-Die Umstellung hat beide Ursachen entschärft (5 statt 32 Container, `transactionLifetimeLimitSeconds = 300`);
-gemessen danach: Solution-Lauf 1:37, alle 681 Tests grün. **Der Mechanismus ist aber nicht weg** — auf
-einer belasteten Maschine bleibt der parallele Solution-Lauf die anfälligste Variante. Bei einem
-Abbruch aus dieser Ecke (Transaktions-Abort, Testcontainer-Timeout) also erst seriell gegenprüfen,
-bevor man ihn für einen echten Testfehler hält:
+The switch has weakened both causes (5 instead of 32 containers, `transactionLifetimeLimitSeconds = 300`); measured
+afterwards: solution run 1:37, all 681 tests green. **The mechanism is not gone, though** — on a loaded machine the
+parallel solution run remains the most fragile variant. When a run aborts in this area (transaction abort, Testcontainers
+timeout), first check it serially before you treat it as a real test failure:
 
 ```bash
-dotnet test Octo.Identity.sln -c DebugL -m:1      # Projekte nacheinander
-# oder Projekte einzeln:
+dotnet test Octo.Identity.sln -c DebugL -m:1      # projects one after the other
+# or the projects individually:
 dotnet test tests/IdentityServices.IntegrationTests/IdentityServices.IntegrationTests.csproj -c DebugL
 dotnet test tests/IdentityServices.UnitTests/IdentityServices.UnitTests.csproj -c DebugL
 dotnet test tests/IdentityServerPersistence.UnitTests/IdentityServerPersistence.UnitTests.csproj -c DebugL
 dotnet test tests/Authentication.UnitTests/Authentication.UnitTests.csproj -c DebugL
 ```
 
-Das ist eine Empfehlung zur **Ausführungsart**, keine Erlaubnis, Projekte wegzulassen: grün müssen
-weiterhin alle vier sein.
+This is a recommendation for the **way of running**, not a permission to leave projects out: all four must still be
+green.
 
 ## Load on the machine
 

@@ -1,44 +1,44 @@
 ---
-description: "Background: concept and decisions for two-factor authentication (German)"
+description: "Background: concept and decisions for two-factor authentication"
 background: true
 ---
 
-# Konzept: Two-Factor Authentication (2FA)
+# Concept: Two-Factor Authentication (2FA)
 
-## Status: Entscheidungen getroffen - Bereit zur Implementierung
+## Status: Decisions made - Ready for implementation
 
-## 1. Ist-Zustand
+## 1. Current state
 
-### Was bereits existiert:
-- `RtUser.TwoFactorEnabled` Flag im Datenmodell
-- Login-Endpoint erkennt 2FA-Anforderung und gibt `RequiresTwoFactor = true` zurück
-- `AddDefaultTokenProviders()` registriert die Standard ASP.NET Core Identity Token Provider:
-  - Email Token Provider
-  - Phone Number Token Provider
-  - Authenticator Token Provider (TOTP für Apps wie Google Authenticator)
+### What already exists:
+- `RtUser.TwoFactorEnabled` flag in the data model
+- The login endpoint detects the 2FA requirement and returns `RequiresTwoFactor = true`
+- `AddDefaultTokenProviders()` registers the standard ASP.NET Core Identity token providers:
+  - Email token provider
+  - Phone number token provider
+  - Authenticator token provider (TOTP for apps like Google Authenticator)
 
-### Was fehlt:
-1. **Kein 2FA-Setup-Endpoint** - Benutzer können 2FA nicht aktivieren
-2. **Kein 2FA-Login-Endpoint** - Nach `RequiresTwoFactor = true` gibt es keinen Weg, den 2FA-Code einzugeben
-3. **Keine Angular UI** für 2FA-Setup oder 2FA-Login
-4. **Keine Recovery Codes** - Für den Fall, dass der Authenticator verloren geht
+### What is missing:
+1. **No 2FA setup endpoint** - users cannot enable 2FA
+2. **No 2FA login endpoint** - after `RequiresTwoFactor = true` there is no way to enter the 2FA code
+3. **No Angular UI** for 2FA setup or 2FA login
+4. **No recovery codes** - for the case that the authenticator is lost
 
-## 2. Geplante Architektur
+## 2. Planned architecture
 
-### 2.1 Unterstützte 2FA-Methoden (Phase 1)
+### 2.1 Supported 2FA methods (phase 1)
 
-| Methode | Beschreibung | Status |
-|---------|--------------|--------|
+| Method | Description | Status |
+|--------|-------------|--------|
 | **TOTP Authenticator** | Google Authenticator, Microsoft Authenticator, etc. | ✅ Phase 1 |
-| **Email Code** | Code per E-Mail senden (wenn konfiguriert) | ✅ Phase 1 |
-| **Recovery Codes** | 10 Einmal-Codes für Notfälle | ✅ Phase 1 |
-| **Remember Machine** | 2FA für X Tage überspringen | ✅ Phase 1 |
-| ~~SMS Code~~ | Code per SMS senden | ❌ Nicht geplant |
-| **Erzwungene 2FA** | 2FA-Pflicht für bestimmte Rollen | 📋 Phase 2 |
+| **Email Code** | Send the code by e-mail (if configured) | ✅ Phase 1 |
+| **Recovery Codes** | 10 one-time codes for emergencies | ✅ Phase 1 |
+| **Remember Machine** | Skip 2FA for X days | ✅ Phase 1 |
+| ~~SMS Code~~ | Send the code by SMS | ❌ Not planned |
+| **Enforced 2FA** | 2FA mandatory for certain roles | 📋 Phase 2 |
 
-### 2.2 API Endpoints
+### 2.2 API endpoints
 
-#### Setup Endpoints (ManageApiController)
+#### Setup endpoints (ManageApiController)
 
 ```
 GET  /api/manage/2fa/status
@@ -59,7 +59,7 @@ POST /api/manage/2fa/recovery-codes/generate
      → { recoveryCodes: string[] }
 ```
 
-#### Login Endpoints (AuthApiController)
+#### Login endpoints (AuthApiController)
 
 ```
 POST /api/auth/login-2fa
@@ -71,39 +71,39 @@ POST /api/auth/login-recovery
      → { success: bool, redirectUrl: string }
 ```
 
-### 2.3 Angular UI Komponenten
+### 2.3 Angular UI components
 
 ```
 features/
 ├── manage/
 │   └── two-factor/
-│       ├── two-factor-setup.component.ts    # QR-Code anzeigen, Code verifizieren
-│       ├── two-factor-status.component.ts   # 2FA aktivieren/deaktivieren
-│       └── recovery-codes.component.ts      # Recovery Codes anzeigen/generieren
+│       ├── two-factor-setup.component.ts    # Show QR code, verify code
+│       ├── two-factor-status.component.ts   # Enable/disable 2FA
+│       └── recovery-codes.component.ts      # Show/generate recovery codes
 └── login/
-    └── two-factor-login.component.ts        # 2FA-Code eingeben beim Login
+    └── two-factor-login.component.ts        # Enter the 2FA code at login
 ```
 
-### 2.4 Datenbank-Änderungen
+### 2.4 Database changes
 
-Das `RtUser` Model benötigt möglicherweise zusätzliche Felder:
+The `RtUser` model may need additional fields:
 
 ```yaml
 # ConstructionKit/System.Identity-1.0.0/types/User.yaml
 attributes:
-  # Bereits vorhanden:
+  # Already present:
   - TwoFactorEnabled: bool
 
-  # Möglicherweise neu (prüfen ob durch Identity abstrahiert):
-  - AuthenticatorKey: string?        # Geheimer Schlüssel für TOTP
-  - RecoveryCodesHash: string?       # Gehashte Recovery Codes
+  # Possibly new (check whether abstracted by Identity):
+  - AuthenticatorKey: string?        # Secret key for TOTP
+  - RecoveryCodesHash: string?       # Hashed recovery codes
 ```
 
-**Frage:** Werden diese Felder von ASP.NET Core Identity automatisch in separaten Tabellen/Collections gespeichert, oder müssen wir sie explizit im Model definieren?
+**Question:** Does ASP.NET Core Identity store these fields automatically in separate tables/collections, or do we have to define them explicitly in the model?
 
-## 3. Integration Tests für 2FA
+## 3. Integration tests for 2FA
 
-### 3.1 Ansatz 1: Echte TOTP-Codes generieren
+### 3.1 Approach 1: Generate real TOTP codes
 
 ```csharp
 // NuGet: Otp.NET
@@ -111,39 +111,39 @@ using OtpNet;
 
 public async Task Login_WithTwoFactor_And_ValidCode_Succeeds()
 {
-    // 1. User mit 2FA erstellen
+    // 1. Create a user with 2FA
     var user = await CreateTestUserAsync(userName, password: password);
 
-    // 2. Authenticator Key setzen
+    // 2. Set the authenticator key
     var key = KeyGeneration.GenerateRandomKey(20);
     var base32Key = Base32Encoding.ToString(key);
     await userManager.SetAuthenticationTokenAsync(user,
         "[AspNetUserStore]", "AuthenticatorKey", base32Key);
     await userManager.SetTwoFactorEnabledAsync(user, true);
 
-    // 3. Login (gibt RequiresTwoFactor zurück)
+    // 3. Login (returns RequiresTwoFactor)
     var loginResult = await LoginAsync(userName, password);
     loginResult.RequiresTwoFactor.Should().BeTrue();
 
-    // 4. TOTP-Code generieren
+    // 4. Generate the TOTP code
     var totp = new Totp(key);
     var code = totp.ComputeTotp();
 
-    // 5. 2FA-Login
+    // 5. 2FA login
     var result = await Login2faAsync(code);
     result.Success.Should().BeTrue();
 }
 ```
 
-**Vorteile:**
-- Testet den echten Flow
-- Keine Mocks nötig
+**Advantages:**
+- Tests the real flow
+- No mocks needed
 
-**Nachteile:**
-- Abhängigkeit von Otp.NET NuGet Package
-- Zeitabhängig (TOTP-Codes sind nur 30 Sekunden gültig)
+**Disadvantages:**
+- Depends on the Otp.NET NuGet package
+- Time-dependent (TOTP codes are valid for only 30 seconds)
 
-### 3.2 Ansatz 2: Test Token Provider
+### 3.2 Approach 2: Test token provider
 
 ```csharp
 // In CustomWebApplicationFactory
@@ -177,35 +177,35 @@ public class TestTwoFactorTokenProvider : IUserTwoFactorTokenProvider<RtUser>
 }
 ```
 
-**Vorteile:**
-- Einfach zu testen (Code ist immer "123456")
-- Keine externe Abhängigkeit
+**Advantages:**
+- Easy to test (the code is always "123456")
+- No external dependency
 
-**Nachteile:**
-- Testet nicht den echten TOTP-Algorithmus
-- Muss sorgfältig konfiguriert werden
+**Disadvantages:**
+- Does not test the real TOTP algorithm
+- Must be configured carefully
 
-### 3.3 Gewählter Ansatz: Option C (Kombiniert) ✅
+### 3.3 Chosen approach: Option C (combined) ✅
 
-**Unit Tests mit Test Token Provider:**
+**Unit tests with the test token provider:**
 ```csharp
-// Schnelle Tests mit festem Code
+// Fast tests with a fixed code
 [Fact]
 public async Task TwoFactorLogin_WithTestCode_Succeeds()
 {
-    // Test Token Provider akzeptiert immer "123456"
+    // The test token provider always accepts "123456"
     var result = await Login2faAsync("123456");
     result.Success.Should().BeTrue();
 }
 ```
 
-**Integration Tests mit echten TOTP-Codes:**
+**Integration tests with real TOTP codes:**
 ```csharp
-// Realistische E2E Tests
+// Realistic E2E tests
 [Fact]
 public async Task TwoFactorLogin_WithRealTOTP_Succeeds()
 {
-    // Echter TOTP-Code wird generiert
+    // A real TOTP code is generated
     var totp = new Totp(authenticatorKey);
     var code = totp.ComputeTotp();
 
@@ -214,88 +214,88 @@ public async Task TwoFactorLogin_WithRealTOTP_Succeeds()
 }
 ```
 
-**Konfiguration in CustomWebApplicationFactory:**
+**Configuration in CustomWebApplicationFactory:**
 ```csharp
-// Für Unit Tests: Test Token Provider registrieren
+// For unit tests: register the test token provider
 services.Configure<IdentityOptions>(options =>
 {
     options.Tokens.AuthenticatorTokenProvider = "TestAuthenticator";
 });
 services.AddTransient<IUserTwoFactorTokenProvider<RtUser>, TestTwoFactorTokenProvider>();
 
-// Für Integration Tests: Standard Provider verwenden (default)
+// For integration tests: use the standard provider (default)
 ```
 
-## 4. Getroffene Entscheidungen
+## 4. Decisions made
 
-### Entscheidung 1: 2FA-Methoden ✅
+### Decision 1: 2FA methods ✅
 - [x] **TOTP Authenticator** (Google Authenticator, Microsoft Authenticator, etc.)
-- [x] **Email-basierte Codes** (wenn E-Mail-Service konfiguriert)
-- [ ] ~~SMS-basierte Codes~~ (nicht in Phase 1)
-- [x] **Recovery Codes** (10 Stück, einmal verwendbar)
+- [x] **Email-based codes** (if the e-mail service is configured)
+- [ ] ~~SMS-based codes~~ (not in phase 1)
+- [x] **Recovery codes** (10 of them, single use)
 
-### Entscheidung 2: "Remember this machine" ✅
-- **Ja**, wird implementiert
-- 2FA wird für konfigurierbare Zeit (z.B. 30 Tage) auf diesem Gerät übersprungen
-- Erfordert zusätzliches Cookie (`2fa_remember`)
+### Decision 2: "Remember this machine" ✅
+- **Yes**, will be implemented
+- 2FA is skipped on this device for a configurable time (e.g. 30 days)
+- Requires an additional cookie (`2fa_remember`)
 
-### Entscheidung 3: Recovery Codes ✅
-- **10 Codes** werden generiert
-- **Einmal verwendbar** - nach Verwendung wird der Code invalidiert
-- Benutzer kann neue Codes generieren (alle alten werden ungültig)
+### Decision 3: Recovery codes ✅
+- **10 codes** are generated
+- **Single use** - after use the code is invalidated
+- The user can generate new codes (all old ones become invalid)
 
-### Entscheidung 4: Erzwungene 2FA
-- **Phase 2** - wird in der zweiten Implementierungsrunde umgesetzt
-- Dann: Konfigurierbar pro Rolle (z.B. Admin muss 2FA haben)
+### Decision 4: Enforced 2FA
+- **Phase 2** - implemented in the second implementation round
+- Then: configurable per role (e.g. admins must have 2FA)
 
-### Entscheidung 5: Test-Strategie ✅
-- **Option C: Beide Ansätze**
-- Unit Tests: Test Token Provider für schnelle, isolierte Tests
-- Integration Tests: Echte TOTP-Codes mit `Otp.NET` für E2E-Tests
+### Decision 5: Test strategy ✅
+- **Option C: both approaches**
+- Unit tests: test token provider for fast, isolated tests
+- Integration tests: real TOTP codes with `Otp.NET` for E2E tests
 
-### Entscheidung 6: Angular UI Design ✅
-- **LCARS-Design** für alle 2FA-Komponenten
-- **QR-Code mit Octo-Logo** (Meshmakers Logo) in der Mitte
-- Verwendet QRCoder mit Logo-Overlay
+### Decision 6: Angular UI design ✅
+- **LCARS design** for all 2FA components
+- **QR code with the Octo logo** (Meshmakers logo) in the middle
+- Uses QRCoder with a logo overlay
 
-## 5. Implementierungs-Phasen
+## 5. Implementation phases
 
-### Phase 1.1: Backend API - TOTP Authenticator
-1. `GET /api/manage/2fa/status` - 2FA-Status abfragen
-2. `POST /api/manage/2fa/authenticator/setup` - QR-Code generieren (mit Octo-Logo)
-3. `POST /api/manage/2fa/authenticator/verify` - Code verifizieren & 2FA aktivieren
-4. `POST /api/manage/2fa/disable` - 2FA deaktivieren
-5. `POST /api/auth/login-2fa` - 2FA-Login mit TOTP-Code
-6. `POST /api/auth/login-2fa-email` - 2FA-Login mit Email-Code
+### Phase 1.1: Backend API - TOTP authenticator
+1. `GET /api/manage/2fa/status` - query the 2FA status
+2. `POST /api/manage/2fa/authenticator/setup` - generate the QR code (with the Octo logo)
+3. `POST /api/manage/2fa/authenticator/verify` - verify the code & enable 2FA
+4. `POST /api/manage/2fa/disable` - disable 2FA
+5. `POST /api/auth/login-2fa` - 2FA login with a TOTP code
+6. `POST /api/auth/login-2fa-email` - 2FA login with an e-mail code
 
 ### Phase 1.2: Backend API - Recovery & Remember
-1. `POST /api/manage/2fa/recovery-codes/generate` - Recovery Codes generieren
-2. `POST /api/auth/login-recovery` - Login mit Recovery Code
-3. "Remember this machine" Cookie-Handling im 2FA-Login
+1. `POST /api/manage/2fa/recovery-codes/generate` - generate recovery codes
+2. `POST /api/auth/login-recovery` - login with a recovery code
+3. "Remember this machine" cookie handling in the 2FA login
 
 ### Phase 1.3: Angular UI
-1. `TwoFactorStatusComponent` - 2FA aktivieren/deaktivieren im Profil
-2. `AuthenticatorSetupComponent` - QR-Code mit Octo-Logo anzeigen
-3. `TwoFactorLoginComponent` - 2FA-Code eingeben beim Login
-4. `RecoveryCodesComponent` - Recovery Codes anzeigen/generieren
-5. LCARS-Styling für alle Komponenten
+1. `TwoFactorStatusComponent` - enable/disable 2FA in the profile
+2. `AuthenticatorSetupComponent` - show the QR code with the Octo logo
+3. `TwoFactorLoginComponent` - enter the 2FA code at login
+4. `RecoveryCodesComponent` - show/generate recovery codes
+5. LCARS styling for all components
 
 ### Phase 1.4: Tests
-1. Unit Tests mit Test Token Provider (fester Code "123456")
-2. Integration Tests mit echten TOTP-Codes (`Otp.NET`)
-3. Tests für Recovery Codes und Remember Machine
+1. Unit tests with the test token provider (fixed code "123456")
+2. Integration tests with real TOTP codes (`Otp.NET`)
+3. Tests for recovery codes and remember machine
 
-### Phase 2: Erweiterungen (spätere Runde)
-1. Erzwungene 2FA für bestimmte Rollen
-2. Admin-UI zur 2FA-Verwaltung für andere Benutzer
-3. 2FA-Audit-Logging
+### Phase 2: Extensions (later round)
+1. Enforced 2FA for certain roles
+2. Admin UI for managing 2FA of other users
+3. 2FA audit logging
 
-## 6. QR-Code mit Octo-Logo
+## 6. QR code with the Octo logo
 
-### Technische Umsetzung
+### Technical implementation
 
 ```csharp
-// QR-Code mit Logo generieren
+// Generate a QR code with a logo
 using QRCoder;
 using System.Drawing;
 
@@ -306,14 +306,14 @@ public byte[] GenerateQrCodeWithLogo(string otpAuthUri, byte[] logoImage)
 
     using var qrCode = new QRCode(qrCodeData);
 
-    // Logo in die Mitte einbetten
+    // Embed the logo in the middle
     using var logo = Image.FromStream(new MemoryStream(logoImage));
     var qrImage = qrCode.GetGraphic(
         pixelsPerModule: 10,
         darkColor: Color.FromArgb(0x07, 0x17, 0x2b),  // Deep Sea (LCARS Background)
         lightColor: Color.White,
         icon: logo,
-        iconSizePercent: 15,  // Logo nimmt 15% der QR-Code-Größe ein
+        iconSizePercent: 15,  // The logo takes up 15% of the QR code size
         iconBorderWidth: 2
     );
 
@@ -323,13 +323,13 @@ public byte[] GenerateQrCodeWithLogo(string otpAuthUri, byte[] logoImage)
 }
 ```
 
-### Logo-Anforderungen
-- **Format:** PNG mit Transparenz
-- **Größe:** Mindestens 100x100 Pixel für gute Qualität
-- **Speicherort:** `wwwroot/images/octo-logo.png` oder als Embedded Resource
-- **ECC Level H:** Hohe Fehlerkorrektur (30%), ermöglicht Logo in der Mitte
+### Logo requirements
+- **Format:** PNG with transparency
+- **Size:** At least 100x100 pixels for good quality
+- **Location:** `wwwroot/images/octo-logo.png` or as an embedded resource
+- **ECC level H:** High error correction (30%), makes a logo in the middle possible
 
-### Angular Darstellung
+### Angular display
 
 ```html
 <!-- LCARS-styled QR Code Display -->
@@ -345,17 +345,17 @@ public byte[] GenerateQrCodeWithLogo(string otpAuthUri, byte[] logoImage)
 </div>
 ```
 
-## 7. Abhängigkeiten
+## 7. Dependencies
 
-| Package | Zweck | Version |
-|---------|-------|---------|
-| `Otp.NET` | TOTP-Code Generierung für Tests | 1.3.0+ |
-| `QRCoder` | QR-Code Generierung mit Logo-Support | 1.4.3+ |
-| `System.Drawing.Common` | Bildverarbeitung für QR-Code | 8.0+ |
+| Package | Purpose | Version |
+|---------|---------|---------|
+| `Otp.NET` | TOTP code generation for tests | 1.3.0+ |
+| `QRCoder` | QR code generation with logo support | 1.4.3+ |
+| `System.Drawing.Common` | Image processing for the QR code | 8.0+ |
 
-## 8. Sicherheitsüberlegungen
+## 8. Security considerations
 
-1. **Authenticator Key Storage:** Der geheime Schlüssel muss sicher gespeichert werden (verschlüsselt)
-2. **Rate Limiting:** Schutz gegen Brute-Force auf 2FA-Codes
-3. **Recovery Codes:** Sollten nur einmal angezeigt werden, dann gehasht gespeichert
-4. **Session Handling:** 2FA-State muss sicher zwischen Login und 2FA-Verification übertragen werden
+1. **Authenticator key storage:** The secret key must be stored securely (encrypted)
+2. **Rate limiting:** Protection against brute force on 2FA codes
+3. **Recovery codes:** Should be shown only once, then stored hashed
+4. **Session handling:** The 2FA state must be transferred securely between login and 2FA verification
