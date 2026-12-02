@@ -2,11 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using FluentAssertions;
 using IdentityServices.IntegrationTests.Infrastructure;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
 using Meshmakers.Octo.Services.RestDeprecation;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace IdentityServices.IntegrationTests.Api.TenantApi;
@@ -19,7 +21,8 @@ namespace IdentityServices.IntegrationTests.Api.TenantApi;
 ///     (<c>deprecated: true</c>) is set by the transformer of octo-common-services from exactly this metadata and is tested
 ///     there; the pinned endpoint set below is the snapshot of what OpenAPI marks.
 /// </summary>
-public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposable
+public class IdentityWave2RestDeprecationTests(IdentityWave2RestDeprecationTests.Wave2Hosts hosts)
+    : IClassFixture<IdentityWave2RestDeprecationTests.Wave2Hosts>
 {
     private const string Wave = "IdentityWave2";
     private const string Since = "2026-12-01";
@@ -30,12 +33,6 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
 
     private const string Id = "65f0c0ffee65f0c0ffee65f0";
     private const string Id2 = "65f0c0ffee65f0c0ffee65f1";
-
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
-
-    public IdentityWave2RestDeprecationTests(CustomWebApplicationFactory factory) : base(factory)
-    {
-    }
 
     /// <summary>
     ///     Every endpoint of wave 2: HTTP method, path below <c>{tenant}/v1/</c> and the anchor of its link on the methods page.
@@ -113,14 +110,6 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
         { "DELETE", "clients/someclient", "crud-wave-2" }
     };
 
-    public void Dispose()
-    {
-        foreach (var host in _hosts)
-        {
-            host.Dispose();
-        }
-    }
-
     /// <remarks>
     ///     The shape the clusters run: <c>since</c> is configured at the delivery of the release, the sunset date is to be
     ///     announced and stays empty, so no <c>Sunset</c> header is sent.
@@ -129,10 +118,10 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
     [MemberData(nameof(Endpoints))]
     public async Task AMigratedEndpoint_CarriesDeprecationAndLink_ButNoSunset(string method, string path, string anchor)
     {
-        using var client = Host(Since).CreateClient();
+        using var client = hosts.WithSince.CreateClient();
 
         // No token: the bearer scheme refuses the call after routing selected the endpoint.
-        var response = await SendAsync(client, method, path);
+        using var response = await SendAsync(client, method, hosts.WithSince.TenantApiUrl(path));
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, path);
         response.Headers.GetValues("Deprecation").Should().Equal(DeprecationHeader);
@@ -144,9 +133,9 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
     [MemberData(nameof(Endpoints))]
     public async Task WithoutTheWaveDate_OnlyTheLinkIsSent(string method, string path, string anchor)
     {
-        using var client = Host(null).CreateClient();
+        using var client = hosts.WithoutSince.CreateClient();
 
-        var response = await SendAsync(client, method, path);
+        using var response = await SendAsync(client, method, hosts.WithoutSince.TenantApiUrl(path));
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, path);
         response.Headers.Contains("Deprecation").Should().BeFalse("no date is invented while Since is not configured");
@@ -172,9 +161,9 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
     [InlineData("DELETE", "users/someuser")]
     public async Task AnEndpointThatStaysRest_CarriesNoDeprecationHeader(string method, string path)
     {
-        using var client = Host(Since).CreateClient();
+        using var client = hosts.WithSince.CreateClient();
 
-        var response = await SendAsync(client, method, path);
+        using var response = await SendAsync(client, method, hosts.WithSince.TenantApiUrl(path));
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{path} exists and is refused without a token");
         response.Headers.Contains("Deprecation").Should().BeFalse(path);
@@ -185,15 +174,16 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
     [Fact]
     public async Task ACall_IsCounted_PerEndpointTemplateAndClientIdOnly()
     {
-        using var collector = new DeprecatedCallCollector();
-        using var client = Host(Since).CreateClient();
+        using var client = hosts.WithSince.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         client.DefaultRequestHeaders.Add(TestAuthHandler.RoleHeader, "UserManagement");
         client.DefaultRequestHeaders.Add(TestAuthHandler.CliUserTokenHeader, "true");
         var roleName = $"norole_{Guid.NewGuid():N}";
 
         // An unknown role: refused by the action. The call is counted whatever the status code.
-        var response = await client.DeleteAsync(TenantApiUrl($"roles/{roleName}"), TestContext.Current.CancellationToken);
+        using var collector = new DeprecatedCallCollector();
+        using var response = await client.DeleteAsync(hosts.WithSince.TenantApiUrl($"roles/{roleName}"),
+            TestContext.Current.CancellationToken);
 
         response.Headers.GetValues("Deprecation").Should().Equal(DeprecationHeader);
         // The listener sees the whole process; other test classes may call the endpoint in parallel.
@@ -204,8 +194,9 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
         var measurement = matches[0];
         measurement.Tags.Keys.Should().BeEquivalentTo("endpoint", "client_id", "status_class");
         measurement.Tags["status_class"].Should().Be($"{(int)response.StatusCode / 100}xx");
-        measurement.Tags["endpoint"].Should().NotContain(roleName).And.NotContain(NormalizedSystemTenantId);
-        measurement.Tags.Values.Should().NotContain(v => v.Contains(roleName) || v.Contains(NormalizedSystemTenantId));
+        var tenantId = hosts.WithSince.NormalizedSystemTenantId;
+        measurement.Tags["endpoint"].Should().NotContain(roleName).And.NotContain(tenantId);
+        measurement.Tags.Values.Should().NotContain(v => v.Contains(roleName) || v.Contains(tenantId));
     }
 
     /// <summary>
@@ -215,7 +206,7 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
     [Fact]
     public void ExactlyTheWave2Endpoints_CarryTheAttribute_WithTheirLinks()
     {
-        var marked = Host(Since).Services.GetRequiredService<EndpointDataSource>().Endpoints
+        var marked = hosts.WithSince.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Select(e => (Endpoint: e, Attribute: e.Metadata.GetMetadata<OctoRestDeprecatedAttribute>()))
             .Where(e => e.Attribute != null)
@@ -302,27 +293,55 @@ public class IdentityWave2RestDeprecationTests : IntegrationTestBase, IDisposabl
 
     private static string LinkHeader(string anchor) => $"<{MethodsPage}#{anchor}>; rel=\"deprecation\"; type=\"text/html\"";
 
-    private WebApplicationFactory<Program> Host(string? since)
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string method, string url)
     {
-        var host = Factory.WithWebHostBuilder(b =>
-        {
-            // Every key is set explicitly (empty = no date), so that dates configured in the environment
-            // (OCTO_RestDeprecation__Waves__<wave>__Since|Sunset) cannot reach a host of this test.
-            b.UseSetting($"RestDeprecation:Waves:{Wave}:Since", since ?? string.Empty);
-            b.UseSetting($"RestDeprecation:Waves:{Wave}:Sunset", string.Empty);
-        });
-        _hosts.Add(host);
-        return host;
-    }
-
-    private async Task<HttpResponseMessage> SendAsync(HttpClient client, string method, string path)
-    {
-        using var request = new HttpRequestMessage(new HttpMethod(method), TenantApiUrl(path));
+        using var request = new HttpRequestMessage(new HttpMethod(method), url);
         if (method is "POST" or "PUT" or "PATCH")
         {
             request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
         }
 
         return await client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    public sealed class Wave2Hosts : IAsyncLifetime
+    {
+        internal Wave2Host WithSince { get; } = new(Since);
+        internal Wave2Host WithoutSince { get; } = new(null);
+
+        public async ValueTask InitializeAsync()
+        {
+            await WithSince.InitializeAsync();
+            await WithoutSince.InitializeAsync();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await WithSince.DisposeAsync();
+            }
+            finally
+            {
+                await WithoutSince.DisposeAsync();
+            }
+        }
+    }
+
+    internal sealed class Wave2Host(string? since) : CustomWebApplicationFactory
+    {
+        internal string NormalizedSystemTenantId =>
+            Services.GetRequiredService<IOptions<OctoSystemConfiguration>>().Value.SystemTenantId.Trim().ToLowerInvariant();
+
+        internal string TenantApiUrl(string path) => $"/{NormalizedSystemTenantId}/v1/{path.TrimStart('/')}";
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+
+            // Explicit empty values override deployment settings for the undated wave and for Sunset.
+            builder.UseSetting($"RestDeprecation:Waves:{Wave}:Since", since ?? string.Empty);
+            builder.UseSetting($"RestDeprecation:Waves:{Wave}:Sunset", string.Empty);
+        }
     }
 }
