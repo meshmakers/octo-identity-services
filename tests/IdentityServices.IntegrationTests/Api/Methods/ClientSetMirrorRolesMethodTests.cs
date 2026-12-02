@@ -126,6 +126,7 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     [InlineData("SecretManagement")]
     [InlineData("AdminPanelManagement")]
     [InlineData("AiBudgetAdmin")]
+    [InlineData("ClientProvisioning")]
     public async Task DenyListedRole_IsRefusedWithMirrorRoleNotAllowed_AndNeverStored(string role)
     {
         var ct = TestContext.Current.CancellationToken;

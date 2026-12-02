@@ -1013,7 +1013,8 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     ///     B7 (regression): a caller who holds every granted role (a TenantOwners member) still provisions on all
     ///     three methods, and each method grants exactly what it names: <c>ProvisionAdmin</c> the given role and (because it
     ///     is <c>TenantManagement</c>) TenantOwners, <c>ProvisionAdminWithGroups</c> the chosen group and no direct role,
-    ///     <c>ProvisionCurrentUser</c> TenantOwners and, through it or the role list, every target role but AiBudgetAdmin.
+    ///     <c>ProvisionCurrentUser</c> TenantOwners and, through it or the role list, every target role but AiBudgetAdmin and
+    ///     ClientProvisioning.
     /// </summary>
     [Fact]
     public async Task B7_ACallerHoldingEveryGrantedRole_StillProvisions_OnAllThreeMethods()
@@ -1056,7 +1057,11 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         var selfMapping = (await MappingAsync(target, self.RtId.ToString()))!;
         (await GroupNamesAsync(target, selfMapping)).Should().Equal(CommonConstants.TenantOwnersGroup);
         (await GrantedRoleNamesAsync(target, selfMapping)).Should()
-            .BeEquivalentTo(await RoleNamesAsync(target), "every target role but AiBudgetAdmin");
+            .BeEquivalentTo(await RoleNamesAsync(target), "every target role but AiBudgetAdmin and ClientProvisioning");
+        // The caller does not hold ClientProvisioning (a TenantOwners administrator never does): provisioning neither
+        // refuses it (role-not-held) nor grants it.
+        Admin().Roles.Should().NotContain("ClientProvisioning");
+        (await GrantedRoleNamesAsync(target, selfMapping)).Should().NotContain("ClientProvisioning");
 
         (await MappingCountAsync(target)).Should().Be(3);
     }
@@ -1235,14 +1240,18 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
             TokenTenantId = NormalizedSystemTenantId
         };
 
-    /// <summary>The names of the roles of <paramref name="tenantId" /> that admin provisioning gives (all but AiBudgetAdmin).</summary>
+    /// <summary>
+    ///     The names of the roles of <paramref name="tenantId" /> that admin provisioning gives (all but AiBudgetAdmin and
+    ///     ClientProvisioning).
+    /// </summary>
     private async Task<List<string>> RoleNamesAsync(string tenantId)
     {
         var repo = await RepositoryAsync(tenantId);
         using var session = await repo.GetSessionAsync();
         return (await repo.GetRtEntitiesByTypeAsync<RtRole>(session, RtEntityQueryOptions.Create())).Items
             .Select(r => r.Name!)
-            .Where(n => !string.Equals(n, "AiBudgetAdmin", StringComparison.OrdinalIgnoreCase))
+            .Where(n => !string.Equals(n, "AiBudgetAdmin", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(n, "ClientProvisioning", StringComparison.OrdinalIgnoreCase))
             .ToList();
     }
 

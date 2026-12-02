@@ -21,6 +21,7 @@ per-tenant step, **no FixAll**. No data migration; ranges `System.Identity-[3.0.
 
 - Role 'ClientProvisioning' added to the authorization of 'Client.CreateClient-1', 'Client.UpdateClient-1' and
   'Client.DeleteClient-1' (acknowledged, row M12) _(minor)_
+- Description of attribute 'Client.MirrorRoleNames': ClientProvisioning is never mirrored either _(patch)_
 
 ## 3.9.1 - 2026-11-29
 

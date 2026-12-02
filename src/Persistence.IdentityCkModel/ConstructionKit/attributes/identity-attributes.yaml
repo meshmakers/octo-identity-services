@@ -730,7 +730,7 @@ attributes:
   - id: MirrorRoleNames
     valueType: StringArray
     ownership: TenantOwned
-    description: Names of the roles identity assigns to every tracked mirror of this client in its child tenants (set with Client.SetMirrorRoles-1). Only confidential client_credentials clients may carry a list; TenantManagement, UserManagement, SecretManagement, AdminPanelManagement and AiBudgetAdmin are never mirrored. Never copied to a mirror. Empty means no roles are mirrored.
+    description: Names of the roles identity assigns to every tracked mirror of this client in its child tenants (set with Client.SetMirrorRoles-1). Only confidential client_credentials clients may carry a list; TenantManagement, UserManagement, SecretManagement, AdminPanelManagement, AiBudgetAdmin and ClientProvisioning are never mirrored. Never copied to a mirror. Empty means no roles are mirrored.
 
   - id: ManagedRoleNames
     valueType: StringArray

@@ -544,7 +544,9 @@ updates (enable, disable, secret, name, lifetime) and deletes only those, with i
 - **Who holds the role.** Nobody after the upgrade: the seed creates the role, assigns it to no group, user or client
   and no setup step grants it. It is assigned explicitly to the one provisioning service client through a system path
   (the blueprint that seeds that client, or an operator's system import). The role change guard keeps refusing a grant
-  through the methods and REST by a caller who does not hold it (platform role, `role-not-held`).
+  through the methods and REST by a caller who does not hold it (platform role, `role-not-held`). Admin provisioning
+  (`ProvisionCurrentUser` and its repair) never gives it (`AdminProvisioningService.IsNeverProvisionedRole`, as
+  `AiBudgetAdmin`), and `Client.SetMirrorRoles` never mirrors it (`ClientMirrorRoleRules.DeniedRoleNames`).
 - **Audit details:** `provisioning` (`true`/`false`), `clientId`, `clientSecretSet`, `reason`.
 - **Tests:** `Api/Methods/ClientProvisioningMethodTests` (one test per abuse case: another owner, another or no prefix, an
   unsafe prefix configuration, a rename, every wider shape on create and update, the role, membership, secret and mirror
