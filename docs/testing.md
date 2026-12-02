@@ -98,6 +98,12 @@ host); a new background timer or long-running loop in startup code needs a dispo
 The shared MongoDB container used to grow to ~10 GiB per run (outside the test process); the cause was the databases of
 finished fixtures, which are now dropped (next section).
 
+The Wave 2 REST deprecation tests use two class-scoped factories, one for each `Since` setting. Each factory owns its
+system database and starts its web host on first use. These cases use a fresh HTTP client per request and either assert
+an unauthenticated refusal or query a unique, nonexistent role. This lets the cases share their configured host without
+sharing request state. Creating a derived factory for each row would keep it reachable through the parent factory until
+the class completes, even after the derived host is stopped.
+
 ## Historic System models come from the test catalog
 
 The engine refuses every caller import (`ImportCkModelAsync(CkCompiledModelRoot)`) of a `System` / `System.*` model with
