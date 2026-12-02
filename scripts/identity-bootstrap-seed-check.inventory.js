@@ -24,7 +24,7 @@
 
 // Generated from src/Persistence.IdentityCkModel/Blueprints/System.Identity.Bootstrap/seed-data (blueprint 1.12.0);
 // BootstrapSeedCheckManifestTests fails when the seed and this list differ.
-const SEED_BLUEPRINT = "System.Identity.Bootstrap-1.12.0";
+const SEED_BLUEPRINT = "System.Identity.Bootstrap-1.13.0";
 const SEED_ENTITIES = [
     { rtId: "660000000000000000000020", ckTypeId: "System.Identity/ApiResource" },
     { rtId: "660000000000000000000021", ckTypeId: "System.Identity/ApiResource" },
@@ -45,6 +45,8 @@ const SEED_ENTITIES = [
     { rtId: "660000000000000000000053", ckTypeId: "System.Identity/DataPermission" },
     { rtId: "660000000000000000000054", ckTypeId: "System.Identity/DataPolicy" },
     { rtId: "660000000000000000000055", ckTypeId: "System.Identity/DataPolicy" },
+    { rtId: "660000000000000000000056", ckTypeId: "System.Identity/DataPermission" },
+    { rtId: "660000000000000000000057", ckTypeId: "System.Identity/DataPolicy" },
     { rtId: "660000000000000000000040", ckTypeId: "System.Identity/Group" },
     { rtId: "66000000000000000000000f", ckTypeId: "System.Identity/IdentityResource" },
     { rtId: "660000000000000000000010", ckTypeId: "System.Identity/IdentityResource" },
@@ -68,13 +70,15 @@ const SEED_ENTITIES = [
     { rtId: "660000000000000000000060", ckTypeId: "System.Identity/Role" },
     { rtId: "660000000000000000000061", ckTypeId: "System.Identity/Role" },
     { rtId: "660000000000000000000062", ckTypeId: "System.Identity/Role" },
-    { rtId: "660000000000000000000063", ckTypeId: "System.Identity/Role" }
+    { rtId: "660000000000000000000063", ckTypeId: "System.Identity/Role" },
+    { rtId: "660000000000000000000064", ckTypeId: "System.Identity/Role" }
 ];
 // [origin rtId, association role, target rtId, target CK type]
 const SEED_ASSOCIATIONS = [
     ["660000000000000000000051", "System.Identity/PolicyPermission", "660000000000000000000050", "System.Identity/DataPermission"],
     ["660000000000000000000054", "System.Identity/PolicyPermission", "660000000000000000000052", "System.Identity/DataPermission"],
     ["660000000000000000000055", "System.Identity/PolicyPermission", "660000000000000000000053", "System.Identity/DataPermission"],
+    ["660000000000000000000057", "System.Identity/PolicyPermission", "660000000000000000000056", "System.Identity/DataPermission"],
     ["660000000000000000000040", "System.Identity/AssignedRole", "660000000000000000000001", "System.Identity/Role"],
     ["660000000000000000000040", "System.Identity/AssignedRole", "660000000000000000000002", "System.Identity/Role"],
     ["660000000000000000000040", "System.Identity/AssignedRole", "660000000000000000000003", "System.Identity/Role"],
@@ -94,7 +98,8 @@ const SEED_ASSOCIATIONS = [
     ["660000000000000000000002", "System.Identity/GrantsPermission", "660000000000000000000050", "System.Identity/DataPermission"],
     ["660000000000000000000061", "System.Identity/GrantsPermission", "660000000000000000000052", "System.Identity/DataPermission"],
     ["660000000000000000000061", "System.Identity/GrantsPermission", "660000000000000000000053", "System.Identity/DataPermission"],
-    ["660000000000000000000062", "System.Identity/GrantsPermission", "660000000000000000000052", "System.Identity/DataPermission"]
+    ["660000000000000000000062", "System.Identity/GrantsPermission", "660000000000000000000052", "System.Identity/DataPermission"],
+    ["660000000000000000000064", "System.Identity/GrantsPermission", "660000000000000000000056", "System.Identity/DataPermission"]
 ];
 
 const clean = s => String(s).split(/[\t\r\n]/).join(" ");

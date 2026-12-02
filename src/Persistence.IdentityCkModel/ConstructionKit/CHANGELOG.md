@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.10.0 - 2026-12-03
+
+_Required bump level: minor (acknowledged method role widening, row M12)._
+
+System.Identity 3.10.0 lets a service client provision and revoke its own clients with least privilege: the role
+`ClientProvisioning` is admitted to the client create, update and delete methods, which the identity handlers narrow to
+the caller's own `client_credentials` clients with a configured client id prefix and without roles, URIs or mirrors. The
+access-token lifetime can be set per client. No existing caller loses or gains a right.
+
+Rollout: service-managed - ships inside the identity service with the regular identity release train. No catalog import, no
+per-tenant step, **no FixAll**. No data migration; ranges `System.Identity-[3.0.0,4.0)` stay satisfied.
+
+### Added
+
+- Optional attribute 'Client.ProvisionedByClientId' (String, TenantOwned) _(minor)_
+- Optional parameter 'accessTokenLifetime' (Int) of methods 'Client.CreateClient-1' and 'Client.UpdateClient-1' _(minor)_
+
+### Changed
+
+- Role 'ClientProvisioning' added to the authorization of 'Client.CreateClient-1', 'Client.UpdateClient-1' and
+  'Client.DeleteClient-1' (acknowledged, row M12) _(minor)_
+
 ## 3.9.1 - 2026-11-29
 
 _Required bump level: patch._

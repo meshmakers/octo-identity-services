@@ -34,7 +34,10 @@ internal abstract class IdentityCreateMethodHandlerBase<TParameters, TResult>(IS
         var principal = context.CallerPrincipal;
         var call = principal == null
             ? null
-            : new IdentityMethodCall(services, principal) { RequestedCkTypeId = context.Request.CkTypeId };
+            : new IdentityMethodCall(services, principal)
+            {
+                RequestedCkTypeId = context.Request.CkTypeId, CallerAccessToken = context.Request.CallerAccessToken
+            };
         string? createdRtId = null;
         var outcomeCode = CkMethodErrorCodes.MethodHandlerFailed;
         try

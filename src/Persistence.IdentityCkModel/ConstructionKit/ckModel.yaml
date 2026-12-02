@@ -1,4 +1,18 @@
 "$schema": "https://schemas.meshmakers.cloud/construction-kit-meta.schema.json"
+# 3.10.0 lets a service client provision and revoke its own clients with least privilege:
+#   * the role ClientProvisioning (seeded by System.Identity.Bootstrap 1.13.0) is added to the authorization of
+#     Client.CreateClient-1, Client.UpdateClient-1 and Client.DeleteClient-1 (row M12, Minor + acknowledge). The handler
+#     narrows what the role may do: only a client-credentials token without act; only clients whose client id starts with a
+#     configured prefix; only client_credentials clients with a secret, the octo default scopes, no URIs, no offline access
+#     and no child-tenant mirrors; updates and deletes only of the clients it created itself. The role methods, group
+#     membership and the mirror methods stay with TenantManagement / UserManagement, so such a client gets no role.
+#   * optional attribute Client.ProvisionedByClientId (String, TenantOwned) - the owner, set only by such a create (row T1);
+#   * optional parameter accessTokenLifetime (Int, 60-3600 s) on Client.CreateClient-1 and Client.UpdateClient-1 - the
+#     per-client access-token lifetime (stored in the existing attribute AccessTokenLifetime, default 3600 unchanged).
+# No existing type, attribute, record, id or default changes; no data migration; ranges [3.0.0,4.0) stay satisfied. The
+# effective rule does not loosen for any existing caller: TenantManagement / UserManagement keep exactly their rights.
+# Service-managed: ships with the identity release, no catalog import, no FixAll.
+#
 # 3.9.1 corrects the description of the parameter allowSelfRegistration of IdentityProvider.UpdateIdentityProvider-1:
 # an omitted value keeps the stored one (behaviour since 3.8.0); the create still defaults it to true. Description
 # only (row M14): Patch, nothing to acknowledge, no behaviour or data change. Service-managed: ships with the identity
@@ -240,7 +254,16 @@
 # concept AB#5528 in octo-construction-kit-engine). String -> Secret is Minor
 # (CkSemVerClassifier): stored clear-text values stay readable as legacy values
 # until the encrypt sweep has run. Secret requires System >= 2.5 (decision 12).
-modelId: System.Identity-3.9.1
+modelId: System.Identity-3.10.0
 ckLanguage: 2
 dependencies:
   - System-[2.5,3.0)
+# Valid for the one release that publishes 3.10.0 (OCTO-CK204 afterwards): remove with the next bump.
+compatibility:
+  acknowledge:
+    - change: "TypeMethod:Client-1/CreateClient-1#Modified:roles"
+      reason: "Security: ClientProvisioning admits a service client only to its own prefixed client_credentials clients; the handler refuses every other client, roles, URIs, mirrors and act tokens"
+    - change: "TypeMethod:Client-1/UpdateClient-1#Modified:roles"
+      reason: "Security: ClientProvisioning admits a service client only to its own prefixed client_credentials clients; the handler refuses every other client, roles, URIs, mirrors and act tokens"
+    - change: "TypeMethod:Client-1/DeleteClient-1#Modified:roles"
+      reason: "Security: ClientProvisioning admits a service client only to its own prefixed client_credentials clients; the handler refuses every other client and act tokens"

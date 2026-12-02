@@ -428,9 +428,9 @@ Handlers in `Methods/IdentityProviderCrudHandlers.cs`, `EmailDomainGroupRuleCrud
 | `DataPermission.DeleteDataPermission` | - (deletes the policies too; needs `Write` on each, else `METHOD_FORBIDDEN` and nothing is deleted) | - | - | `UserManagement` |
 | `DataPermission.CreatePolicy` | `targetCkTypeIds` (not empty), optional `actions`, `scope` (enum `DataPolicyScope`), `enforcementMode` (enum `DataPolicyEnforcementMode`) | policy rtId | - | `UserManagement` |
 | `DataPolicy.DeleteDataPolicy` | - | - | - | `UserManagement` |
-| static `Client.CreateClient` | `clientId`; optional `enabled`, `clientName`, `clientUri`, `allowedGrantTypes`, `redirectUris`, `postLogoutRedirectUris`, `allowedCorsOrigins`, `allowedScopes` (added to the octo defaults), `allowOfflineAccess`, `requireClientSecret`, `clientSecret` (sensitive), the four logout fields, `autoProvisionInChildTenants` | rtId | `CLIENT_ALREADY_EXISTS` | `TenantManagement`, `UserManagement` (+ `SecretManagement` for `clientSecret`) |
-| `Client.UpdateClient` | the same, all optional (omitted = unchanged; the REST facade passes an empty `allowedScopes` for a body without them, so REST still resets them to the octo defaults) | - | `CONCURRENT_CHANGE` | as create |
-| `Client.DeleteClient` | - | - | - | `TenantManagement`, `UserManagement` |
+| static `Client.CreateClient` | `clientId`; optional `enabled`, `clientName`, `clientUri`, `allowedGrantTypes`, `redirectUris`, `postLogoutRedirectUris`, `allowedCorsOrigins`, `allowedScopes` (added to the octo defaults), `allowOfflineAccess`, `requireClientSecret`, `clientSecret` (sensitive), the four logout fields, `autoProvisionInChildTenants`, `accessTokenLifetime` (3.10.0, 60-3600 s) | rtId | `CLIENT_ALREADY_EXISTS` | `TenantManagement`, `UserManagement` (+ `SecretManagement` for `clientSecret`); `ClientProvisioning` (3.10.0, narrowed, section below) |
+| `Client.UpdateClient` | the same, all optional (omitted = unchanged; the REST facade passes an empty `allowedScopes` for a body without them, so REST still resets them to the octo defaults) | - | `CONCURRENT_CHANGE` | as create (`ClientProvisioning`: own clients only) |
+| `Client.DeleteClient` | - | - | - | `TenantManagement`, `UserManagement`; `ClientProvisioning` (own clients only) |
 
 **Automatic group assignments.** The default group of an identity provider and the target group of an
 e-mail domain rule add users at their first login (`LoginGroupAssignmentService`), so setting one changes that group's
@@ -500,3 +500,63 @@ external role claims at login (`LoginGroupAssignmentService.SyncExternalGroupCla
   `targetGroupRtId`, `sourceTenantId`, `permissionId`, `targetCkTypeIds`, `enforcementMode`, `policyRtId`, `clientId`.
 
 REST facades and the parity table: `docs/identity-rest-facades.md`.
+
+## Client provisioning by a service client (System.Identity 3.10.0)
+
+A platform service (e.g. the AI service creating one client per agent host) creates, disables and deletes clients without
+the tenant administration roles. The role `ClientProvisioning` (Bootstrap 1.13.0) is declared on `Client.CreateClient`,
+`Client.UpdateClient` and `Client.DeleteClient`; the handlers (`Methods/ClientCrudHandlers.cs`, rules in
+`Methods/ClientProvisioningRules.cs`) narrow it. **Invariant:** a holder creates only `client_credentials` clients with a
+configured client id prefix and without roles, URIs, offline access or child-tenant mirrors, is recorded as their owner, and
+updates (enable, disable, secret, name, lifetime) and deletes only those, with its own client-credentials token.
+
+- **Which path.** A caller with `TenantManagement` or `UserManagement` keeps the administrator path unchanged (no owner is
+  recorded, the secret needs `SecretManagement`). The provisioning path is taken by a caller with scope `octo_api`, the role
+  `ClientProvisioning` and none of the administration roles (`ClientProvisioningRules.IsProvisioner`).
+- **Caller.** A client-credentials principal (no `sub`) whose forwarded access token (`CkMethodRequest.CallerAccessToken`,
+  validated by the method host) carries no `act` claim, no `sub` and the same `client_id`. An impersonation, service-account
+  exchange, agent exchange or user token is refused, and so is a call without a forwarded token (in-process calls carry
+  none; the REST endpoints keep `IdentityTenantAdministrationWritePolicy` and do not admit the role):
+  `METHOD_FORBIDDEN`, `reason` = `provisioning-service-token-required`.
+- **Prefix.** The client id must start with a prefix of `Identity:ClientProvisioning:AllowedClientIdPrefixes` and be longer than
+  it (ordinal, case-sensitive). Empty list (the default) = the role admits nothing. A prefix shorter than three characters or
+  one that covers `xt_` (cross-tenant shadow clients) or `octo-` (platform clients) is ignored. Otherwise `METHOD_FORBIDDEN`,
+  `reason` = `provisioning-prefix-not-allowed` (also for an update or delete of a client without the prefix).
+- **Owner.** The create stores the caller's client id in `Client.ProvisionedByClientId`. Update and delete need it to be the
+  caller's (`reason` = `provisioning-not-owner`); the update checks it again inside the version-checked write, so a client
+  that changes hands in between is not touched. A client an administrator or a blueprint created has no owner and is never
+  a provisioner's.
+- **Shape.** Refused with `METHOD_VALIDATION_FAILED` naming the parameter: a grant type other than `client_credentials`
+  (token exchange, impersonation, authorization code, device code, refresh token, password), a scope other than `octo_api` and
+  the octo defaults, redirect, post-logout, CORS, client, front- and back-channel URIs, `allowOfflineAccess` = true,
+  `requireClientSecret` = false, `autoProvisionInChildTenants` = true and a rename (`clientId` other than the stored one). The
+  create sets `RequireClientSecret`, no PKCE, no browser tokens, no offline access, no mirrors and only `client_credentials`.
+- **No roles, no grants.** `Client.SetRoles`/`AddRole`/`RemoveRole`, `Group.AddMember`, the secret methods and the mirror
+  methods keep their roles, so a provisioner cannot give its clients a role, a group, an impersonation edge or a mirror
+  (`METHOD_FORBIDDEN`, `role-required`). No method and no REST endpoint a provisioner reaches writes an impersonation
+  edge (`MayActAs`).
+- **Secret.** On its own clients the role is the right to set and rotate the secret through `clientSecret` (no
+  `SecretManagement`); the secret is stored as a hash and never returned, logged or audited.
+- **Data permission.** The seed grants the role `identity.clientProvisioning` (660…56) through `ClientProvisioningPolicy`
+  (660…57, `System.Identity/Client`, Read/Write/Delete, AuditOnly like `IdentityAdministrationPolicy`). With policies enforced
+  a holder can read every client of the tenant through generic reads (no secret value: hashes only); which clients it may
+  change is decided by the handlers.
+- **Who holds the role.** Nobody after the upgrade: the seed creates the role, assigns it to no group, user or client
+  and no setup step grants it. It is assigned explicitly to the one provisioning service client through a system path
+  (the blueprint that seeds that client, or an operator's system import). The role change guard keeps refusing a grant
+  through the methods and REST by a caller who does not hold it (platform role, `role-not-held`).
+- **Audit details:** `provisioning` (`true`/`false`), `clientId`, `clientSecretSet`, `reason`.
+- **Tests:** `Api/Methods/ClientProvisioningMethodTests` (one test per abuse case: another owner, another or no prefix, an
+  unsafe prefix configuration, a rename, every wider shape on create and update, the role, membership, secret and mirror
+  methods, `act`, `sub`, user, missing, foreign and malformed tokens, a missing scope; the end-to-end token lifetime and
+  revocation test), `ClientProvisioningRoleSeedTests`.
+
+### Per-client access-token lifetime and revocation
+
+`accessTokenLifetime` (60-3600 s, any caller of `CreateClient`/`UpdateClient`; out of range = `METHOD_VALIDATION_FAILED`)
+writes the existing attribute `Client.AccessTokenLifetime`, which the token endpoint reads for every new token
+(`OpenIddictApplicationStore.GetSettingsAsync`); omitted keeps the default 3600 s. A disabled client gets no new token at once
+(`FindByClientIdAsync` returns no disabled client). An access token already issued is a stateless JWT and stays valid until it
+expires - at most the client's access-token lifetime; there is no revocation list. A service that must refuse a revoked client
+at once checks its own state on every call (e.g. the enrolment state of the agent host). The end-to-end test issues a 300 s
+token, disables the client, sees the next token request refused and the issued token still unexpired.

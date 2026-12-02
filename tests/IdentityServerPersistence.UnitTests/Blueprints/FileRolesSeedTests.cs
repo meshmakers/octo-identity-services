@@ -68,13 +68,15 @@ public class FileRolesSeedTests
     }
 
     [Fact]
-    public void TenantOwnersGroup_IsAssignedEveryBuiltInRole_ExceptSecretManagementAndAiBudgetAdmin()
+    public void TenantOwnersGroup_IsAssignedEveryBuiltInRole_ExceptSecretManagementAiBudgetAdminAndClientProvisioning()
     {
         // SecretManagement (660…60) is for human administrators only and granted per user:
         // TenantOwners also holds clients and provisioned parent-tenant administrators. AiBudgetAdmin
         // (660…63) counts only in the system tenant and is granted explicitly by the platform owner.
+        // ClientProvisioning (660…64) is assigned explicitly to the one provisioning service client.
         var roleIds = LoadEntities("seed-data/roles.yaml").Select(e => Scalar(e, "rtId"))
-            .Where(id => id != "660000000000000000000060" && id != "660000000000000000000063").ToHashSet();
+            .Where(id => id != "660000000000000000000060" && id != "660000000000000000000063" &&
+                         id != "660000000000000000000064").ToHashSet();
         var group = Assert.Single(LoadEntities("seed-data/groups.yaml"), e => Scalar(e, "rtId") == TenantOwnersRtId);
         var targets = ((YamlSequenceNode)group.Children[new YamlScalarNode("associations")]).Children
             .OfType<YamlMappingNode>()

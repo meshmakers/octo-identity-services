@@ -1,12 +1,21 @@
 $schema: https://schemas.meshmakers.cloud/blueprint-meta.schema.json
-blueprintId: System.Identity.Bootstrap-1.12.0
+blueprintId: System.Identity.Bootstrap-1.13.0
 description: |
   Service-managed Identity tenant seed — system + every child tenant. Provides
-  the default role set (18 roles), the five OIDC identity resources, five API
+  the default role set (19 roles), the five OIDC identity resources, five API
   scopes (full-access / read-only / data-model-management / ai.llm.invoke / octo_agent), the OctoApi resource,
   the MCP resource indicator, the OAuth client baseline (OctoTool / IdentityServices
   Swagger / Refinery Studio SPA / MCP Services Swagger + Device / Platform Services
   Swagger) and the TenantOwners group with every role except AiBudgetAdmin.
+
+  1.13.0: adds the role `ClientProvisioning` (660…64), the data permission `identity.clientProvisioning` (660…56) it
+  grants and the data policy `ClientProvisioningPolicy` (660…57, System.Identity/Client, Read/Write/Delete, AuditOnly
+  like IdentityAdministrationPolicy). A holder - a service client such as the AI service - creates, updates (enable,
+  disable, secret) and deletes only the clients it created itself whose client id starts with a configured prefix, as
+  client_credentials clients without roles, URIs or mirrors (System.Identity 3.10.0 and the identity handlers). Not
+  assigned to TenantOwners and granted to nobody on upgrade: it is assigned explicitly to the provisioning service
+  client through a system path (the blueprint that seeds that client, or an operator's system import). Needs System.Identity >= 3.10.0 only for the handlers; the seed uses existing types.
+  The version bump makes every existing tenant re-import the seed, which creates the three entities; no manual step.
 
   1.11.0: adds the role `AiBudgetAdmin` (660…63). It sets the monthly LLM spend cap of a tenant in the AI
   service (`system/v1/aiSpendCaps`, octo-cli `SetAiSpendCap`) and counts only in a token of the system tenant: the AI
@@ -207,9 +216,9 @@ ckModelDependencies:
 # All files below are merged into ONE runtime model before the import runs, so the order
 # is presentation only and associations may cross files (the UserManagement role in
 # roles.yaml grants the DataPermission in data-permissions.yaml; the TenantOwners group
-# in groups.yaml references sixteen of the eighteen roles, all but SecretManagement, which the
+# in groups.yaml references sixteen of the nineteen roles, all but SecretManagement, which the
 # identity service adds to the group after the apply - see the comment in groups.yaml -, and
-# AiBudgetAdmin, which is never assigned to the group).
+# AiBudgetAdmin and ClientProvisioning, which are never assigned to the group).
 seedDataPaths:
   - seed-data/roles.yaml
   - seed-data/identity-resources.yaml

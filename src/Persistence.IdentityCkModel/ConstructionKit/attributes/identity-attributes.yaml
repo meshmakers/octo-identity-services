@@ -747,6 +747,12 @@ attributes:
     ownership: SeedOwned
     description: RtId of the mirror client in the child tenant that ManagedRoleNames and DeclinedRoleNames refer to. A mirror with another rtId was re-created (deleted and inserted again), so the recorded roles no longer describe it.
 
+  # 3.10.0: the owner of a client created through the provisioning path (role ClientProvisioning).
+  - id: ProvisionedByClientId
+    valueType: String
+    ownership: TenantOwned
+    description: The client id of the service client that created this client through Client.CreateClient-1 with the role ClientProvisioning. Set by the identity service only on such a create; that service client may update and delete only clients that carry its client id here. Empty for every client an administrator or a blueprint created.
+
   - id: DynamicRegistration
     valueType: Boolean
     ownership: SeedOwned

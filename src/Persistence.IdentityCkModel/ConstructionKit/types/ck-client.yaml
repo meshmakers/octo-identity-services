@@ -178,6 +178,11 @@ types:
         name: MirrorRoleNames
         isOptional: true
 
+      # 3.10.0: the service client that created this client through the provisioning path (row T1: optional attribute, Minor).
+      - id: ${this}/ProvisionedByClientId
+        name: ProvisionedByClientId
+        isOptional: true
+
       - id: ${this}/DynamicRegistration
         name: DynamicRegistration
       - id: ${this}/DynamicRegistrationExpiresAt
@@ -418,6 +423,12 @@ types:
       # No replacesGenericCreate: on this existing type the flag is a Major (row M16; NEXT MAJOR), and writeAccess (3.6.0)
       # already refuses every caller-scoped generic create; the System.Identity.Bootstrap blueprint keeps seeding its clients
       # through the system path.
+      # 3.10.0: ClientProvisioning added to the roles of CreateClient, UpdateClient and DeleteClient (row M12: Minor +
+      # acknowledge). The handler narrows it: a holder (client-credentials token without act) creates only client_credentials
+      # clients without roles, URIs or child-tenant mirrors whose client id starts with a configured prefix
+      # (Identity:ClientProvisioning:AllowedClientIdPrefixes, empty = nothing), is recorded as their owner
+      # (ProvisionedByClientId) and updates and deletes only those. accessTokenLifetime (a new optional parameter) sets
+      # the per-client access-token lifetime for every caller.
       - methodId: CreateClient-1
         kind: Static
         description: "Creates a client with the protocol defaults of a new client. The result is the rtId of the new client; a client secret is stored as a hash and never returned."
@@ -439,12 +450,13 @@ types:
           - { name: backChannelLogoutUri, valueType: String, isOptional: true }
           - { name: backChannelLogoutSessionRequired, valueType: Boolean, isOptional: true }
           - { name: autoProvisionInChildTenants, valueType: Boolean, isOptional: true }
+          - { name: accessTokenLifetime, valueType: Int, isOptional: true, description: "Lifetime of the access tokens of the client in seconds (60-3600). Omitted keeps the default of 3600." }
         result:
           valueType: String
         errors:
           - { code: CLIENT_ALREADY_EXISTS, description: "A client with this client id exists." }
         authorization:
-          roles: [ TenantManagement, UserManagement ]
+          roles: [ TenantManagement, UserManagement, ClientProvisioning ]
           dataAccess: Write
       - methodId: UpdateClient-1
         description: "Changes the client; an omitted parameter leaves the value unchanged. allowedScopes, when given, replaces the scopes (the octo default scopes are always kept). A client secret replaces all secrets of the client and needs SecretManagement."
@@ -466,13 +478,14 @@ types:
           - { name: backChannelLogoutUri, valueType: String, isOptional: true }
           - { name: backChannelLogoutSessionRequired, valueType: Boolean, isOptional: true }
           - { name: autoProvisionInChildTenants, valueType: Boolean, isOptional: true }
+          - { name: accessTokenLifetime, valueType: Int, isOptional: true, description: "Lifetime of the access tokens of the client in seconds (60-3600); omitted leaves it unchanged. Tokens already issued keep their lifetime." }
         errors:
           - { code: CONCURRENT_CHANGE, description: "The client was changed concurrently by other requests; retry." }
         authorization:
-          roles: [ TenantManagement, UserManagement ]
+          roles: [ TenantManagement, UserManagement, ClientProvisioning ]
           dataAccess: Write
       - methodId: DeleteClient-1
         description: "Deletes the client."
         authorization:
-          roles: [ TenantManagement, UserManagement ]
+          roles: [ TenantManagement, UserManagement, ClientProvisioning ]
           dataAccess: Write

@@ -233,13 +233,19 @@ public class IdentityMethodDeclarationsIntegrationTests : IClassFixture<Identity
             mapping.AllMethods[id].Definition.Authorization!.Roles.Should().BeEquivalentTo([UserManagement], id);
         }
 
-        foreach (var method in new[] { "CreateClient-1", "UpdateClient-1", "DeleteClient-1" }
-                     .Select(id => client.AllMethods[id])
-                     .Concat((await GetTypeAsync("IdentityProvider")).AllMethods.Values)
+        foreach (var method in (await GetTypeAsync("IdentityProvider")).AllMethods.Values
                      .Concat((await GetTypeAsync("EmailDomainGroupRule")).AllMethods.Values))
         {
             method.Definition.Authorization!.Roles.Should()
                 .BeEquivalentTo([TenantManagement, UserManagement], method.QualifiedMethodId);
+        }
+
+        // System.Identity 3.10.0: the client CRUD also admits ClientProvisioning, which the handlers narrow to the caller's
+        // own prefixed client_credentials clients (ClientProvisioningMethodTests).
+        foreach (var id in new[] { "CreateClient-1", "UpdateClient-1", "DeleteClient-1" })
+        {
+            client.AllMethods[id].Definition.Authorization!.Roles.Should()
+                .BeEquivalentTo([TenantManagement, UserManagement, "ClientProvisioning"], id);
         }
 
         // System.Identity 3.7.0: the CRUD methods carry the REST policies of RolesController (UserManagement; the group CRUD

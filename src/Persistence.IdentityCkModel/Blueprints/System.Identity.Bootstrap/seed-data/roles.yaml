@@ -206,3 +206,22 @@ entities:
         value: AiBudgetAdmin
       - id: System.Identity/NormalizedName
         value: AIBUDGETADMIN
+
+  # 1.13.0: ClientProvisioning lets a service client create, update and delete only the clients it created itself, whose
+  # client id starts with a configured prefix, as client_credentials clients without roles, URIs or mirrors (System.Identity
+  # 3.10.0). It grants identity.clientProvisioning (660…56), the data permission of the clients. NOT assigned to
+  # TenantOwners: that group also holds clients and provisioned parent-tenant administrators, who would inherit it. No
+  # automatic grant on upgrade: after the apply nobody holds it. It is assigned explicitly to the provisioning service
+  # client through a system path (the blueprint that seeds that client, or an operator's system import).
+  - rtId: '660000000000000000000064'
+    ckTypeId: System.Identity/Role
+    rtWellKnownName: ClientProvisioning
+    attributes:
+      - id: System/Name
+        value: ClientProvisioning
+      - id: System.Identity/NormalizedName
+        value: CLIENTPROVISIONING
+    associations:
+      - roleId: System.Identity/GrantsPermission
+        targetRtId: '660000000000000000000056'
+        targetCkTypeId: System.Identity/DataPermission

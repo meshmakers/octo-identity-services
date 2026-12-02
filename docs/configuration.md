@@ -53,6 +53,12 @@ export OCTO_Identity__SigningCertificatePassword="secret"
 Helm: set the first row as an environment variable of the identity service. Details and the handler pattern: `docs/identity-methods.md`, section
 "CK method host of the identity service".
 
+##### Client provisioning
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Identity:ClientProvisioning:AllowedClientIdPrefixes` (env `OCTO_Identity__ClientProvisioning__AllowedClientIdPrefixes__0=agent-host-`) | empty | Client id prefixes under which a holder of the role `ClientProvisioning` creates, updates and deletes its own clients (`docs/identity-methods.md`, "Client provisioning by a service client"). Empty = the role admits nothing. Prefixes shorter than three characters or covering `xt_` or `octo-` are ignored. Read on every call. |
+
 ##### Client mirror reconciliation
 
 | Setting | Default | Meaning |
