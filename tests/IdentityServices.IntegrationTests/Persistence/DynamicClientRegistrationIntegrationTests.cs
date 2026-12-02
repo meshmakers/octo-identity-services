@@ -187,6 +187,45 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
         second.Response!.ClientId.Should().Be(clientId);
     }
 
+    /// <summary>
+    ///     A native client (an MCP client such as Codex) listens on a new loopback port at every login and
+    ///     registers again. The port is not part of the registration's identity (RFC 8252 §7.3), so the second
+    ///     login reuses the client instead of adding one per login.
+    /// </summary>
+    [Fact]
+    public async Task SameLoopbackRedirectOnAnotherPort_ReusesTheRegistration()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+
+        var currentCount = await CountSystemDynamicClientsAsync(systemContext);
+        var service = CreateService(systemContext, maxClientsPerTenant: currentCount + 1);
+        var path = $"/callback-{Guid.NewGuid():N}";
+
+        var first = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [$"http://127.0.0.1:50123{path}"]
+        }, TestContext.Current.CancellationToken);
+        first.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+
+        var second = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [$"http://127.0.0.1:61999{path}"]
+        }, TestContext.Current.CancellationToken);
+
+        second.Outcome.Should().Be(DynamicClientRegistrationOutcome.ReturnedExisting);
+        second.Response!.ClientId.Should().Be(first.Response!.ClientId);
+        (await CountSystemDynamicClientsAsync(systemContext)).Should().Be(currentCount + 1);
+
+        var otherPath = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [$"http://127.0.0.1:50123{path}-other"]
+        }, TestContext.Current.CancellationToken);
+        otherPath.Outcome.Should().Be(DynamicClientRegistrationOutcome.CapExceeded,
+            "a different path is a different registration, and the cap of one new client is used up");
+    }
+
     [Fact]
     public async Task ExpiredRegistration_DoesNotCountAgainstCapacityOrGetReissued()
     {

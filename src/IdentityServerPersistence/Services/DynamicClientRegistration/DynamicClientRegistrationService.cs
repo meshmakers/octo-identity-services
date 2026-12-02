@@ -46,7 +46,7 @@ public sealed class DynamicClientRegistrationService(
 
         foreach (var uri in redirectUris)
         {
-            if (!IsLoopbackHttp(uri))
+            if (!LoopbackRedirectUri.IsLoopbackHttp(uri))
             {
                 return Invalid("invalid_redirect_uri",
                     $"redirect_uri '{uri}' is not an allowed loopback http URI (127.0.0.1 / [::1] / localhost).");
@@ -76,7 +76,9 @@ public sealed class DynamicClientRegistrationService(
             return Invalid("temporarily_unavailable", "Registration is temporarily unavailable.");
         }
 
-        var requestedSet = new HashSet<string>(redirectUris, StringComparer.Ordinal);
+        // Native clients pick a new loopback port per launch (RFC 8252 §7.3), so the port is not part of the
+        // identity of a registration: a request that differs only in the port reuses the live client.
+        var requestedKeys = RedirectKeySet(redirectUris);
 
         RtClient client;
         DynamicClientRegistrationOutcome outcome;
@@ -87,10 +89,10 @@ public sealed class DynamicClientRegistrationService(
             session.StartTransaction();
 
             var now = DateTime.UtcNow;
-            // Use decoded records for exact-set matching so legacy redirect URI storage still deduplicates.
+            // Use decoded records for set matching so legacy redirect URI storage still deduplicates.
             var liveClients =
                 await repository.GetRtEntitiesByTypeAsync<RtClient>(session, LiveClientsQuery(now));
-            var duplicate = liveClients.Items.FirstOrDefault(c => RedirectUriSet(c).SetEquals(requestedSet));
+            var duplicate = liveClients.Items.FirstOrDefault(c => RedirectKeySet(RedirectUriSet(c)).SetEquals(requestedKeys));
             if (duplicate != null)
             {
                 client = duplicate;
@@ -237,10 +239,8 @@ public sealed class DynamicClientRegistrationService(
         return set;
     }
 
-    private static bool IsLoopbackHttp(string uri)
-        => Uri.TryCreate(uri, UriKind.Absolute, out var parsed)
-           && parsed.Scheme == Uri.UriSchemeHttp
-           && parsed.IsLoopback;
+    private static HashSet<string> RedirectKeySet(IEnumerable<string> uris)
+        => new(uris.Select(uri => LoopbackRedirectUri.PortlessKey(uri) ?? uri), StringComparer.Ordinal);
 
     private static DynamicClientRegistrationResult Disabled()
         => new(DynamicClientRegistrationOutcome.Disabled, null, null);

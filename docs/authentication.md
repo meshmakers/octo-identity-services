@@ -2286,13 +2286,18 @@ initial access token) but hard-constrained — **loopback redirect URIs only** (
 grant fixed to `authorization_code` (+`refresh_token`), and a **server-fixed scope allow-list** (client
 scopes are ignored). Per-IP rate limit + per-tenant cap + bounded TTL bound abuse.
 
+**Loopback port (RFC 8252 §7.3):** a native client listens on a new ephemeral port at each launch. The
+authorize endpoint therefore accepts any port on a loopback redirect URI that registration stored (entries with
+the `dynamic` source, in the system tenant and in every mirror); scheme, host, path and query must still match
+exactly. Every other redirect URI keeps the exact comparison (`OctoApplicationManager.ValidateRedirectUriAsync`).
+
 **Tenant model — reuses the shipped tenant-specific auth, no new machinery:**
 - The client is created in the **system tenant** with `DynamicRegistration=true` and
   `AutoProvisionInChildTenants=true`, then mirrored into every tenant (via
   `ClientMirrorProvisioningService`), including nested tenants. A registration provisions only its own
   mirrors before returning. Provisioning is best effort per tenant so a tenant that is unavailable does not
-  block registration for other tenants. A retry with the same redirect-URI set reuses the persisted client and
-  attempts to repair any incomplete mirrors.
+  block registration for other tenants. A retry with the same redirect-URI set (ports of loopback URIs
+  ignored) reuses the persisted client and attempts to repair any incomplete mirrors.
 - The client is tenant-agnostic; the **user's** `allowed_tenants` (not the client) grants tenant access.
   A DCR client sends `/connect/authorize` with no `acr_values`, so **§9 Email-First Tenant-Discovery**
   resolves the tenant; the mirrored client is found in whatever tenant the user selects. Switching
@@ -2303,8 +2308,9 @@ lifetime. An expired dynamic client is not resolved for protocol purposes — `O
 applies the same enabled + DCR-TTL gate that `ClientStore.FindClientByIdAsync` applied under Duende
 (immediate enforcement → `unauthorized_client`) — and `TokenCleanupHostService` erases expired dynamic clients +
 their mirrors each cleanup interval. `PreBlueprintCleanupMigration` never sweeps a
-`DynamicRegistration=true` client. Registrations with an identical redirect-URI set are **deduped**
-(the existing non-expired client is re-issued) to avoid per-launch accumulation.
+`DynamicRegistration=true` client. Registrations with an identical redirect-URI set — the port of a loopback
+URI does not count — are **deduped** (the existing non-expired client is re-issued) to avoid per-launch
+accumulation.
 
 **Management-surface exposure:** `ClientsController.CreateClientDto` emits `DynamicRegistration` +
 `DynamicRegistrationExpiresAt` read-only on the shared `ClientDto` (SDK ≥ the bump that added it), so

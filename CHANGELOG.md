@@ -8,6 +8,9 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 - Fix: Dynamic client registration now provisions only the registered client's mirrors, including in
   nested tenants. A retry with the same redirect URIs reuses the registration and repairs incomplete
   provisioning.
+- Fix: Loopback redirect URIs of dynamically registered clients accept any port (RFC 8252 §7.3), at the authorize
+  endpoint and when a registration is reused. A native client that picks a new port at each login now reuses its
+  registration instead of adding a client per login.
 
 - AB#10306 Fix (tests): server errors of the integration test hosts are visible. Every error (log level Error and
   above) of a test host, `WithWebHostBuilder` hosts included, goes to the standard error stream and, with
