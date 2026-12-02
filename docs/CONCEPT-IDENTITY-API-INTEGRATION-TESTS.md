@@ -80,6 +80,26 @@ logic, was the remaining bottleneck once the container lifecycle was gone.
 emits **835 lines** and keeps every `warn:` and `fail:` line. Set `OCTO_TEST_LOG_LEVEL=Debug` (or
 `Trace`) to restore the verbose output when diagnosing a specific failure.
 
+**Server errors of the test hosts.** The test step of the CI keeps neither the console output of the in-process
+hosts nor attachments in the TRX, so a test that only sees `500 Internal Server Error` could not be diagnosed afterwards
+(two different 500s in one CI run). `Infrastructure/HostErrorLog.cs` is a logger provider every host of the suite gets
+(`CustomWebApplicationFactory.ConfigureWebHost`, inherited by `WithWebHostBuilder` hosts). It takes only log level Error
+and above (a run without server errors prints none; the self-tests of the provider write no entries), and writes one entry per error (time, host = its system database name, the test
+that was running, category, event id, message, exception; at most 8000 characters; bearer tokens, credentials in URLs and
+values after `password`, `secret`, `token`, `api key`, `authorization` replaced by `[redacted]`; never bodies, headers or
+log scopes) to the standard error stream and, when `OCTO_TEST_HOST_ERROR_LOG_DIR` names a directory, to
+`identity-host-errors-<pid>.log` there. `azure-pipelines.yml` sets the variable on the Test step; the step "Collect hang
+evidence" prints the first 200 lines per file and the failed run publishes them in the artifact `hang-evidence-<attempt>`
+(`host-errors/`). Locally: `OCTO_TEST_HOST_ERROR_LOG_DIR=/tmp/identity-errors dotnet test ...`.
+
+**Parallel suites on one agent (analysis, no change).** The Mongo of a run is a Testcontainers container of its
+own on the agent's Docker (no Mongo is shared between pipeline runs), so two identity suites do not contend in one
+database. They compete for the node: the six CI agents share the bare-metal node (CPU, disk, memory), and an unlimited
+`mongod` takes what it finds. One CI run ran its suite next to the tag build of the same suite and saw
+`dropDatabase` lock waits of up to 336 s; load of this kind is the likely cause of the 500s (host start and tenant lookup
+run into the Mongo timeouts). Options, not done here: a pipeline resource lock or a demand so that two identity suites never
+run on the node at once, or a limit on the container's CPUs and memory (options of `SharedMongoDbContainer`).
+
 ### 2.2 Required Extensions
 
 #### 2.2.1 Extended IntegrationTestBase
