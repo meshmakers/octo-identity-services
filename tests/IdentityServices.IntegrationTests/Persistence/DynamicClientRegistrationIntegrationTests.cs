@@ -1,9 +1,11 @@
 using FluentAssertions;
+using IdentityServerPersistence;
 using IdentityServerPersistence.Configuration.Options;
 using IdentityServerPersistence.Services;
 using IdentityServerPersistence.Services.DynamicClientRegistration;
 using IdentityServices.IntegrationTests.Fixtures;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Services.Infrastructure.Services;
@@ -224,6 +226,46 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
         }, TestContext.Current.CancellationToken);
         otherPath.Outcome.Should().Be(DynamicClientRegistrationOutcome.CapExceeded,
             "a different path is a different registration, and the cap of one new client is used up");
+    }
+
+    /// <summary>
+    ///     Reuse follows the authorize check: a client whose loopback entry an administrator rewrote (source no
+    ///     longer <c>dynamic</c>) accepts only its stored port, so a request on another port registers a new client
+    ///     instead of getting one it cannot log in with. The stored port itself is still reused.
+    /// </summary>
+    [Fact]
+    public async Task AdminEditedLoopbackEntry_IsReusedOnlyOnItsStoredPort()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+
+        var service = CreateService(systemContext);
+        var path = $"/callback-{Guid.NewGuid():N}";
+        var storedUri = $"http://127.0.0.1:50123{path}";
+
+        var first = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [storedUri]
+        }, TestContext.Current.CancellationToken);
+        first.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+        await SetRedirectSourceAsync(systemContext, first.Response!.ClientId, ClientUriSources.Api);
+        (await FindSystemClientAsync(systemContext, first.Response.ClientId))!.RedirectUris
+            .Should().OnlyContain(e => e.Source == ClientUriSources.Api);
+
+        var samePort = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [storedUri]
+        }, TestContext.Current.CancellationToken);
+        samePort.Outcome.Should().Be(DynamicClientRegistrationOutcome.ReturnedExisting);
+        samePort.Response!.ClientId.Should().Be(first.Response.ClientId);
+
+        var otherPort = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [$"http://127.0.0.1:61999{path}"]
+        }, TestContext.Current.CancellationToken);
+        otherPort.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+        otherPort.Response!.ClientId.Should().NotBe(first.Response.ClientId);
     }
 
     [Fact]
@@ -496,6 +538,26 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
         var result = await repo.GetRtEntitiesByTypeAsync<RtClient>(session,
             RtEntityQueryOptions.Create().FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, clientId));
         return result.Items.FirstOrDefault();
+    }
+
+    private static async Task SetRedirectSourceAsync(ISystemContext systemContext, string clientId, string source)
+    {
+        var client = await FindSystemClientAsync(systemContext, clientId);
+        client.Should().NotBeNull();
+        // Like the client API: assign a new entry list (an in-place change of the records is not written).
+        var rewritten = new AttributeRecordValueList<RtClientUriEntryRecord>();
+        foreach (var entry in client!.RedirectUris)
+        {
+            rewritten.Add(new RtClientUriEntryRecord { Uri = entry.Uri, Source = source });
+        }
+
+        client.RedirectUris = rewritten;
+
+        var repository = systemContext.GetSystemTenantRepositoryAsAdmin();
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        await repository.ReplaceOneRtEntityByIdAsync(session, client.RtId, client, client.RtVersion);
+        await session.CommitTransactionAsync();
     }
 
     private static async Task SetRegistrationExpiryAsync(

@@ -76,9 +76,10 @@ public sealed class DynamicClientRegistrationService(
             return Invalid("temporarily_unavailable", "Registration is temporarily unavailable.");
         }
 
-        // Native clients pick a new loopback port per launch (RFC 8252 §7.3), so the port is not part of the
-        // identity of a registration: a request that differs only in the port reuses the live client.
-        var requestedKeys = RedirectKeySet(redirectUris);
+        // Native clients pick a new loopback port per launch (RFC 8252 §7.3), so the port of a registered loopback
+        // entry is not part of the identity of a registration: a request that differs only in that port reuses
+        // the live client. Reuse follows the authorize check exactly, so a reused client accepts every requested URI.
+        var requestedUris = new HashSet<string>(redirectUris, StringComparer.Ordinal);
 
         RtClient client;
         DynamicClientRegistrationOutcome outcome;
@@ -92,7 +93,7 @@ public sealed class DynamicClientRegistrationService(
             // Use decoded records for set matching so legacy redirect URI storage still deduplicates.
             var liveClients =
                 await repository.GetRtEntitiesByTypeAsync<RtClient>(session, LiveClientsQuery(now));
-            var duplicate = liveClients.Items.FirstOrDefault(c => RedirectKeySet(RedirectUriSet(c)).SetEquals(requestedKeys));
+            var duplicate = liveClients.Items.FirstOrDefault(c => IsEquivalentRegistration(c, requestedUris));
             if (duplicate != null)
             {
                 client = duplicate;
@@ -239,8 +240,22 @@ public sealed class DynamicClientRegistrationService(
         return set;
     }
 
-    private static HashSet<string> RedirectKeySet(IEnumerable<string> uris)
-        => new(uris.Select(uri => LoopbackRedirectUri.PortlessKey(uri) ?? uri), StringComparer.Ordinal);
+    /// <summary>
+    ///     True when every requested redirect URI is accepted by an entry of the client and every entry is requested.
+    ///     An entry accepts a URI the way the authorize endpoint does: exactly, or, for an entry registration stored
+    ///     (<see cref="ClientUriSources.Dynamic" />), on any loopback port.
+    /// </summary>
+    private static bool IsEquivalentRegistration(RtClient client, IReadOnlyCollection<string> requestedUris)
+    {
+        var entries = client.RedirectUris?.Where(e => !string.IsNullOrEmpty(e.Uri)).ToList() ?? [];
+        return requestedUris.All(uri => entries.Any(entry => Accepts(entry, uri))) &&
+               entries.All(entry => requestedUris.Any(uri => Accepts(entry, uri)));
+
+        static bool Accepts(RtClientUriEntryRecord entry, string uri) =>
+            string.Equals(entry.Uri, uri, StringComparison.Ordinal) ||
+            (string.Equals(entry.Source, ClientUriSources.Dynamic, StringComparison.Ordinal) &&
+             LoopbackRedirectUri.MatchesIgnoringPort(entry.Uri, uri));
+    }
 
     private static DynamicClientRegistrationResult Disabled()
         => new(DynamicClientRegistrationOutcome.Disabled, null, null);

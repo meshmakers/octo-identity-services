@@ -1210,11 +1210,10 @@ public class ClientMirrorProvisioningService(
             considered++;
             try
             {
-                // Reuse ProvisionForChildTenantAsync: it iterates every flagged client in
-                // the parent, not just this one. That is intentional — the operator's
-                // expectation when clicking "Provision in existing tenants" is "make every
-                // flagged client present everywhere it should be", and this avoids
-                // duplicating the provisioning logic for the single-client case.
+                // The backfill ("Provision in existing tenants") converges every flagged client
+                // of the parent, not just this one: the operator expects every flagged client to
+                // be present everywhere it should be. Dynamic client registration converges only
+                // the named client, so a registration does not grow with the number of clients.
                 var perChildResult = onlyNamedClient
                     ? await ProvisionForChildTenantMirrorsAsync(parentTenantId, child.TenantId, parentClientId)
                     : await ProvisionForChildTenantCoreAsync(parentTenantId, child.TenantId);
