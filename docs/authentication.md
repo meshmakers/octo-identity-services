@@ -2296,8 +2296,8 @@ exactly. Every other redirect URI keeps the exact comparison (`OctoApplicationMa
   `AutoProvisionInChildTenants=true`, then mirrored into every tenant (via
   `ClientMirrorProvisioningService`), including nested tenants. A registration provisions only its own
   mirrors before returning. Provisioning is best effort per tenant so a tenant that is unavailable does not
-  block registration for other tenants. A retry with the same redirect-URI set (ports of loopback URIs
-  ignored) reuses the persisted client and attempts to repair any incomplete mirrors.
+  block registration for other tenants. A retry with the same redirect-URI set (the port of a loopback URI
+  that registration stored ignored) reuses the persisted client and attempts to repair any incomplete mirrors.
 - The client is tenant-agnostic; the **user's** `allowed_tenants` (not the client) grants tenant access.
   A DCR client sends `/connect/authorize` with no `acr_values`, so **§9 Email-First Tenant-Discovery**
   resolves the tenant; the mirrored client is found in whatever tenant the user selects. Switching
@@ -2309,8 +2309,9 @@ applies the same enabled + DCR-TTL gate that `ClientStore.FindClientByIdAsync` a
 (immediate enforcement → `unauthorized_client`) — and `TokenCleanupHostService` erases expired dynamic clients +
 their mirrors each cleanup interval. `PreBlueprintCleanupMigration` never sweeps a
 `DynamicRegistration=true` client. Registrations with an identical redirect-URI set — the port of a loopback
-URI does not count — are **deduped** (the existing non-expired client is re-issued) to avoid per-launch
-accumulation.
+URI that registration stored does not count — are **deduped** (the existing non-expired client is re-issued) to
+avoid per-launch accumulation. Reuse follows the authorize check: a client whose redirect URIs an administrator
+edited is reused only on its stored port.
 
 **Management-surface exposure:** `ClientsController.CreateClientDto` emits `DynamicRegistration` +
 `DynamicRegistrationExpiresAt` read-only on the shared `ClientDto` (SDK ≥ the bump that added it), so
