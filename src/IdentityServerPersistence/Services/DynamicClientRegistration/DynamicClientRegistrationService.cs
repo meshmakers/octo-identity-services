@@ -26,6 +26,8 @@ public sealed class DynamicClientRegistrationService(
     /// </summary>
     public const string ClientIdPrefix = "octo-dcr-";
 
+    private static readonly SemaphoreSlim RegistrationGate = new(1, 1);
+
     public async Task<DynamicClientRegistrationResult> RegisterAsync(
         DynamicClientRegistrationRequest request, CancellationToken cancellationToken = default)
     {
@@ -76,61 +78,83 @@ public sealed class DynamicClientRegistrationService(
 
         var requestedSet = new HashSet<string>(redirectUris, StringComparer.Ordinal);
 
-        var session = await repository.GetSessionAsync();
-        session.StartTransaction();
-
-        var existingClients = await repository.GetRtEntitiesByTypeAsync<RtClient>(session,
-            RtEntityQueryOptions.Create()
-                .FieldFilter(nameof(RtClient.DynamicRegistration), FieldFilterOperator.Equals, true));
-
-        var now = DateTime.UtcNow;
-        var liveClients = existingClients.Items
-            .Where(c => !c.DynamicRegistrationExpiresAt.HasValue || c.DynamicRegistrationExpiresAt.Value > now)
-            .ToList();
-
-        // Dedupe: an equivalent, non-expired client already exists → re-issue it (RFC 7591 permits
-        // returning the existing registration; stops per-launch client accumulation).
-        var duplicate = liveClients.FirstOrDefault(c => RedirectUriSet(c).SetEquals(requestedSet));
-        if (duplicate != null)
-        {
-            await session.CommitTransactionAsync();
-            logger.LogInformation("DCR: re-issued existing dynamic client '{ClientId}'", duplicate.ClientId);
-            return new DynamicClientRegistrationResult(
-                DynamicClientRegistrationOutcome.ReturnedExisting, BuildResponse(duplicate, dcrOptions), null);
-        }
-
-        if (liveClients.Count >= dcrOptions.MaxClientsPerTenant)
-        {
-            await session.CommitTransactionAsync();
-            logger.LogWarning("DCR: per-tenant cap {Cap} reached; refusing registration", dcrOptions.MaxClientsPerTenant);
-            return new DynamicClientRegistrationResult(DynamicClientRegistrationOutcome.CapExceeded, null,
-                new DynamicClientRegistrationError
-                {
-                    Error = "access_denied",
-                    ErrorDescription = "Dynamic client registration cap reached for this instance."
-                });
-        }
-
-        var client = BuildClient(request, redirectUris, dcrOptions, now);
-        await repository.InsertOneRtEntityAsync(session, client);
-        await session.CommitTransactionAsync();
-
-        // Mirror into every existing tenant so the client resolves wherever the user authenticates.
-        // Best-effort: a mirror failure must not fail the registration — startup provisioning and the
-        // backfill endpoint re-converge. New tenants pick it up via DefaultConfigurationCreatorService.
+        RtClient client;
+        DynamicClientRegistrationOutcome outcome;
+        await RegistrationGate.WaitAsync(cancellationToken);
         try
         {
-            await mirrorProvisioning.ProvisionForAllChildTenantsAsync(systemTenantId, client.ClientId);
+            using var session = await repository.GetSessionAsync();
+            session.StartTransaction();
+
+            var now = DateTime.UtcNow;
+            // Use decoded records for exact-set matching so legacy redirect URI storage still deduplicates.
+            var liveClients =
+                await repository.GetRtEntitiesByTypeAsync<RtClient>(session, LiveClientsQuery(now));
+            var duplicate = liveClients.Items.FirstOrDefault(c => RedirectUriSet(c).SetEquals(requestedSet));
+            if (duplicate != null)
+            {
+                client = duplicate;
+                outcome = DynamicClientRegistrationOutcome.ReturnedExisting;
+            }
+            else
+            {
+                if (liveClients.TotalCount >= dcrOptions.MaxClientsPerTenant)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await session.CommitTransactionAsync();
+                    logger.LogWarning("DCR: per-tenant cap {Cap} reached; refusing registration",
+                        dcrOptions.MaxClientsPerTenant);
+                    return new DynamicClientRegistrationResult(DynamicClientRegistrationOutcome.CapExceeded, null,
+                        new DynamicClientRegistrationError
+                        {
+                            Error = "access_denied",
+                            ErrorDescription = "Dynamic client registration cap reached for this instance."
+                        });
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                client = BuildClient(request, redirectUris, dcrOptions, now);
+                await repository.InsertOneRtEntityAsync(session, client);
+                outcome = DynamicClientRegistrationOutcome.Created;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await session.CommitTransactionAsync();
         }
-        catch (Exception ex)
+        finally
         {
-            logger.LogError(ex, "DCR: mirroring of dynamic client '{ClientId}' into child tenants failed", client.ClientId);
+            RegistrationGate.Release();
         }
 
-        logger.LogInformation("DCR: registered dynamic client '{ClientId}' (expires {Expiry:o})",
-            client.ClientId, client.DynamicRegistrationExpiresAt);
-        return new DynamicClientRegistrationResult(
-            DynamicClientRegistrationOutcome.Created, BuildResponse(client, dcrOptions), null);
+        // A retry can repair interrupted provisioning using the already persisted registration.
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            await mirrorProvisioning.ProvisionSingleClientAcrossTenantsAsync(
+                systemTenantId, client.ClientId, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "DCR: mirroring of dynamic client '{ClientId}' into child tenants failed",
+                client.ClientId);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        logger.LogInformation("DCR: client '{ClientId}' registration outcome {Outcome} (expires {Expiry:o})",
+            client.ClientId, outcome, client.DynamicRegistrationExpiresAt);
+        return new DynamicClientRegistrationResult(outcome, BuildResponse(client, dcrOptions), null);
+    }
+
+    private static RtEntityQueryOptions LiveClientsQuery(DateTime now)
+    {
+        // The resolver reads either fields or nested groups at each level.
+        var query = RtEntityQueryOptions.Create();
+        query.AddNestedFilter(FieldFilterCriteria.Create()
+            .FieldFilter(nameof(RtClient.DynamicRegistration), FieldFilterOperator.Equals, true));
+        query.AddNestedFilter(FieldFilterCriteria.Create(LogicalOperators.Or)
+            .FieldIsNull(nameof(RtClient.DynamicRegistrationExpiresAt))
+            .FieldFilter(nameof(RtClient.DynamicRegistrationExpiresAt), FieldFilterOperator.GreaterThan, now));
+        return query;
     }
 
     private static RtClient BuildClient(DynamicClientRegistrationRequest request, List<string> redirectUris,

@@ -826,6 +826,10 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         public Task<ClientMirrorBackfillResult?> ProvisionForAllChildTenantsAsync(string parentTenantId,
             string parentClientId) => inner.ProvisionForAllChildTenantsAsync(parentTenantId, parentClientId);
 
+        public Task ProvisionSingleClientAcrossTenantsAsync(string parentTenantId, string parentClientId,
+            CancellationToken cancellationToken) =>
+            inner.ProvisionSingleClientAcrossTenantsAsync(parentTenantId, parentClientId, cancellationToken);
+
         public Task<IReadOnlyList<RtClientMirror>> GetMirrorsAsync(string parentTenantId, string parentClientId) =>
             inner.GetMirrorsAsync(parentTenantId, parentClientId);
 

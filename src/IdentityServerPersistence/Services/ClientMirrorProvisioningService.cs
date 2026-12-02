@@ -142,7 +142,7 @@ public class ClientMirrorProvisioningService(
     }
 
     private async Task<ClientMirrorProvisioningResult> ProvisionForChildTenantMirrorsAsync(
-        string parentTenantId, string childTenantId)
+        string parentTenantId, string childTenantId, string? onlyClientId = null)
     {
         if (string.IsNullOrWhiteSpace(parentTenantId))
         {
@@ -185,13 +185,15 @@ public class ClientMirrorProvisioningService(
         using var childSession = await childRepo.GetSessionAsync();
 
         // 1. Enumerate flagged clients in the parent.
-        var flaggedClientsResult = await parentRepo.GetRtEntitiesByTypeAsync<RtClient>(
-            parentSession,
-            RtEntityQueryOptions.Create()
-                .FieldFilter(
-                    nameof(RtClient.AutoProvisionInChildTenants),
-                    FieldFilterOperator.Equals,
-                    true));
+        var flaggedClientsQuery = RtEntityQueryOptions.Create()
+            .FieldFilter(nameof(RtClient.AutoProvisionInChildTenants), FieldFilterOperator.Equals, true);
+        if (onlyClientId != null)
+        {
+            flaggedClientsQuery.FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, onlyClientId);
+        }
+
+        var flaggedClientsResult =
+            await parentRepo.GetRtEntitiesByTypeAsync<RtClient>(parentSession, flaggedClientsQuery);
         var flaggedClients = flaggedClientsResult.Items.ToList();
 
         if (flaggedClients.Count == 0)
@@ -200,6 +202,21 @@ public class ClientMirrorProvisioningService(
                 "No clients flagged for auto-provisioning in parent '{ParentTenantId}'",
                 parentTenantId);
             return new ClientMirrorProvisioningResult(0, 0, 0);
+        }
+
+        async Task<RtClient?> ReadParentForProvisioningAsync(RtClient snapshot)
+        {
+            var current = await FindParentClientAsync(parentRepo, parentSession, snapshot.ClientId);
+            if (onlyClientId == null)
+            {
+                return current ?? snapshot;
+            }
+
+            return current is { AutoProvisionInChildTenants: true } &&
+                   (!current.DynamicRegistration || current.DynamicRegistrationExpiresAt is not { } expiration ||
+                    expiration > DateTime.UtcNow)
+                ? current
+                : null;
         }
 
         var newlyProvisioned = 0;
@@ -237,12 +254,16 @@ public class ClientMirrorProvisioningService(
                 //     post-commit hook) get re-applied on the next service restart, matching the
                 //     intent that the parent is the single source of truth for mirror state.
                 // AB#8019: the parent is read again after the child (the list above may be older than an
-                // immediate sync that already wrote this mirror); the listed client is only the fallback.
+                // immediate sync that already wrote this mirror). Only the full backfill may use the listed fallback.
                 var verifyClientId = parentClient.ClientId;
                 var trackedWrite = await ConvergeChildMirrorAsync(childRepo, childSession, parentTenantId,
                     verifyClientId,
-                    async () => await FindParentClientAsync(parentRepo, parentSession, verifyClientId) ?? parentClient,
-                    skipWhenInSync: false);
+                    () => ReadParentForProvisioningAsync(parentClient), skipWhenInSync: onlyClientId != null);
+                if (trackedWrite == MirrorWriteResult.ParentMissing)
+                {
+                    continue;
+                }
+
                 if (BeforeTrackingRowWriteForTests != null)
                 {
                     await BeforeTrackingRowWriteForTests(verifyClientId, childTenantId);
@@ -250,8 +271,13 @@ public class ClientMirrorProvisioningService(
 
                 // AB#8054: a mirror this pass had to insert again is claimed by a versioned write of its tracking row,
                 // like the reconciliation does; a row that changed or vanished meanwhile withdraws the insert.
-                await ClaimTrackingRowAsync(parentRepo, parentSession, existingMirrorResult.Items.First(), trackedWrite,
-                    childRepo, childSession);
+                var claimed = await ClaimTrackingRowAsync(parentRepo, parentSession, existingMirrorResult.Items.First(),
+                    trackedWrite, childRepo, childSession);
+                if (!claimed && onlyClientId != null)
+                {
+                    continue;
+                }
+
                 await Roles.ReconcileAsync(parentRepo, parentSession, parentTenantId, verifyClientId, childTenantId,
                     childRepo, plannedRoleNames: null, dryRun: false);
                 alreadyPresent++;
@@ -263,8 +289,11 @@ public class ClientMirrorProvisioningService(
             //     the built-in OctoTool/Studio/Swagger clients.
             var newClientId = parentClient.ClientId;
             var newWrite = await ConvergeChildMirrorAsync(childRepo, childSession, parentTenantId, newClientId,
-                async () => await FindParentClientAsync(parentRepo, parentSession, newClientId) ?? parentClient,
-                skipWhenInSync: false);
+                () => ReadParentForProvisioningAsync(parentClient), skipWhenInSync: onlyClientId != null);
+            if (newWrite == MirrorWriteResult.ParentMissing)
+            {
+                continue;
+            }
 
             if (BeforeTrackingRowWriteForTests != null)
             {
@@ -1104,8 +1133,16 @@ public class ClientMirrorProvisioningService(
         return removed;
     }
 
-    public async Task<ClientMirrorBackfillResult?> ProvisionForAllChildTenantsAsync(
-        string parentTenantId, string parentClientId)
+    public Task<ClientMirrorBackfillResult?> ProvisionForAllChildTenantsAsync(
+        string parentTenantId, string parentClientId) =>
+        ProvisionAcrossTenantsAsync(parentTenantId, parentClientId, onlyNamedClient: false, CancellationToken.None);
+
+    public Task ProvisionSingleClientAcrossTenantsAsync(
+        string parentTenantId, string parentClientId, CancellationToken cancellationToken) =>
+        ProvisionAcrossTenantsAsync(parentTenantId, parentClientId, onlyNamedClient: true, cancellationToken);
+
+    private async Task<ClientMirrorBackfillResult?> ProvisionAcrossTenantsAsync(
+        string parentTenantId, string parentClientId, bool onlyNamedClient, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(parentTenantId))
         {
@@ -1164,6 +1201,12 @@ public class ClientMirrorProvisioningService(
 
         foreach (var child in childTenants.Items)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (onlyNamedClient && string.Equals(parentTenantId, child.TenantId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             considered++;
             try
             {
@@ -1172,11 +1215,13 @@ public class ClientMirrorProvisioningService(
                 // expectation when clicking "Provision in existing tenants" is "make every
                 // flagged client present everywhere it should be", and this avoids
                 // duplicating the provisioning logic for the single-client case.
-                var perChildResult = await ProvisionForChildTenantCoreAsync(parentTenantId, child.TenantId);
+                var perChildResult = onlyNamedClient
+                    ? await ProvisionForChildTenantMirrorsAsync(parentTenantId, child.TenantId, parentClientId)
+                    : await ProvisionForChildTenantCoreAsync(parentTenantId, child.TenantId);
                 newly += perChildResult.NewlyProvisioned;
                 present += perChildResult.AlreadyPresent;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.LogError(ex,
                     "Backfill into child '{ChildTenantId}' failed", child.TenantId);

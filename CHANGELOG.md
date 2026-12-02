@@ -5,6 +5,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix: Dynamic client registration now provisions only the registered client's mirrors, including in
+  nested tenants. A retry with the same redirect URIs reuses the registration and repairs incomplete
+  provisioning.
+
 - AB#10306 Fix (tests): server errors of the integration test hosts are visible. Every error (log level Error and
   above) of a test host, `WithWebHostBuilder` hosts included, goes to the standard error stream and, with
   `OCTO_TEST_HOST_ERROR_LOG_DIR` set, to one file per test process (secrets redacted, entries cut at 8000 characters, no

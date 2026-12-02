@@ -92,6 +92,13 @@ public interface IClientMirrorProvisioningService
         string parentTenantId, string parentClientId);
 
     /// <summary>
+    /// Provisions only the named flagged client across its eligible tenants, including nested tenants
+    /// for the system tenant. Failures are logged per tenant so the other tenants can still be provisioned.
+    /// </summary>
+    Task ProvisionSingleClientAcrossTenantsAsync(
+        string parentTenantId, string parentClientId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// stores <paramref name="roleNames" /> as <c>MirrorRoleNames</c> of the client (version-checked; trimmed,
     /// distinct) and brings the roles of every tracked mirror in line with it: listed roles are added, listed roles a
     /// mirror already holds are adopted, only managed roles the list no longer names are removed, hand-set roles stay and a

@@ -2289,7 +2289,10 @@ scopes are ignored). Per-IP rate limit + per-tenant cap + bounded TTL bound abus
 **Tenant model — reuses the shipped tenant-specific auth, no new machinery:**
 - The client is created in the **system tenant** with `DynamicRegistration=true` and
   `AutoProvisionInChildTenants=true`, then mirrored into every tenant (via
-  `ClientMirrorProvisioningService`) — identical to the built-in `octo-mcpServices-*` clients.
+  `ClientMirrorProvisioningService`), including nested tenants. A registration provisions only its own
+  mirrors before returning. Provisioning is best effort per tenant so a tenant that is unavailable does not
+  block registration for other tenants. A retry with the same redirect-URI set reuses the persisted client and
+  attempts to repair any incomplete mirrors.
 - The client is tenant-agnostic; the **user's** `allowed_tenants` (not the client) grants tenant access.
   A DCR client sends `/connect/authorize` with no `acr_values`, so **§9 Email-First Tenant-Discovery**
   resolves the tenant; the mirrored client is found in whatever tenant the user selects. Switching

@@ -7,7 +7,7 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Services.Infrastructure.Services;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Xunit;
@@ -152,24 +152,62 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
         result.Outcome.Should().Be(DynamicClientRegistrationOutcome.Disabled);
     }
 
-    [Fact]
-    public async Task IdenticalRedirectSet_IsDeduped_ReturnsExistingClient()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IdenticalRedirectSet_IsDeduped_AtCapacity(bool unsetExpiry)
     {
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
-        var service = CreateService(systemContext);
 
-        var redirect = UniqueLoopback();
+        var currentCount = await CountSystemDynamicClientsAsync(systemContext);
+        var service = CreateService(systemContext, maxClientsPerTenant: currentCount + 1);
+        var firstUri = UniqueLoopback();
+        var secondUri = UniqueLoopback();
 
-        var first = await service.RegisterAsync(new DynamicClientRegistrationRequest { RedirectUris = [redirect] },
-            TestContext.Current.CancellationToken);
-        var second = await service.RegisterAsync(new DynamicClientRegistrationRequest { RedirectUris = [redirect] },
-            TestContext.Current.CancellationToken);
-
+        var first = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [firstUri, secondUri]
+        }, TestContext.Current.CancellationToken);
         first.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+        var clientId = first.Response!.ClientId;
+        if (unsetExpiry)
+        {
+            await SetRegistrationExpiryAsync(systemContext, clientId, null);
+            (await FindSystemClientAsync(systemContext, clientId))!.DynamicRegistrationExpiresAt.Should().BeNull();
+        }
+
+        var second = await service.RegisterAsync(new DynamicClientRegistrationRequest
+        {
+            RedirectUris = [secondUri, firstUri, secondUri]
+        }, TestContext.Current.CancellationToken);
+
         second.Outcome.Should().Be(DynamicClientRegistrationOutcome.ReturnedExisting);
-        second.Response!.ClientId.Should().Be(first.Response!.ClientId);
+        second.Response!.ClientId.Should().Be(clientId);
+    }
+
+    [Fact]
+    public async Task ExpiredRegistration_DoesNotCountAgainstCapacityOrGetReissued()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+
+        var currentCount = await CountSystemDynamicClientsAsync(systemContext);
+        var service = CreateService(systemContext, maxClientsPerTenant: currentCount + 1);
+        var request = new DynamicClientRegistrationRequest { RedirectUris = [UniqueLoopback()] };
+
+        var first = await service.RegisterAsync(request, TestContext.Current.CancellationToken);
+        first.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+        await SetRegistrationExpiryAsync(systemContext, first.Response!.ClientId, DateTime.UtcNow.AddMinutes(-1));
+        var expired = await FindSystemClientAsync(systemContext, first.Response.ClientId);
+        expired!.DynamicRegistrationExpiresAt.Should().BeBefore(DateTime.UtcNow);
+
+        var second = await service.RegisterAsync(request, TestContext.Current.CancellationToken);
+
+        second.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+        second.Response!.ClientId.Should().NotBe(first.Response.ClientId);
     }
 
     [Fact]
@@ -192,14 +230,173 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
         result.Outcome.Should().Be(DynamicClientRegistrationOutcome.CapExceeded);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    public async Task Registration_OnlyConvergesItsOwnMirrors(int existingClientCount)
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+        var childId = await CreateChildTenantAsync($"dcr-child-{Guid.NewGuid():N}"[..24]);
+        var nestedId = await CreateChildTenantAsync($"dcr-nested-{Guid.NewGuid():N}"[..24], childId);
+        var childIds = new[] { childId, nestedId };
+        var service = CreateService(systemContext);
+        var existingClientIds = new List<string>();
+        for (var i = 0; i < existingClientCount; i++)
+        {
+            var result = await service.RegisterAsync(new DynamicClientRegistrationRequest
+            {
+                RedirectUris = [UniqueLoopback()]
+            }, TestContext.Current.CancellationToken);
+            result.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+            existingClientIds.Add(result.Response!.ClientId);
+        }
+
+        var originalVersions = new Dictionary<(string TenantId, string ClientId), ulong>();
+        foreach (var tenantId in childIds.Prepend(systemContext.TenantId))
+        {
+            foreach (var existingClientId in existingClientIds)
+            {
+                var client = await FindClientAsync(systemContext, tenantId, existingClientId);
+                client.Should().NotBeNull();
+                originalVersions.Add((tenantId, existingClientId), client!.RtVersion);
+            }
+        }
+
+        var mirror = CreateMirrorService(systemContext);
+        var touched = new List<(string ClientId, string ChildTenantId)>();
+        mirror.BeforeTrackingRowWriteForTests = (clientId, childTenantId) =>
+        {
+            touched.Add((clientId, childTenantId));
+            return Task.CompletedTask;
+        };
+        var measured = await CreateService(systemContext, mirror: mirror).RegisterAsync(
+            new DynamicClientRegistrationRequest { RedirectUris = [UniqueLoopback()] },
+            TestContext.Current.CancellationToken);
+
+        measured.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+        var newClientId = measured.Response!.ClientId;
+        using var session = await systemContext.GetAdminSessionAsync();
+        var tenants = await systemContext.GetAllTenantsAsync(session);
+        var eligible = tenants.Items.Where(t => t.TenantId != systemContext.TenantId);
+        touched.Should().BeEquivalentTo(eligible.Select(t => (newClientId, t.TenantId)));
+        (await ChildHasClientAsync(systemContext, nestedId, newClientId)).Should().BeTrue();
+        foreach (var ((tenantId, existingId), version) in originalVersions)
+        {
+            var client = await FindClientAsync(systemContext, tenantId, existingId);
+            client.Should().NotBeNull();
+            client!.RtVersion.Should().Be(version);
+        }
+    }
+
+    [Fact]
+    public async Task AFailingTenant_DoesNotBlockOtherMirrorsAndRetryRepairsTheFailure()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+        var failingTenantId = await CreateChildTenantAsync($"dcr-child-{Guid.NewGuid():N}"[..24]);
+        var healthyTenantId = await CreateChildTenantAsync($"dcr-child-{Guid.NewGuid():N}"[..24]);
+        var mirror = CreateMirrorService(systemContext);
+        mirror.BeforeTrackingRowWriteForTests = (_, tenantId) =>
+            tenantId == failingTenantId
+                ? Task.FromException(new InvalidOperationException("Simulated interruption before recording a mirror."))
+                : Task.CompletedTask;
+        var request = new DynamicClientRegistrationRequest { RedirectUris = [UniqueLoopback()] };
+        var first = await CreateService(systemContext, mirror: mirror)
+            .RegisterAsync(request, TestContext.Current.CancellationToken);
+
+        first.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+        var clientId = first.Response!.ClientId;
+        (await ChildHasClientAsync(systemContext, healthyTenantId, clientId)).Should().BeTrue();
+        var beforeRetry = await mirror.GetMirrorsAsync(systemContext.TenantId, clientId);
+        beforeRetry.Should().NotContain(row => row.ChildTenantId == failingTenantId);
+
+        var retried = await CreateService(systemContext)
+            .RegisterAsync(request, TestContext.Current.CancellationToken);
+
+        retried.Outcome.Should().Be(DynamicClientRegistrationOutcome.ReturnedExisting);
+        retried.Response!.ClientId.Should().Be(clientId);
+        (await ChildHasClientAsync(systemContext, failingTenantId, clientId)).Should().BeTrue();
+        var afterRetry = await mirror.GetMirrorsAsync(systemContext.TenantId, clientId);
+        afterRetry.Should().ContainSingle(row => row.ChildTenantId == failingTenantId);
+    }
+
+    [Fact]
+    public async Task CancelledRegistration_DoesNotPersistANewClient()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+        var service = CreateService(systemContext);
+        var request = new DynamicClientRegistrationRequest { RedirectUris = [UniqueLoopback()] };
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var attempt = () => service.RegisterAsync(request, cancellation.Token);
+        await attempt.Should().ThrowAsync<OperationCanceledException>();
+
+        var retry = await service.RegisterAsync(request, TestContext.Current.CancellationToken);
+        retry.Outcome.Should().Be(DynamicClientRegistrationOutcome.Created);
+    }
+
+    [Fact]
+    public async Task CancellationDuringMirroring_StopsTheSweepAndCanBeRetried()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+        var childTenantId = await CreateChildTenantAsync($"dcr-child-{Guid.NewGuid():N}"[..24]);
+        var mirror = CreateMirrorService(systemContext);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        var startedMirrors = new List<string>();
+        string? storedClientId = null;
+        mirror.BeforeTrackingRowWriteForTests = (clientId, tenantId) =>
+        {
+            storedClientId = clientId;
+            startedMirrors.Add(tenantId);
+            cancellation.Cancel();
+            return Task.CompletedTask;
+        };
+        var request = new DynamicClientRegistrationRequest { RedirectUris = [UniqueLoopback()] };
+        var attempt = () => CreateService(systemContext, mirror: mirror).RegisterAsync(request, cancellation.Token);
+
+        await attempt.Should().ThrowAsync<OperationCanceledException>();
+        startedMirrors.Should().ContainSingle();
+        storedClientId.Should().NotBeNull();
+
+        var retried = await CreateService(systemContext)
+            .RegisterAsync(request, TestContext.Current.CancellationToken);
+        retried.Outcome.Should().Be(DynamicClientRegistrationOutcome.ReturnedExisting);
+        retried.Response!.ClientId.Should().Be(storedClientId);
+        (await ChildHasClientAsync(systemContext, childTenantId, storedClientId!)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ConcurrentEquivalentRequests_ReuseOneRegistrationOnTheSameReplica()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        await EnsureSystemSetupAsync();
+        var request = new DynamicClientRegistrationRequest { RedirectUris = [UniqueLoopback()] };
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        var results = await Task.WhenAll(CreateService(systemContext).RegisterAsync(request, cancellationToken),
+            CreateService(systemContext).RegisterAsync(request, cancellationToken));
+
+        results.Select(r => r.Outcome).Should().BeEquivalentTo(
+            new[] { DynamicClientRegistrationOutcome.Created, DynamicClientRegistrationOutcome.ReturnedExisting });
+        results.Select(r => r.Response!.ClientId).Distinct().Should().ContainSingle();
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
 
-    private static IDynamicClientRegistrationService CreateService(
-        ISystemContext systemContext, bool enabled = true, int maxClientsPerTenant = 100, int ttlDays = 90)
+    private IDynamicClientRegistrationService CreateService(
+        ISystemContext systemContext, bool enabled = true, int maxClientsPerTenant = 100, int ttlDays = 90,
+        IClientMirrorProvisioningService? mirror = null)
     {
-        var mirror = new ClientMirrorProvisioningService(
-            NullLogger<ClientMirrorProvisioningService>.Instance, systemContext,
-            NSubstitute.Substitute.For<IdentityServerPersistence.Services.ITenantDiscoveryService>());
         var options = Options.Create(new OctoIdentityServicesOptions
         {
             DynamicClientRegistration = new DynamicClientRegistrationOptions
@@ -210,8 +407,13 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
             }
         });
         return new DynamicClientRegistrationService(
-            systemContext, mirror, options, NullLogger<DynamicClientRegistrationService>.Instance);
+            systemContext, mirror ?? CreateMirrorService(systemContext), options,
+            _fixture.GetService<ILogger<DynamicClientRegistrationService>>());
     }
+
+    private ClientMirrorProvisioningService CreateMirrorService(ISystemContext systemContext) =>
+        new(_fixture.GetService<ILogger<ClientMirrorProvisioningService>>(), systemContext,
+            NSubstitute.Substitute.For<ITenantDiscoveryService>());
 
     private static string UniqueLoopback() => $"http://127.0.0.1:8976/callback-{Guid.NewGuid():N}";
 
@@ -219,17 +421,21 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
     {
         var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
         await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
+        await setup.SetupAsync(_fixture.TestTenantId);
     }
 
-    private async Task<string> CreateChildTenantAsync(string tenantId)
+    private async Task<string> CreateChildTenantAsync(string tenantId, string? parentTenantId = null)
     {
         var systemContext = _fixture.GetSystemContext();
-        using (var session = await systemContext.GetAdminSessionAsync())
+        var parentContext = parentTenantId == null
+            ? systemContext
+            : await systemContext.GetChildTenantContextAsync(parentTenantId);
+        using (var session = await parentContext.GetAdminSessionAsync())
         {
             session.StartTransaction();
             try
             {
-                await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
+                await parentContext.CreateChildTenantAsync(session, tenantId, tenantId);
                 await session.CommitTransactionAsync();
             }
             catch
@@ -253,6 +459,19 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
         return result.Items.FirstOrDefault();
     }
 
+    private static async Task SetRegistrationExpiryAsync(
+        ISystemContext systemContext, string clientId, DateTime? expiration)
+    {
+        var client = await FindSystemClientAsync(systemContext, clientId);
+        client.Should().NotBeNull();
+        client!.DynamicRegistrationExpiresAt = expiration;
+        var repository = systemContext.GetSystemTenantRepositoryAsAdmin();
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        await repository.ReplaceOneRtEntityByIdAsync(session, client.RtId, client, client.RtVersion);
+        await session.CommitTransactionAsync();
+    }
+
     private static async Task<int> CountSystemDynamicClientsAsync(ISystemContext systemContext)
     {
         var repo = systemContext.GetSystemTenantRepositoryAsAdmin();
@@ -266,17 +485,21 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
     }
 
     private static async Task<bool> ChildHasClientAsync(
-        ISystemContext systemContext, string childTenantId, string clientId)
+        ISystemContext systemContext, string childTenantId, string clientId) =>
+        await FindClientAsync(systemContext, childTenantId, clientId) != null;
+
+    private static async Task<RtClient?> FindClientAsync(
+        ISystemContext systemContext, string tenantId, string clientId)
     {
-        var childRepo = await systemContext.TryFindTenantRepositoryAsync(childTenantId);
-        if (childRepo == null)
+        var repository = await systemContext.TryFindTenantRepositoryAsync(tenantId);
+        if (repository == null)
         {
-            return false;
+            return null;
         }
 
-        using var session = await childRepo.GetSessionAsync();
-        var result = await childRepo.GetRtEntitiesByTypeAsync<RtClient>(session,
+        using var session = await repository.GetSessionAsync();
+        var result = await repository.GetRtEntitiesByTypeAsync<RtClient>(session,
             RtEntityQueryOptions.Create().FieldFilter(nameof(RtClient.ClientId), FieldFilterOperator.Equals, clientId));
-        return result.Items.Any();
+        return result.Items.FirstOrDefault();
     }
 }
