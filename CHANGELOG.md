@@ -5,6 +5,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10306 Fix (tests): server errors of the integration test hosts are visible. Every error (log level Error and
+  above) of a test host, `WithWebHostBuilder` hosts included, goes to the standard error stream and, with
+  `OCTO_TEST_HOST_ERROR_LOG_DIR` set, to one file per test process (secrets redacted, entries cut at 8000 characters, no
+  bodies or headers). CI sets the variable, prints the files when the test job ends (also on a green run) and publishes them in the artifact
+  `hang-evidence-<attempt>` (`host-errors/`) of a failed run. Details: `docs/CONCEPT-IDENTITY-API-INTEGRATION-TESTS.md`.
+
 - AB#10130 Fix (security): the role change guard judges a granted role by the name the token carries. A custom or app role
   whose name is a platform role's (e.g. a second `UserManagement` a blueprint seed adds without `rtWellKnownName`) must be
   held like the platform role, on every path (user, client, group roles, group membership, mappings, admin provisioning).
