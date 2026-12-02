@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using IdentityServerPersistence;
+using IdentityServerPersistence.Services.DynamicClientRegistration;
 using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using OpenIddict.Core;
@@ -76,6 +78,28 @@ public class OctoApplicationManager(
 
         mirrorSecretUsageTelemetry.RecordSecretMatch(application, candidates, matched);
         return new ValueTask<bool>(true);
+    }
+
+    /// <summary>
+    ///     Accepts an exactly registered redirect URI, and additionally any port on a loopback redirect URI that
+    ///     dynamic client registration stored (RFC 8252 §7.3): a native app such as an MCP client listens on a
+    ///     new ephemeral port at each launch and reuses its registration. Only entries with the
+    ///     <see cref="ClientUriSources.Dynamic" /> source get this treatment (mirrors copy the entries with their
+    ///     source); every other redirect URI keeps the exact comparison.
+    /// </summary>
+    public override async ValueTask<bool> ValidateRedirectUriAsync(
+        RtClient application, string uri, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(application);
+
+        if (await base.ValidateRedirectUriAsync(application, uri, cancellationToken))
+        {
+            return true;
+        }
+
+        return application.RedirectUris?.Any(entry =>
+            string.Equals(entry.Source, ClientUriSources.Dynamic, StringComparison.Ordinal) &&
+            LoopbackRedirectUri.MatchesIgnoringPort(entry.Uri, uri)) == true;
     }
 
     protected override ValueTask<bool> ValidateClientSecretAsync(

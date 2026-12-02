@@ -271,6 +271,14 @@ failing the authentication; nothing secret in the rendered log) and
 through the production manager — the test that catches a provisioning change dropping `Description`,
 which would otherwise make the measurement silently read zero).
 
+## Dynamic client registration
+
+Dynamic client registration provisions one system client across existing tenants, including nested tenants,
+using the same mirror and tracking records as tenant setup. The operation targets only that client's mirrors
+and can be retried after interruption. Tenant setup and the operator's backfill continue to converge the full
+set of flagged clients. See [Dynamic Client Registration](authentication.md#dynamic-client-registration-rfc-7591)
+for registration responses and expiration.
+
 ## Roles mirrored by allow-list (System.Identity 3.9.0)
 
 A confidential platform client that identity mirrors into every child tenant (the `ci-deploy-{cluster}` clients of the CD)
