@@ -123,7 +123,8 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
     [
         "grant:urn:ietf:params:oauth:grant-type:token-exchange", "grant:urn:meshmakers:params:oauth:grant-type:impersonate",
         "grant:authorization_code", "grant:urn:ietf:params:oauth:grant-type:device_code", "grant:refresh_token",
-        "grant:password", "scope:octo_agent", "scope:ai.llm.invoke", "redirectUris", "postLogoutRedirectUris",
+        "grant:password", "grant:urn:meshmakers:params:oauth:grant-type:on-behalf-of", "scope:octo_agent",
+        "scope:ai.llm.invoke", "redirectUris", "postLogoutRedirectUris",
         "allowedCorsOrigins", "clientUri", "frontChannelLogoutUri", "backChannelLogoutUri", "allowOfflineAccess",
         "requireClientSecret", "autoProvisionInChildTenants"
     ];

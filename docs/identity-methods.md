@@ -527,7 +527,7 @@ updates (enable, disable, secret, name, lifetime) and deletes only those, with i
   that changes hands in between is not touched. A client an administrator or a blueprint created has no owner and is never
   a provisioner's.
 - **Shape.** Refused with `METHOD_VALIDATION_FAILED` naming the parameter: a grant type other than `client_credentials`
-  (token exchange, impersonation, authorization code, device code, refresh token, password), a scope other than `octo_api` and
+  (token exchange, impersonation, on-behalf-of, authorization code, device code, refresh token, password), a scope other than `octo_api` and
   the octo defaults, redirect, post-logout, CORS, client, front- and back-channel URIs, `allowOfflineAccess` = true,
   `requireClientSecret` = false, `autoProvisionInChildTenants` = true and a rename (`clientId` other than the stored one). The
   create sets `RequireClientSecret`, no PKCE, no browser tokens, no offline access, no mirrors and only `client_credentials`.
