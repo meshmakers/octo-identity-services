@@ -29,9 +29,9 @@ public class AiBudgetAdminRoleSeedTests
     }
 
     [Fact]
-    public void RolesSeed_HasEighteenRoles()
+    public void RolesSeed_HasNineteenRoles()
     {
-        Assert.Equal(18, LoadEntities("seed-data/roles.yaml").Count(e => Scalar(e, "ckTypeId") == "System.Identity/Role"));
+        Assert.Equal(19, LoadEntities("seed-data/roles.yaml").Count(e => Scalar(e, "ckTypeId") == "System.Identity/Role"));
     }
 
     [Fact]

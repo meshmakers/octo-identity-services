@@ -33,7 +33,9 @@ public static class ClientMirrorRoleRules
             CommonConstants.UserManagementRole,
             CommonConstants.SecretManagementRole,
             "AdminPanelManagement",
-            IdentityServiceConstants.AiBudgetAdminRole
+            IdentityServiceConstants.AiBudgetAdminRole,
+            // A mirrored copy would make one service client a client provisioner in every child tenant.
+            IdentityServiceConstants.ClientProvisioningRole
         ],
         StringComparer.OrdinalIgnoreCase);
 

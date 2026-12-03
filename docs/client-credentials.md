@@ -296,6 +296,15 @@ satisfied in tests too.
 
 The CLI commands and the Studio UI are tracked separately.
 
+## Clients provisioned by a service client
+
+A service client holding the role `ClientProvisioning` creates its own `client_credentials` clients (for example one per agent
+host) through `Client.CreateClient`, disables, re-enables, rotates and deletes them through `Client.UpdateClient` /
+`Client.DeleteClient`, without `TenantManagement`, `UserManagement` or `SecretManagement`. Such a client carries its owner in
+`ProvisionedByClientId`, a configured client id prefix, no role and no grant beyond `client_credentials`; its access-token
+lifetime can be shortened per client (e.g. 300 s). Rules, refusals and the revocation window:
+`docs/identity-methods.md`, "Client provisioning by a service client".
+
 ## Client Role & Group Assignment
 
 A **Client** (machine-to-machine identity) can be assigned roles and group memberships with the same

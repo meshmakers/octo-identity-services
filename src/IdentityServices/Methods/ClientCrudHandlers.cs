@@ -27,6 +27,15 @@ internal static class ClientCrudErrors
 
     /// <summary>Audit detail: <c>true</c> when the call set a client secret (never the value).</summary>
     public const string ClientSecretSetDetail = "clientSecretSet";
+
+    /// <summary>Audit detail: <c>true</c> when the call took the client provisioning path (role ClientProvisioning).</summary>
+    public const string ProvisioningDetail = "provisioning";
+
+    /// <summary>The shortest access-token lifetime a client may get, in seconds.</summary>
+    public const int MinAccessTokenLifetimeSeconds = 60;
+
+    /// <summary>The longest access-token lifetime a client may get, in seconds (the platform default).</summary>
+    public const int MaxAccessTokenLifetimeSeconds = 3600;
 }
 
 /// <summary>
@@ -52,10 +61,22 @@ internal sealed record ClientChange(
     bool? FrontChannelLogoutSessionRequired,
     string? BackChannelLogoutUri,
     bool? BackChannelLogoutSessionRequired,
-    bool? AutoProvisionInChildTenants)
+    bool? AutoProvisionInChildTenants,
+    int? AccessTokenLifetime = null)
 {
     /// <summary><c>true</c> when the change sets a client secret.</summary>
     public bool SetsSecret => !string.IsNullOrWhiteSpace(ClientSecret);
+
+    /// <summary>
+    ///     <c>METHOD_VALIDATION_FAILED</c> on <c>accessTokenLifetime</c> when it is given and outside
+    ///     <see cref="ClientCrudErrors.MinAccessTokenLifetimeSeconds" />..<see cref="ClientCrudErrors.MaxAccessTokenLifetimeSeconds" />;
+    ///     <c>null</c> otherwise.
+    /// </summary>
+    public CkMethodFailure? ValidateLifetime() =>
+        AccessTokenLifetime is { } seconds &&
+        (seconds < ClientCrudErrors.MinAccessTokenLifetimeSeconds || seconds > ClientCrudErrors.MaxAccessTokenLifetimeSeconds)
+            ? CkMethodOutcome.ValidationFailed("accessTokenLifetime", "out-of-range").Failure
+            : null;
 
     /// <summary>
     ///     A new client with the protocol defaults the REST create set (the server-side part of the create). <c>Enabled</c>
@@ -175,6 +196,13 @@ internal sealed record ClientChange(
         {
             client.AutoProvisionInChildTenants = AutoProvisionInChildTenants.Value;
         }
+
+        // Per-client access-token lifetime (System.Identity 3.10.0); the token endpoint reads it for every new token
+        // (OpenIddictApplicationStore settings). Tokens already issued keep the lifetime they were issued with.
+        if (AccessTokenLifetime.HasValue)
+        {
+            client.AccessTokenLifetime = AccessTokenLifetime.Value;
+        }
     }
 
     /// <summary>
@@ -250,11 +278,18 @@ internal sealed class ClientCreateClientHandler(IServiceProvider services)
     protected override RtCkId<CkTypeId> DeclaringType => RtEntityExtensions.GetRtCkTypeId<RtClient>();
 
     protected override bool IsAdmitted(CkMethodPrincipal principal) =>
-        IdentityMethodCallerRules.IsTenantAdministrator(principal);
+        IdentityMethodCallerRules.IsTenantAdministrator(principal) || ClientProvisioningRules.IsProvisioner(principal);
 
     protected override async Task<CkMethodOutcome<ClientCreateClientResult>> CreateAsync(IdentityMethodCall call,
         ClientCreateClientParameters p, CancellationToken cancellationToken)
     {
+        var provisioning = ClientProvisioningRules.IsProvisioner(call.Principal);
+        call.Details[ClientCrudErrors.ProvisioningDetail] = provisioning ? "true" : "false";
+        if (provisioning && ClientProvisioningRules.CheckCaller(call) is { } callerDenied)
+        {
+            return CkMethodOutcome<ClientCreateClientResult>.Fail(callerDenied);
+        }
+
         if (string.IsNullOrWhiteSpace(p.ClientId))
         {
             return CkMethodOutcome<ClientCreateClientResult>.ValidationFailed("clientId", "required");
@@ -263,13 +298,42 @@ internal sealed class ClientCreateClientHandler(IServiceProvider services)
         var change = new ClientChange(p.ClientId, p.Enabled, p.ClientName, p.ClientUri, p.AllowedGrantTypes,
             p.RedirectUris, p.PostLogoutRedirectUris, p.AllowedCorsOrigins, p.AllowedScopes, p.AllowOfflineAccess,
             p.RequireClientSecret, p.ClientSecret, p.FrontChannelLogoutUri, p.FrontChannelLogoutSessionRequired,
-            p.BackChannelLogoutUri, p.BackChannelLogoutSessionRequired, p.AutoProvisionInChildTenants);
-        if (ClientCrudSupport.CheckSecretCaller(call, change) is { } secretDenied)
+            p.BackChannelLogoutUri, p.BackChannelLogoutSessionRequired, p.AutoProvisionInChildTenants,
+            p.AccessTokenLifetime);
+        if (change.ValidateLifetime() is { } lifetimeInvalid)
+        {
+            return CkMethodOutcome<ClientCreateClientResult>.Fail(lifetimeInvalid);
+        }
+
+        call.Details[ClientCrudErrors.ClientIdDetail] = p.ClientId;
+        if (provisioning)
+        {
+            // The provisioning path: an allowed prefix, the narrow shape; the role itself is the right to set the secret of
+            // the client it creates (no SecretManagement).
+            call.Details[ClientCrudErrors.ClientSecretSetDetail] = change.SetsSecret.ToString().ToLowerInvariant();
+            var options = call.Services.GetRequiredService<IOptionsMonitor<ClientProvisioningOptions>>().CurrentValue;
+            if (!ClientProvisioningRules.IsAllowedClientId(p.ClientId, options))
+            {
+                call.Details["reason"] = ClientProvisioningReasons.PrefixNotAllowed;
+                return CkMethodOutcome<ClientCreateClientResult>.Forbidden(ClientProvisioningReasons.PrefixNotAllowed);
+            }
+
+            if (ClientProvisioningRules.CheckChange(change, currentClientId: null) is { } shapeInvalid)
+            {
+                return CkMethodOutcome<ClientCreateClientResult>.Fail(shapeInvalid);
+            }
+
+            // A provisioned client is always confidential: created with its secret, never as a client without one.
+            if (!change.SetsSecret)
+            {
+                return CkMethodOutcome<ClientCreateClientResult>.ValidationFailed("clientSecret", "required");
+            }
+        }
+        else if (ClientCrudSupport.CheckSecretCaller(call, change) is { } secretDenied)
         {
             return CkMethodOutcome<ClientCreateClientResult>.Fail(secretDenied);
         }
 
-        call.Details[ClientCrudErrors.ClientIdDetail] = p.ClientId;
         var store = call.Services.GetRequiredService<IOctoClientStore>();
         if (await store.FindRtClientByIdAsync(p.ClientId).ConfigureAwait(false) != null)
         {
@@ -278,6 +342,12 @@ internal sealed class ClientCreateClientHandler(IServiceProvider services)
 
         var client = ClientChange.NewClient();
         change.ApplyTo(client, isCreate: true);
+        if (provisioning)
+        {
+            ClientProvisioningRules.ApplyProvisionedShape(client);
+            client.ProvisionedByClientId = call.Principal.ClientId;
+        }
+
         await store.CreateAsync(client).ConfigureAwait(false);
         await ClientCrudSupport.PublishClientsUpdateAsync(call).ConfigureAwait(false);
         return new ClientCreateClientResult { Value = client.RtId.ToString() };
@@ -295,11 +365,18 @@ internal sealed class ClientUpdateClientHandler(IServiceProvider services)
     : IdentityAdminMethodHandlerBase<ClientUpdateClientParameters>(services)
 {
     protected override bool IsAdmitted(CkMethodPrincipal principal) =>
-        IdentityMethodCallerRules.IsTenantAdministrator(principal);
+        IdentityMethodCallerRules.IsTenantAdministrator(principal) || ClientProvisioningRules.IsProvisioner(principal);
 
     protected override async Task<CkMethodOutcome> ApplyAsync(IdentityMethodCall call, OctoObjectId targetRtId,
         ClientUpdateClientParameters p, CancellationToken cancellationToken)
     {
+        var provisioning = ClientProvisioningRules.IsProvisioner(call.Principal);
+        call.Details[ClientCrudErrors.ProvisioningDetail] = provisioning ? "true" : "false";
+        if (provisioning && ClientProvisioningRules.CheckCaller(call) is { } callerDenied)
+        {
+            return CkMethodOutcome.Fail(callerDenied);
+        }
+
         var client = await IdentityMethodReads.FindAsync<RtClient>(call, targetRtId).ConfigureAwait(false);
         if (string.IsNullOrEmpty(client?.ClientId))
         {
@@ -309,24 +386,60 @@ internal sealed class ClientUpdateClientHandler(IServiceProvider services)
         var change = new ClientChange(p.ClientId, p.Enabled, p.ClientName, p.ClientUri, p.AllowedGrantTypes,
             p.RedirectUris, p.PostLogoutRedirectUris, p.AllowedCorsOrigins, p.AllowedScopes, p.AllowOfflineAccess,
             p.RequireClientSecret, p.ClientSecret, p.FrontChannelLogoutUri, p.FrontChannelLogoutSessionRequired,
-            p.BackChannelLogoutUri, p.BackChannelLogoutSessionRequired, p.AutoProvisionInChildTenants);
-        if (ClientCrudSupport.CheckSecretCaller(call, change) is { } secretDenied)
+            p.BackChannelLogoutUri, p.BackChannelLogoutSessionRequired, p.AutoProvisionInChildTenants,
+            p.AccessTokenLifetime);
+        if (change.ValidateLifetime() is { } lifetimeInvalid)
+        {
+            return CkMethodOutcome.Fail(lifetimeInvalid);
+        }
+
+        call.Details[ClientCrudErrors.ClientIdDetail] = client.ClientId;
+        if (provisioning)
+        {
+            // Only the caller's own clients with an allowed prefix, only the narrow change; the role is the right to rotate
+            // the secret of its own client (no SecretManagement).
+            call.Details[ClientCrudErrors.ClientSecretSetDetail] = change.SetsSecret.ToString().ToLowerInvariant();
+            if (ClientProvisioningRules.CheckOwnedClient(call, client) is { } notOwned)
+            {
+                return CkMethodOutcome.Fail(notOwned);
+            }
+
+            if (ClientProvisioningRules.CheckChange(change, client.ClientId) is { } shapeInvalid)
+            {
+                return CkMethodOutcome.Fail(shapeInvalid);
+            }
+        }
+        else if (ClientCrudSupport.CheckSecretCaller(call, change) is { } secretDenied)
         {
             return CkMethodOutcome.Fail(secretDenied);
         }
 
-        call.Details[ClientCrudErrors.ClientIdDetail] = client.ClientId;
         try
         {
+            var ownerChanged = false;
             var updated = await call.Services.GetRequiredService<IOctoClientStore>().MutateAsync(client.ClientId,
                 current =>
                 {
+                    // The ownership is judged again on the version-checked read: a client that changed hands between the
+                    // check above and this write is not touched.
+                    if (provisioning && !ClientProvisioningRules.IsOwnedBy(current, call.Principal))
+                    {
+                        ownerChanged = true;
+                        return false;
+                    }
+
                     change.ApplyTo(current, isCreate: false);
                     return true;
                 }).ConfigureAwait(false);
             if (updated == null)
             {
                 return CkMethodOutcome.TargetNotFound();
+            }
+
+            if (ownerChanged)
+            {
+                call.Details["reason"] = ClientProvisioningReasons.NotOwner;
+                return CkMethodOutcome.Forbidden(ClientProvisioningReasons.NotOwner);
             }
         }
         catch (RtVersionConflictException)
@@ -347,11 +460,18 @@ internal sealed class ClientDeleteClientHandler(IServiceProvider services)
     : IdentityAdminMethodHandlerBase<ClientDeleteClientParameters>(services)
 {
     protected override bool IsAdmitted(CkMethodPrincipal principal) =>
-        IdentityMethodCallerRules.IsTenantAdministrator(principal);
+        IdentityMethodCallerRules.IsTenantAdministrator(principal) || ClientProvisioningRules.IsProvisioner(principal);
 
     protected override async Task<CkMethodOutcome> ApplyAsync(IdentityMethodCall call, OctoObjectId targetRtId,
         ClientDeleteClientParameters parameters, CancellationToken cancellationToken)
     {
+        var provisioning = ClientProvisioningRules.IsProvisioner(call.Principal);
+        call.Details[ClientCrudErrors.ProvisioningDetail] = provisioning ? "true" : "false";
+        if (provisioning && ClientProvisioningRules.CheckCaller(call) is { } callerDenied)
+        {
+            return CkMethodOutcome.Fail(callerDenied);
+        }
+
         var client = await IdentityMethodReads.FindAsync<RtClient>(call, targetRtId).ConfigureAwait(false);
         if (string.IsNullOrEmpty(client?.ClientId))
         {
@@ -359,6 +479,11 @@ internal sealed class ClientDeleteClientHandler(IServiceProvider services)
         }
 
         call.Details[ClientCrudErrors.ClientIdDetail] = client.ClientId;
+        if (provisioning && ClientProvisioningRules.CheckOwnedClient(call, client) is { } notOwned)
+        {
+            return CkMethodOutcome.Fail(notOwned);
+        }
+
         await call.Services.GetRequiredService<IOctoClientStore>().DeleteAsync(client.ClientId).ConfigureAwait(false);
         await ClientCrudSupport.PublishClientsUpdateAsync(call).ConfigureAwait(false);
         return CkMethodOutcome.Ok();

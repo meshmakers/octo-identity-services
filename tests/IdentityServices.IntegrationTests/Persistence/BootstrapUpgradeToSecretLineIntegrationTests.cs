@@ -43,8 +43,12 @@ public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<Identi
     private static readonly OctoObjectId TenantOwnersRtId = new("660000000000000000000040");
 
     // Seeds of later lines that the current seed brings along on top of the SECRET line: the role AiBudgetAdmin
-    // (1.11.0). It carries no edge (not in TenantOwners, granted to nobody), so it adds an entity only.
-    private static readonly string[] LaterLineSeedRtIds = ["660000000000000000000063"];
+    // (1.11.0, no edge: not in TenantOwners, granted to nobody) and the role ClientProvisioning with its data permission
+    // and policy (1.13.0; edges only among these three: role -> permission, policy -> permission; granted to nobody).
+    private static readonly string[] LaterLineSeedRtIds =
+    [
+        "660000000000000000000063", "660000000000000000000064", "660000000000000000000056", "660000000000000000000057"
+    ];
 
     // Files line seeds that appear with 1.6.0 (AB#6467): permissions 52/53, policies 54/55.
     private static readonly string[] FilesLineSeedRtIds =
@@ -144,9 +148,12 @@ public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<Identi
             // Everything else that is new is the Files line (only from 1.5.0), and nothing at all from 1.6.0
             // (apart from the later-line roles above, which add no edge).
             var laterLineEntities = newEntities.Where(e => LaterLineSeedRtIds.Any(id => e.EndsWith(id))).ToList();
-            laterLineEntities.Should().Equal($"{nameof(RtRole)}:{LaterLineSeedRtIds[0]}");
+            laterLineEntities.Should().BeEquivalentTo(
+                $"{nameof(RtRole)}:{LaterLineSeedRtIds[0]}", $"{nameof(RtRole)}:{LaterLineSeedRtIds[1]}",
+                $"{nameof(RtDataPermission)}:{LaterLineSeedRtIds[2]}", $"{nameof(RtDataPolicy)}:{LaterLineSeedRtIds[3]}");
             var otherNewEntities = newEntities.Except(secretEntities).Except(laterLineEntities).ToList();
-            var otherNewEdges = after.Edges.Except(before.Edges).Except(secretEdges).ToList();
+            var otherNewEdges = after.Edges.Except(before.Edges).Except(secretEdges)
+                .Where(e => !LaterLineSeedRtIds.Skip(1).Any(id => e.Contains(id))).ToList();
             if (fromVersion == "1.6.0")
             {
                 otherNewEntities.Should().BeEmpty("from 1.6.0 the SECRET line adds exactly the SECRET delta");

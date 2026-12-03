@@ -912,7 +912,9 @@ internal sealed class AdminProvisioningService(
     /// afterwards only from a holder.
     /// </summary>
     private static bool IsNeverProvisionedRole(RtRole role) =>
-        string.Equals(role.Name, IdentityServiceConstants.AiBudgetAdminRole, StringComparison.OrdinalIgnoreCase);
+        string.Equals(role.Name, IdentityServiceConstants.AiBudgetAdminRole, StringComparison.OrdinalIgnoreCase) ||
+        // Assigned explicitly to the one provisioning service client, never to a provisioned administrator.
+        string.Equals(role.Name, IdentityServiceConstants.ClientProvisioningRole, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when the group has an <c>AssignedRole</c> edge to every one of <paramref name="roleIds"/>: only then the

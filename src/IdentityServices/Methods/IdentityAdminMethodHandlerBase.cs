@@ -69,6 +69,13 @@ internal sealed class IdentityMethodCall(IServiceProvider services, CkMethodPrin
     /// </summary>
     public string? RequestedCkTypeId { get; init; }
 
+    /// <summary>
+    ///     The access token forwarded with the request (<see cref="CkMethodRequest.CallerAccessToken" />), already validated by
+    ///     the method host; <c>null</c> on an in-process call without one. Read only for claims the principal does not carry
+    ///     (the client provisioning path refuses a token with <c>act</c>); never logged.
+    /// </summary>
+    public string? CallerAccessToken { get; init; }
+
     /// <summary>Records the refusal of the role change guard and returns the <c>METHOD_FORBIDDEN</c> answer.</summary>
     public CkMethodOutcome Refuse(RoleChangeDecision decision)
     {
@@ -178,7 +185,10 @@ internal abstract class IdentityAdminMethodHandlerBase<TParameters>(IServiceProv
         var principal = context.CallerPrincipal;
         var call = principal == null
             ? null
-            : new IdentityMethodCall(services, principal) { RequestedCkTypeId = context.Request.CkTypeId };
+            : new IdentityMethodCall(services, principal)
+            {
+                RequestedCkTypeId = context.Request.CkTypeId, CallerAccessToken = context.Request.CallerAccessToken
+            };
         CkMethodOutcome outcome;
         try
         {

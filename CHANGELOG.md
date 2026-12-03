@@ -5,6 +5,19 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10427 New (security): a service client provisions and revokes its own clients with least privilege. The new platform
+  role `ClientProvisioning` (System.Identity 3.10.0, Bootstrap 1.13.0) admits `Client.CreateClient`, `Client.UpdateClient`
+  and `Client.DeleteClient` only for `client_credentials` clients with a configured client id prefix
+  (`Identity:ClientProvisioning:AllowedClientIdPrefixes`, empty by default = nothing), without roles, URIs, offline access or
+  mirrors, owned by the caller (`Client.ProvisionedByClientId`), with the caller's own client-credentials token (no `act`).
+  `accessTokenLifetime` (60-3600 s) sets the per-client access-token lifetime for every caller; default unchanged. The role
+  is not in TenantOwners and granted to nobody on upgrade; it is assigned explicitly to the provisioning client through a
+  system path. **Operators:** the new data policy `ClientProvisioningPolicy` (660…57) ships in AuditOnly like
+  `IdentityAdministrationPolicy` (660…51); switch both to Enforce together, or the provisioning client is refused on the
+  clients (fail closed). With policies enforced a holder can read every client of the tenant (secret hashes, no clear
+  text). Details:
+  `docs/identity-methods.md`, "Client provisioning by a service client".
+
 - Fix: Dynamic client registration now provisions only the registered client's mirrors, including in
   nested tenants. A retry with the same redirect URIs reuses the registration and repairs incomplete
   provisioning.

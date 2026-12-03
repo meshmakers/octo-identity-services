@@ -129,4 +129,10 @@ public static class IdentityServiceConstants
 
     /// <summary>Platform role that sets the monthly LLM spend cap of a tenant in the AI service.</summary>
     public const string AiBudgetAdminRole = "AiBudgetAdmin";
+
+    /// <summary>
+    /// Platform role of a service client that creates, updates and deletes only the clients it created itself, with a
+    /// configured client id prefix and without roles, URIs or mirrors (System.Identity 3.10.0, Bootstrap 1.13.0).
+    /// </summary>
+    public const string ClientProvisioningRole = "ClientProvisioning";
 }

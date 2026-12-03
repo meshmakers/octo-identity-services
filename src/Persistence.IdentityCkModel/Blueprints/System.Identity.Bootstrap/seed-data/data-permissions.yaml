@@ -122,3 +122,38 @@ entities:
       - roleId: System.Identity/PolicyPermission
         targetRtId: '660000000000000000000053'
         targetCkTypeId: System.Identity/DataPermission
+
+  # --- Client provisioning (blueprint 1.13.0): the data permission of the role ClientProvisioning on the clients. The
+  # policy targets System.Identity/Client only and ships in AuditOnly like IdentityAdministrationPolicy (660…51); an
+  # operator who switches that policy to Enforce switches this one too, or the provisioning service client is refused
+  # on the clients. Grants are additive: UserManagement keeps its access through 660…50. Which clients a holder may
+  # change is decided by the identity method handlers (own clients with the configured prefix only), not by this policy.
+  - rtId: '660000000000000000000056'
+    ckTypeId: System.Identity/DataPermission
+    rtWellKnownName: ClientProvisioningPermission
+    attributes:
+      - id: System.Identity/PermissionId
+        value: identity.clientProvisioning
+      - id: System/Description
+        value: Read/write/delete access to the clients of the tenant for the role ClientProvisioning; the identity service lets a holder change only the clients it created itself.
+
+  - rtId: '660000000000000000000057'
+    ckTypeId: System.Identity/DataPolicy
+    rtWellKnownName: ClientProvisioningPolicy
+    attributes:
+      - id: System.Identity/TargetCkTypeIds
+        value:
+          - System.Identity/Client
+      - id: System.Identity/PolicyActions
+        value:
+          - Read
+          - Write
+          - Delete
+      - id: System.Identity/PolicyScope
+        value: 0
+      - id: System.Identity/PolicyEnforcementMode
+        value: 1
+    associations:
+      - roleId: System.Identity/PolicyPermission
+        targetRtId: '660000000000000000000056'
+        targetCkTypeId: System.Identity/DataPermission

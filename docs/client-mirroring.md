@@ -301,7 +301,7 @@ has a role of that name and, if the child's role is a built-in role (it has an `
 built-in role; otherwise the name is reported as `roleRefused`, not granted (WARN), and a managed assignment of it is removed. A
 custom role in the original's tenant therefore never unlocks a built-in role of the same name in a child. To mirror an app role,
 install the app (its role) in the original's tenant as well and hold the role. **Deny-list:** `TenantManagement`, `UserManagement`,
-`SecretManagement`, `AdminPanelManagement` and `AiBudgetAdmin` are never mirrored (`MIRROR_ROLE_NOT_ALLOWED`); the reconciliation
+`SecretManagement`, `AdminPanelManagement`, `AiBudgetAdmin` and `ClientProvisioning` are never mirrored (`MIRROR_ROLE_NOT_ALLOWED`); the reconciliation
 drops them too, should a list ever reach the store another way. **Only confidential client-credentials clients**
 (`RequireClientSecret` and grant `client_credentials`): a public client (Studio, octo-cli) never gets roles through its mirrors,
 neither by the method (`CLIENT_NOT_CONFIDENTIAL`) nor by the reconciliation.
