@@ -5,6 +5,16 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- New (security): System.Identity.Bootstrap 1.14.0 seeds the built-in role `WorkloadDeployment`
+  (660…65), the narrow role of the CD clients, in the system tenant and every child tenant, and assigns it to the group
+  `TenantOwners`. System.Communication 4.26.0 (communication controller) accepts it only on
+  `DeployableWorkload.SetChartVersion-1` and `Deploy-1`. It is a platform role (only a holder grants it) and not on the mirror
+  deny-list, so an administrator puts it on a CD client's mirror list with `Client.SetMirrorRoles-1`. The version bump makes
+  every existing tenant re-import the seed; role assignments, `SubjectIds` and `RoleClaims` stay. The System.Identity CK model
+  is unchanged (3.10.0). Granting `TenantOwners` (member add, admin provisioning) now needs a token that carries
+  `WorkloadDeployment`: an administrator's token issued before the re-import is refused with `role-not-held` until it is
+  renewed. Docs: `docs/role-guards.md`, `docs/client-mirroring.md`.
+
 - AB#10427 New (security): a service client provisions and revokes its own clients with least privilege. The new platform
   role `ClientProvisioning` (System.Identity 3.10.0, Bootstrap 1.13.0) admits `Client.CreateClient`, `Client.UpdateClient`
   and `Client.DeleteClient` only for `client_credentials` clients with a configured client id prefix

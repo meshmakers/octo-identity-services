@@ -43,12 +43,15 @@ public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<Identi
     private static readonly OctoObjectId TenantOwnersRtId = new("660000000000000000000040");
 
     // Seeds of later lines that the current seed brings along on top of the SECRET line: the role AiBudgetAdmin
-    // (1.11.0, no edge: not in TenantOwners, granted to nobody) and the role ClientProvisioning with its data permission
-    // and policy (1.13.0; edges only among these three: role -> permission, policy -> permission; granted to nobody).
+    // (1.11.0, no edge: not in TenantOwners, granted to nobody), the role ClientProvisioning with its data permission
+    // and policy (1.13.0; edges only among these three: role -> permission, policy -> permission; granted to nobody)
+    // and the role WorkloadDeployment (1.14.0), whose only edge is TenantOwners -> WorkloadDeployment.
     private static readonly string[] LaterLineSeedRtIds =
     [
         "660000000000000000000063", "660000000000000000000064", "660000000000000000000056", "660000000000000000000057"
     ];
+
+    private static readonly OctoObjectId WorkloadDeploymentRtId = new("660000000000000000000065");
 
     // Files line seeds that appear with 1.6.0 (AB#6467): permissions 52/53, policies 54/55.
     private static readonly string[] FilesLineSeedRtIds =
@@ -148,11 +151,16 @@ public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<Identi
             // Everything else that is new is the Files line (only from 1.5.0), and nothing at all from 1.6.0
             // (apart from the later-line roles above, which add no edge).
             var laterLineEntities = newEntities.Where(e => LaterLineSeedRtIds.Any(id => e.EndsWith(id))).ToList();
+            var workloadDeploymentEntity = $"{nameof(RtRole)}:{WorkloadDeploymentRtId}";
+            newEntities.Should().Contain(workloadDeploymentEntity, "1.14.0 adds the role WorkloadDeployment");
             laterLineEntities.Should().BeEquivalentTo(
                 $"{nameof(RtRole)}:{LaterLineSeedRtIds[0]}", $"{nameof(RtRole)}:{LaterLineSeedRtIds[1]}",
                 $"{nameof(RtDataPermission)}:{LaterLineSeedRtIds[2]}", $"{nameof(RtDataPolicy)}:{LaterLineSeedRtIds[3]}");
-            var otherNewEntities = newEntities.Except(secretEntities).Except(laterLineEntities).ToList();
-            var otherNewEdges = after.Edges.Except(before.Edges).Except(secretEdges)
+            var otherNewEntities = newEntities.Except(secretEntities).Except(laterLineEntities)
+                .Where(e => e != workloadDeploymentEntity).ToList();
+            var laterLineEdges = new[] { Edge(Group(TenantOwnersRtId), WorkloadDeploymentRtId) };
+            after.Edges.Should().Contain(laterLineEdges, "1.14.0: TenantOwners holds WorkloadDeployment");
+            var otherNewEdges = after.Edges.Except(before.Edges).Except(secretEdges).Except(laterLineEdges)
                 .Where(e => !LaterLineSeedRtIds.Skip(1).Any(id => e.Contains(id))).ToList();
             if (fromVersion == "1.6.0")
             {

@@ -2,11 +2,13 @@ $schema: https://schemas.meshmakers.cloud/runtime-model.schema.json
 dependencies:
   - System.Identity-2.14.0
 
-# The TenantOwners group (660…40). This seed assigns every built-in role except SecretManagement (660…60)
-# and AiBudgetAdmin (660…63: granted once to the system tenant's human administrators by the identity setup
-# step AiBudgetAdminGrant and then by its holders, never through this group);
-# the identity service adds that edge once per tenant after the blueprint apply (TenantOwnersSecretManagementGrant),
-# so the group carries every built-in role but AiBudgetAdmin, SecretManagement included. Every member inherits it, clients
+# The TenantOwners group (660…40). This seed assigns every built-in role except SecretManagement (660…60),
+# AiBudgetAdmin (660…63: granted once to the system tenant's human administrators by the identity setup
+# step AiBudgetAdminGrant and then by its holders, never through this group) and ClientProvisioning (660…64:
+# assigned explicitly to the provisioning service client, never through this group). The identity service adds
+# the SecretManagement edge once per tenant after the blueprint apply (TenantOwnersSecretManagementGrant), so the
+# group carries every built-in role but AiBudgetAdmin and ClientProvisioning, WorkloadDeployment (660…65, 1.14.0:
+# the narrow CD role, narrower than CommunicationManagement) included. Every member inherits it, clients
 # and provisioned parent-tenant administrators included, and through the parent-administration endpoints
 # (mirror secret rotation, bot jobs) it reaches the tenant's descendants.
 # Part of the System.Identity.Bootstrap blueprint — see blueprint.yaml for the full file list.
@@ -76,4 +78,8 @@ entities:
         targetCkTypeId: System.Identity/Role
       - roleId: System.Identity/AssignedRole
         targetRtId: '660000000000000000000062'
+        targetCkTypeId: System.Identity/Role
+      # 1.14.0: the narrow CD role, so the administrators may hand it to a CD client's mirrors.
+      - roleId: System.Identity/AssignedRole
+        targetRtId: '660000000000000000000065'
         targetCkTypeId: System.Identity/Role

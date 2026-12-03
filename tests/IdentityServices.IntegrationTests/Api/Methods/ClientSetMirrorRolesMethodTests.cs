@@ -43,7 +43,9 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     private const string Deploy = "CommunicationManagement";
     private const string ApiScope = "octo_api";
     private const string AdminSubject = "507f1f77bcf86cd799439013";
-    private static readonly string[] ChildRoles = [Deploy, "DashboardViewer", "TenantManagement", "UserManagement"];
+    private const string WorkloadDeployment = "WorkloadDeployment";
+    private static readonly string[] ChildRoles =
+        [Deploy, "DashboardViewer", "TenantManagement", "UserManagement", WorkloadDeployment];
 
     private readonly WebApplicationFactory<Program> _host;
     private readonly RecordingAudit _audit = new();
@@ -139,6 +141,39 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
         (await StoredListAsync(client.ClientId)).Should().BeEmpty();
         _audit.For(client.RtId.ToString()).Should().ContainSingle()
             .Which.Outcome.Should().Be("MIRROR_ROLE_NOT_ALLOWED", "a refusal is audited too");
+    }
+
+    // The narrow CD role (System.Identity.Bootstrap 1.14.0) is no deny-listed role. An administrator who holds
+    // it (TenantOwners do) puts it on a CD client's list, and the mirror in a child gets exactly that role.
+    [Fact]
+    public async Task WorkloadDeployment_IsAccepted_FromAHolder_AndTheMirrorGetsOnlyThatRole()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = await CreateClientAsync();
+        var child = await CreateChildTenantAsync();
+
+        var outcome = await SetAsync(client, [WorkloadDeployment], Admin(WorkloadDeployment), ct);
+
+        outcome.IsSuccess.Should().BeTrue(outcome.Failure?.Code);
+        outcome.Value!.Value!.Tenants.Single(t => t.ChildTenantId == child).Added.Should().Equal(WorkloadDeployment);
+        (await StoredListAsync(client.ClientId)).Should().Equal(WorkloadDeployment);
+        (await MirrorRoleNamesAsync(child, client.ClientId)).Should().Equal(WorkloadDeployment);
+    }
+
+    // WorkloadDeployment is a platform role (PlatformRoleCatalog reads the Bootstrap seed), so an administrator
+    // who does not hold it cannot hand it out - not even with UserManagement, which lifts the rule for app roles only,
+    // so only the platform-role rule can refuse here.
+    [Fact]
+    public async Task WorkloadDeployment_FromAnAdministratorWhoDoesNotHoldIt_IsRefused_RoleNotHeld()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = await CreateClientAsync();
+
+        var outcome = await SetAsync(client, [WorkloadDeployment], Admin("UserManagement"), ct);
+
+        outcome.Failure!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        outcome.Failure.Parameters!["reason"].Should().Be("role-not-held");
+        (await StoredListAsync(client.ClientId)).Should().BeEmpty();
     }
 
     [Fact]
