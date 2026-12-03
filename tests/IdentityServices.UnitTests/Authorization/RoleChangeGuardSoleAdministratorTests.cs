@@ -86,7 +86,8 @@ public class RoleChangeGuardSoleAdministratorTests
         ((IUserRoleStore<RtUser>)_userStore).GetUsersInRoleAsync(default!, default)
             .ReturnsForAnyArgs(_ => _directHolders.ToList());
         _groupStore.GetAllAsync().ReturnsForAnyArgs(_ => _groups.AsEnumerable());
-        // The mappings are the last read of RoleGraph.LoadAsync: their read marks a completed graph load.
+        // The mappings are read inside RoleGraph.LoadAsync (users and direct holders follow), so their read marks a
+        // graph load; the reduction record is read outside LoadAsync, so "read-record" before it means the order broke.
         _mappingStore.GetAllAsync().ReturnsForAnyArgs(_ =>
         {
             _calls.Add("load-graph");

@@ -4,11 +4,15 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using IdentityServerPersistence.Services;
+using IdentityServerPersistence.Services.AdministratorSetReductions;
 using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.ConstructionKit.Models.System.Generated.System.v2;
 using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Methods;
@@ -535,6 +539,57 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
         _clock.Shift += TimeSpan.FromHours(2);
         (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+    }
+
+    /// <summary>
+    ///     A reduction record that cannot be parsed (e.g. written through the generic runtime API) refuses the exception
+    ///     (fail closed) and never blocks a change that reduces the administrator set: that change replaces the row, and the
+    ///     window then runs from the new reduction.
+    /// </summary>
+    [Fact]
+    public async Task SoleAdministrator_BrokenReductionRecord_RefusesTheException_AndNeverBlocksAReduction()
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        await WriteReductionRecordAsync("{not json");
+
+        (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
+
+        var other = await NewUserAsync(UserManagement);
+        (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+
+        _clock.Shift += TimeSpan.FromHours(23);
+        (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
+        _clock.Shift += TimeSpan.FromHours(2);
+        (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+    }
+
+    /// <summary>Overwrites the value of the tenant's reduction record row, as a generic runtime write could.</summary>
+    private async Task WriteReductionRecordAsync(string value)
+    {
+        using var scope = CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ISystemContext>().GetSystemTenantRepositoryAsAdmin();
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var rows = await repository.GetRtEntitiesByTypeAsync<RtTenantConfiguration>(session,
+            RtEntityQueryOptions.Create().FieldEquals(nameof(RtTenantConfiguration.RtWellKnownName),
+                AdministratorSetReductionStore.ConfigurationKey));
+        var row = rows.Items.OrderBy(r => r.RtId).FirstOrDefault();
+        if (row == null)
+        {
+            await repository.InsertOneRtEntityAsync(session, new RtTenantConfiguration
+            {
+                RtId = AdministratorSetReductionStore.RowRtId,
+                RtWellKnownName = AdministratorSetReductionStore.ConfigurationKey,
+                ConfigurationValue = value
+            });
+        }
+        else
+        {
+            row.ConfigurationValue = value;
+            await repository.ReplaceOneRtEntityByIdAsync(session, row.RtId, row);
+        }
+
+        await session.CommitTransactionAsync();
     }
 
     /// <summary>
