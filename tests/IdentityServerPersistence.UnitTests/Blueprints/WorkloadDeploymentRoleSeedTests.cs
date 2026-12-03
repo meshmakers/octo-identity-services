@@ -70,14 +70,14 @@ public class WorkloadDeploymentRoleSeedTests
     }
 
     [Fact]
-    public void BlueprintVersion_IsAtLeast1_13_0_AndTheHistoryNamesTheReimport()
+    public void BlueprintVersion_IsAtLeast1_14_0_AndTheHistoryNamesTheReimport()
     {
         var document = LoadDocument("blueprint.yaml");
         var blueprintId = Scalar(document, "blueprintId");
 
         Assert.NotNull(blueprintId);
         var version = Version.Parse(blueprintId!["System.Identity.Bootstrap-".Length..]);
-        Assert.True(version >= new Version(1, 13, 0),
+        Assert.True(version >= new Version(1, 14, 0),
             $"blueprint version {version} must be at least 1.14.0 (WorkloadDeployment), or existing tenants never get the role");
         var description = Scalar(document, "description")!;
         Assert.Contains("1.14.0: adds the role `WorkloadDeployment`", description);

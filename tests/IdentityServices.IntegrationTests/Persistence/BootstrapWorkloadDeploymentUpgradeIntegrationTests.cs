@@ -19,7 +19,7 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     <c>System.Identity.Bootstrap</c> 1.14.0 seeds the narrow CD role <c>WorkloadDeployment</c>
 ///     (660…65) and assigns it to the group TenantOwners, against a real MongoDB (Testcontainers).
 ///     <para>
-///         A fresh tenant gets the seed directly. An upgraded tenant is built from the FROZEN seed files of 1.12.0
+///         A fresh tenant gets the seed directly. An upgraded tenant is built from the FROZEN seed files of 1.13.0
 ///         (<c>BootstrapSnapshots/1.13.0/</c>, taken from git), filled with tenant data - role assignments of users, groups
 ///         and clients, and the runtime state of a role (<c>SubjectIds</c>, <c>RoleClaims</c>) - and upgraded the way the
 ///         blueprint apply does it: the shipped seed files imported with the Upsert strategy, then the identity setup.
@@ -60,7 +60,7 @@ public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<
     }
 
     [Fact]
-    public async Task UpgradeFrom1_12_0_AddsExactlyTheRoleAndItsTenantOwnersEdge_AndLosesNothing()
+    public async Task UpgradeFrom1_13_0_AddsExactlyTheRoleAndItsTenantOwnersEdge_AndLosesNothing()
     {
         var (tenantContext, repo) = await CreateTenantAsync();
 

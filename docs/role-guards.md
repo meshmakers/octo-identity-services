@@ -63,7 +63,7 @@ Tenant owners could not hand out the roles their own blueprints seed (e.g. `Ener
 `role-not-held` judged every built-in role alike. Decision by Gerald (2026-11-08): holders of `UserManagement` may grant **app roles**;
 **platform roles** keep the role change guard protection.
 
-- **Platform role** = a built-in role (stored `RtWellKnownName`) that `System.Identity.Bootstrap` seeds (today the 19 roles of
+- **Platform role** = a built-in role (stored `RtWellKnownName`) that `System.Identity.Bootstrap` seeds (today the 20 roles of
   `seed-data/roles.yaml`: `TenantManagement`, `UserManagement`, `StreamDataAdmin`, `SecretManagement`, `DataModelManagement`, …).
   **App role** = every other built-in role, i.e. one a blueprint installed in the tenant seeds. Custom roles (no `RtWellKnownName`) stay free for everybody.
 - **How the service knows.** `IPlatformRoleCatalog` / `BootstrapPlatformRoleCatalog` (`Authorization/RoleChange/PlatformRoleCatalog.cs`, singleton) reads the
@@ -244,8 +244,10 @@ issued before the re-import gets 403 `role-not-held [WorkloadDeployment]` until 
 that name after the re-import. The custom role keeps its existing assignments, but the guard refuses every grant of the
 name as ambiguous (403 `role-not-held [WorkloadDeployment]`), for every caller, holders included. Because `TenantOwners`
 carries the role, this also refuses adding a member to `TenantOwners`, `ProvisionAdmin`, `ProvisionAdminWithGroups`,
-`ProvisionCurrentUser` and `Client.SetMirrorRoles-1` with `WorkloadDeployment` in that tenant. **Remedy:** rename or delete
-the custom role; the grants work again at once.
+`ProvisionCurrentUser` and `Client.SetMirrorRoles-1` with `WorkloadDeployment` in that tenant. The custom role's holders carry
+the name in their tokens, so System.Communication 4.25.0 lets them set chart versions and deploy until the role is renamed;
+the same holds for a custom role of that name created before the 1.14.0 re-import when the communication controller rolls
+out first (roll out identity first). **Remedy:** rename or delete the custom role; the grants work again at once.
 Tests: `WorkloadDeploymentRoleSeedTests`, `BootstrapWorkloadDeploymentUpgradeIntegrationTests` (fresh tenant, upgrade from
 1.13.0 keeps every assignment and the roles' runtime state), `PlatformRoleCatalogTests`, `ClientSetMirrorRolesMethodTests`
 (`WorkloadDeployment_*`).
