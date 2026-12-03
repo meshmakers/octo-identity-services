@@ -143,7 +143,8 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
         var outcome = await CreateAsync(ProvisionerA, parameters, ct);
 
         outcome.Failure!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed, shape);
-        outcome.Failure.Parameters.Should().NotContainValue("required", "the wider shape is refused, not the secret");
+        outcome.Failure.Parameters![CkMethodErrorParameters.Field].Should().NotBe("clientSecret",
+            "the wider shape is refused, not the secret");
         (await FindAsync(parameters.ClientId)).Should().BeNull();
     }
 
@@ -156,7 +157,8 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
         var outcome = await CreateAsync(ProvisionerA, new ClientCreateClientParameters { ClientId = clientId }, ct);
 
         outcome.Failure!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
-        outcome.Failure.Parameters.Should().ContainValue("required");
+        outcome.Failure.Parameters![CkMethodErrorParameters.Field].Should().Be("clientSecret");
+        outcome.Failure.Parameters[CkMethodErrorParameters.Reason].Should().Be("required");
         (await FindAsync(clientId)).Should().BeNull();
     }
 
@@ -379,10 +381,15 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
         var byAdmin = await InvokeCreateAsync(Admin(), null,
             new ClientCreateClientParameters { ClientId = clientId, AccessTokenLifetime = seconds }, ct);
         var byProvisioner = await CreateAsync(ProvisionerA,
-            new ClientCreateClientParameters { ClientId = clientId, AccessTokenLifetime = seconds }, ct);
+            new ClientCreateClientParameters
+            {
+                ClientId = clientId, AccessTokenLifetime = seconds, ClientSecret = $"lifetime-secret-{Guid.NewGuid():N}"
+            }, ct);
 
         byAdmin.Failure!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+        byAdmin.Failure.Parameters![CkMethodErrorParameters.Field].Should().Be("accessTokenLifetime");
         byProvisioner.Failure!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+        byProvisioner.Failure.Parameters![CkMethodErrorParameters.Field].Should().Be("accessTokenLifetime");
         (await FindAsync(clientId)).Should().BeNull();
     }
 
