@@ -7,7 +7,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 - New (security): System.Identity.Bootstrap 1.14.0 seeds the built-in role `WorkloadDeployment`
   (660…65), the narrow role of the CD clients, in the system tenant and every child tenant, and assigns it to the group
-  `TenantOwners`. System.Communication 4.25.0 (communication controller) accepts it only on
+  `TenantOwners`. System.Communication 4.26.0 (communication controller) accepts it only on
   `DeployableWorkload.SetChartVersion-1` and `Deploy-1`. It is a platform role (only a holder grants it) and not on the mirror
   deny-list, so an administrator puts it on a CD client's mirror list with `Client.SetMirrorRoles-1`. The version bump makes
   every existing tenant re-import the seed; role assignments, `SubjectIds` and `RoleClaims` stay. The System.Identity CK model

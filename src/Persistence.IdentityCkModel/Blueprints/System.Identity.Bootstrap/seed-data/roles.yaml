@@ -226,7 +226,7 @@ entities:
         targetRtId: '660000000000000000000056'
         targetCkTypeId: System.Identity/DataPermission
 
-  # 1.14.0: WorkloadDeployment is the narrow role of the CD clients. System.Communication 4.25.0 accepts it on
+  # 1.14.0: WorkloadDeployment is the narrow role of the CD clients. System.Communication 4.26.0 accepts it on
   # DeployableWorkload.SetChartVersion-1 and Deploy-1 only (in addition to CommunicationManagement); the communication
   # controller's REST endpoints of the same two operations admit it too, nothing else does. TenantOwners holds it
   # (groups.yaml), so a tenant administrator may put it on a client's mirror list (Client.SetMirrorRoles-1, role change

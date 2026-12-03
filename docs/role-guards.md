@@ -229,7 +229,7 @@ role `66…0B`), so no seed bump is needed.
 
 `WorkloadDeployment` (660…65, System.Identity.Bootstrap 1.14.0) is the role of the CD clients
 (`ci-deploy-<cluster>`). It opens exactly two System.Communication methods, `DeployableWorkload.SetChartVersion-1` and
-`Deploy-1` (System.Communication 4.25.0, in addition to `CommunicationManagement`), and the communication controller's two
+`Deploy-1` (System.Communication 4.26.0, in addition to `CommunicationManagement`), and the communication controller's two
 REST endpoints of the same operations; nothing else accepts it. **Holders:** the group `TenantOwners` (a seed edge, so every
 tenant has it after the 1.14.0 re-import and every member holds it); nobody gets it directly. It is narrower than
 `CommunicationManagement`, which `TenantOwners` already holds, so the group gains no right. **Who grants it:** it is a platform
@@ -245,7 +245,7 @@ that name after the re-import. The custom role keeps its existing assignments, b
 name as ambiguous (403 `role-not-held [WorkloadDeployment]`), for every caller, holders included. Because `TenantOwners`
 carries the role, this also refuses adding a member to `TenantOwners`, `ProvisionAdmin`, `ProvisionAdminWithGroups`,
 `ProvisionCurrentUser` and `Client.SetMirrorRoles-1` with `WorkloadDeployment` in that tenant. The custom role's holders carry
-the name in their tokens, so System.Communication 4.25.0 lets them set chart versions and deploy until the role is renamed;
+the name in their tokens, so System.Communication 4.26.0 lets them set chart versions and deploy until the role is renamed;
 the same holds for a custom role of that name created before the 1.14.0 re-import when the communication controller rolls
 out first (roll out identity first). **Remedy:** rename or delete the custom role; the grants work again at once.
 Tests: `WorkloadDeploymentRoleSeedTests`, `BootstrapWorkloadDeploymentUpgradeIntegrationTests` (fresh tenant, upgrade from

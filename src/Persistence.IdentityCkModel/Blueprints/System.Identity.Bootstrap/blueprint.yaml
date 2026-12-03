@@ -9,7 +9,7 @@ description: |
   Swagger) and the TenantOwners group with every role except AiBudgetAdmin and ClientProvisioning.
 
   1.14.0: adds the role `WorkloadDeployment` (660…65), the narrow role of the CD
-  clients (ci-deploy-<cluster>). System.Communication 4.25.0 accepts it on DeployableWorkload.SetChartVersion-1 and
+  clients (ci-deploy-<cluster>). System.Communication 4.26.0 accepts it on DeployableWorkload.SetChartVersion-1 and
   Deploy-1 only (in addition to CommunicationManagement), and the communication controller's two REST endpoints of the
   same operations admit it too; nothing else does. The group TenantOwners holds it (an AssignedRole edge in
   groups.yaml), so the administrators hold it, which the role change guard requires before Client.SetMirrorRoles-1

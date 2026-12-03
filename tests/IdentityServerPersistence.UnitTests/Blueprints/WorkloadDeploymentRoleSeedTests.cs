@@ -7,7 +7,7 @@ namespace IdentityServerPersistence.UnitTests.Blueprints;
 ///     <c>System.Identity.Bootstrap</c> 1.14.0 seeds the narrow CD role <c>WorkloadDeployment</c>
 ///     (stable rtId 660…65), assigns it to the group TenantOwners and bumps the blueprint version so existing tenants
 ///     re-import the seed. The name matches <c>CommonConstants.WorkloadDeploymentRole</c> (octo-sdk) and the role
-///     System.Communication 4.25.0 declares on DeployableWorkload.SetChartVersion-1 and Deploy-1. Pinned against the seed
+///     System.Communication 4.26.0 declares on DeployableWorkload.SetChartVersion-1 and Deploy-1. Pinned against the seed
 ///     files.
 /// </summary>
 public class WorkloadDeploymentRoleSeedTests
