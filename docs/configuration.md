@@ -57,7 +57,7 @@ Helm: set the first row as an environment variable of the identity service. Deta
 
 | Key | Default | Meaning |
 |---|---|---|
-| `Identity:ClientProvisioning:AllowedClientIdPrefixes` (env `OCTO_Identity__ClientProvisioning__AllowedClientIdPrefixes__0=agent-host-`) | empty | Client id prefixes under which a holder of the role `ClientProvisioning` creates, updates and deletes its own clients (`docs/identity-methods.md`, "Client provisioning by a service client"). Empty = the role admits nothing. Prefixes shorter than three characters or covering `xt_` or `octo-` are ignored. Read on every call. |
+| `Identity:ClientProvisioning:AllowedClientIdPrefixes` (env `OCTO_Identity__ClientProvisioning__AllowedClientIdPrefixes__0=agent-host-`) | empty | Client id prefixes under which a holder of the role `ClientProvisioning` creates, updates and deletes its own clients (`docs/identity-methods.md`, "Client provisioning by a service client"). Empty = the role admits nothing. Prefixes shorter than three characters or covering `xt_` or `octo-` are ignored. Read on every call. **Data policy:** `ClientProvisioningPolicy` (660…57) ships in AuditOnly; switch it to Enforce together with `IdentityAdministrationPolicy` (660…51), otherwise the provisioning client is refused on the clients (fail closed). |
 
 ##### Client mirror reconciliation
 

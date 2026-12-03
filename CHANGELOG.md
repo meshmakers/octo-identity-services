@@ -12,7 +12,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   mirrors, owned by the caller (`Client.ProvisionedByClientId`), with the caller's own client-credentials token (no `act`).
   `accessTokenLifetime` (60-3600 s) sets the per-client access-token lifetime for every caller; default unchanged. The role
   is not in TenantOwners and granted to nobody on upgrade; it is assigned explicitly to the provisioning client through a
-  system path. Details:
+  system path. **Operators:** the new data policy `ClientProvisioningPolicy` (660…57) ships in AuditOnly like
+  `IdentityAdministrationPolicy` (660…51); switch both to Enforce together, or the provisioning client is refused on the
+  clients (fail closed). With policies enforced a holder can read every client of the tenant (secret hashes, no clear
+  text). Details:
   `docs/identity-methods.md`, "Client provisioning by a service client".
 
 - Fix: Dynamic client registration now provisions only the registered client's mirrors, including in
