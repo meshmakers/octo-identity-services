@@ -74,7 +74,7 @@ public class RoleChangeGuardClientSelfTests
 
         _sut = new RoleChangeGuard(userManager, _roleManager, _groupStore, Substitute.For<IGroupRoleResolver>(),
             userStore, mappingStore, Substitute.For<ICrossTenantShadowUserChainResolver>(), _platformRoles, _clientStore,
-            NullLogger<RoleChangeGuard>.Instance);
+            Substitute.For<ISoleAdministratorRecords>(), NullLogger<RoleChangeGuard>.Instance);
     }
 
     private RtRole AddRole(string name, bool platform)

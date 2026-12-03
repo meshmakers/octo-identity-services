@@ -41,6 +41,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private readonly WebApplicationFactory<Program> _host;
     private readonly List<string> _restAudit = [];
     private readonly List<Dictionary<string, string>> _methodAudit = [];
+    private readonly ShiftedClock _clock = new();
 
     public RoleChangeGuardTests(CustomWebApplicationFactory factory) : base(factory)
     {
@@ -70,7 +71,12 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                         .ToDictionary(d => d.Key, d => d.Value));
                 }
             });
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services => services.AddSingleton(events)));
+        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(events);
+            // AB#10505: the clock of the reduction record (no shift unless a test sets one)
+            services.AddSingleton<TimeProvider>(_clock);
+        }));
     }
 
     public static TheoryData<string> Transports => new() { "rest", "method" };
@@ -248,6 +254,52 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         (await DirectRolesAsync(admin)).Should().BeEquivalentTo(UserManagement.ToUpperInvariant());
     }
 
+    /// <summary>
+    ///     AB#10505, pre-existing gap: a user who holds UserManagement only through a group, a nested group or a mapping
+    ///     counted as still holding it after being deleted, so deleting or merging away the last such holder was not refused.
+    ///     The fix is in the shared guard (<c>WouldLeaveNoAdministratorAsync</c>), so the REST delete and the merge source of
+    ///     <c>User.Merge</c> (UserMergeService) are both covered.
+    /// </summary>
+    [Theory]
+    [InlineData("group")]
+    [InlineData("nested-group")]
+    [InlineData("mapping")]
+    public async Task LastAdministrator_DeleteAndMergeSource_OfAHolderOnlyThroughAGroupNestedGroupOrMapping_AreRefused(
+        string path)
+    {
+        await ClearAdministratorsAsync();
+        RtUser admin;
+        switch (path)
+        {
+            case "group":
+                admin = await NewUserAsync();
+                await AddGroupMemberAsync(await NewGroupAsync(UserManagement), admin);
+                break;
+            case "nested-group":
+                admin = await NewUserAsync();
+                var parent = await NewGroupAsync();
+                await AddChildGroupAsync(parent, await NewGroupAsync(UserManagement));
+                await AddGroupMemberAsync(parent, admin);
+                break;
+            default:
+                admin = await NewShadowUserWithMappedUserManagementAsync();
+                break;
+        }
+
+        var keeper = await NewUserAsync();
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"users/{admin.UserName}"),
+            TestContext.Current.CancellationToken);
+        var merge = await client.PostAsJsonAsync(TenantApiUrl($"users/{keeper.UserName}/merge"),
+            new { sourceUserName = admin.UserName }, TestContext.Current.CancellationToken);
+
+        await AssertProblemAsync(delete, HttpStatusCode.Conflict, "last-administrator");
+        await AssertProblemAsync(merge, HttpStatusCode.Conflict, "last-administrator");
+        (await FindUserAsync(admin.UserName!)).Should().NotBeNull();
+    }
+
     [Fact]
     public async Task LastAdministrator_Rest_DeleteAndMerge_OfAUserWhoIsNotTheLastHolder_Succeed()
     {
@@ -414,6 +466,159 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
 
     #endregion
 
+    #region Sole administrator (AB#10505)
+
+    public static TheoryData<string> SoleAdministratorTransports => new() { "rest", "method-forwarded-token" };
+
+    /// <summary>
+    ///     The exception on every transport: the only effective UserManagement holder, a local user whose token carries no
+    ///     <c>act</c>, grants themselves a custom (non-platform) role. REST knows the token from the request; the method
+    ///     path from the token the host forwards (and checked before the handler runs).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SoleAdministratorTransports))]
+    public async Task SoleAdministrator_SelfGrantOfANonPlatformRole_IsAllowed(string transport)
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+
+        var result = await SelfGrantAsync(transport, caller, admin, role);
+
+        result.Should().Be(Accepted);
+        (await DirectRolesAsync(admin)).Should().Contain(role.ToUpperInvariant());
+    }
+
+    /// <summary>The refusals of the exception carry their detail on REST (problem member) and on the method path (parameter).</summary>
+    [Theory]
+    [InlineData("rest", "other-administrator")]
+    [InlineData("method-forwarded-token", "other-administrator")]
+    [InlineData("rest", "platform-role")]
+    [InlineData("method-forwarded-token", "platform-role")]
+    [InlineData("rest", "sole-admin-window")]
+    [InlineData("method-forwarded-token", "sole-admin-window")]
+    [InlineData("rest-act", "not-local-user")]
+    [InlineData("method-forwarded-token-act", "not-local-user")]
+    [InlineData("method-no-token", "not-local-user")]
+    public async Task SoleAdministrator_Refusals_CarryTheirDetail_OnEveryTransport(string transport, string detail)
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        switch (detail)
+        {
+            case "other-administrator":
+                await NewUserAsync(UserManagement);
+                break;
+            case "platform-role":
+                role = await NewRoleAsync(builtIn: true);
+                break;
+            case "sole-admin-window":
+                // a second administrator removed through the guard starts the tenant-wide 24 h window
+                var other = await NewUserAsync(UserManagement);
+                (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+                break;
+        }
+
+        var (ok, reason, actual) = await SelfGrantWithDetailAsync(transport, caller, admin, role);
+
+        ok.Should().BeFalse();
+        reason.Should().Be("self-grant");
+        actual.Should().Be(detail);
+        (await DirectRolesAsync(admin)).Should().NotContain(role.ToUpperInvariant());
+    }
+
+    [Fact]
+    public async Task SoleAdministrator_Window_EndsAfter24Hours()
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        var other = await NewUserAsync(UserManagement);
+        (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+
+        _clock.Shift += TimeSpan.FromHours(23);
+        (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
+        _clock.Shift += TimeSpan.FromHours(2);
+        (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+    }
+
+    /// <summary>
+    ///     A tenant whose only UserManagement holder is a fresh local user; the clock moves past every reduction record an
+    ///     earlier test wrote (each test of this region moves it two days further).
+    /// </summary>
+    private async Task<(RtUser Admin, Caller Caller, string Role)> SoleAdministratorAsync()
+    {
+        _clock.Shift = TimeSpan.FromDays(2 * Interlocked.Increment(ref _soleAdministratorEpoch));
+        await ClearAdministratorsAsync();
+        var admin = await NewUserAsync(UserManagement);
+        var role = await NewRoleAsync();
+        return (admin, new Caller(admin.RtId.ToString(), null, [UserManagement]), role);
+    }
+
+    private static int _soleAdministratorEpoch;
+
+    private async Task<Result> SelfGrantAsync(string transport, Caller caller, RtUser admin, string role)
+    {
+        var (ok, reason, _) = await SelfGrantWithDetailAsync(transport, caller, admin, role);
+        return ok ? Accepted : Refused(reason!);
+    }
+
+    private async Task<(bool Ok, string? Reason, string? Detail)> SelfGrantWithDetailAsync(string transport,
+        Caller caller, RtUser admin, string role)
+    {
+        if (transport.StartsWith("rest", StringComparison.Ordinal))
+        {
+            using var client = RestClient(caller, transport == "rest-act" ? "impersonator" : null);
+            var response = await client.PutAsync(TenantApiUrl($"users/{admin.UserName}/roles/{role}"), null,
+                TestContext.Current.CancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return (true, null, null);
+            }
+
+            var json = await AssertProblemAsync(response, HttpStatusCode.Forbidden, "self-grant");
+            return (false, json.GetProperty("code").GetString(),
+                json.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        var token = transport switch
+        {
+            "method-forwarded-token" => UnsignedToken(caller.Subject!, actor: null),
+            "method-forwarded-token-act" => UnsignedToken(caller.Subject!, actor: "impersonator"),
+            _ => null
+        };
+        var outcome = await InvokeOutcomeAsync<UserAddRoleHandler, UserAddRoleParameters>(caller, admin,
+            new UserAddRoleParameters { RoleName = role }, SystemIdentityCkIds.UserAddRoleMethodId, token);
+        if (outcome.IsSuccess)
+        {
+            return (true, null, null);
+        }
+
+        outcome.Failure!.Code.Should().Be("METHOD_FORBIDDEN");
+        return (false, outcome.Failure.Parameters!["reason"], outcome.Failure.Parameters.GetValueOrDefault("detail"));
+    }
+
+    /// <summary>
+    ///     The payload of a forwarded access token. The handler reads only whether it carries <c>act</c>; the method host
+    ///     checks the token before (see <c>AForgedCaller_WithoutAValidToken_IsRejectedByTheHost</c> in UserRoleMethodTests).
+    /// </summary>
+    private static string UnsignedToken(string subject, string? actor)
+    {
+        static string Encode(object value) =>
+            Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(value)).TrimEnd('=').Replace('+', '-')
+                .Replace('/', '_');
+
+        object payload = actor == null
+            ? new { sub = subject }
+            : new { sub = subject, act = new { sub = actor } };
+        return $"{Encode(new { alg = "none", typ = "JWT" })}.{Encode(payload)}.";
+    }
+
+    /// <summary>The system clock moved by <see cref="Shift" />.</summary>
+    private sealed class ShiftedClock : TimeProvider
+    {
+        public TimeSpan Shift { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Shift;
+    }
+
+    #endregion
+
     #region Helpers
 
     private static readonly Result Accepted = new(true, null, []);
@@ -506,24 +711,10 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     private async Task<Result> InvokeAsync<THandler, TParameters>(Caller caller, RtUser target, TParameters parameters,
-        string methodId) where THandler : ICkMethodHandler<TParameters> where TParameters : class
+        string methodId, string? forwardedToken = null) where THandler : ICkMethodHandler<TParameters>
+        where TParameters : class
     {
-        using var scope = _host.Services.CreateScope();
-        var handler = ActivatorUtilities.CreateInstance<THandler>(scope.ServiceProvider);
-        var request = new CkMethodRequest(NormalizedSystemTenantId)
-        {
-            InvocationId = Guid.NewGuid(),
-            MethodId = methodId,
-            CkTypeId = "System.Identity/User",
-            TargetRtId = target.RtId.ToString(),
-            DeadlineUtc = Infrastructure.TestHostMethodDeadlineFloor.DeadlineFromNow(),
-            ParametersJson = "{}"
-        };
-        var outcome = await handler.HandleAsync(new CkMethodContext<TParameters>(request, parameters)
-        {
-            CallerPrincipal = new CkMethodPrincipal(caller.Subject, caller.Roles, ["octo_api"], caller.ClientId)
-        }, TestContext.Current.CancellationToken);
-
+        var outcome = await InvokeOutcomeAsync<THandler, TParameters>(caller, target, parameters, methodId, forwardedToken);
         if (outcome.IsSuccess)
         {
             return Accepted;
@@ -541,9 +732,40 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         return new Result(false, reason, names);
     }
 
-    private HttpClient RestClient(Caller caller)
+    /// <summary>
+    ///     Runs the handler as the method host does after it validated the forwarded token: the principal of the token and
+    ///     the token itself (<paramref name="forwardedToken" />, <c>null</c> = a call that forwards none).
+    /// </summary>
+    private async Task<CkMethodOutcome> InvokeOutcomeAsync<THandler, TParameters>(Caller caller, RtUser target,
+        TParameters parameters, string methodId, string? forwardedToken)
+        where THandler : ICkMethodHandler<TParameters> where TParameters : class
+    {
+        using var scope = _host.Services.CreateScope();
+        var handler = ActivatorUtilities.CreateInstance<THandler>(scope.ServiceProvider);
+        var request = new CkMethodRequest(NormalizedSystemTenantId)
+        {
+            InvocationId = Guid.NewGuid(),
+            MethodId = methodId,
+            CkTypeId = "System.Identity/User",
+            TargetRtId = target.RtId.ToString(),
+            DeadlineUtc = Infrastructure.TestHostMethodDeadlineFloor.DeadlineFromNow(),
+            CallerAccessToken = forwardedToken,
+            ParametersJson = "{}"
+        };
+        return await handler.HandleAsync(new CkMethodContext<TParameters>(request, parameters)
+        {
+            CallerPrincipal = new CkMethodPrincipal(caller.Subject, caller.Roles, ["octo_api"], caller.ClientId)
+        }, TestContext.Current.CancellationToken);
+    }
+
+    private HttpClient RestClient(Caller caller, string? actor = null)
     {
         var client = _host.CreateClient();
+        if (actor != null)
+        {
+            client.DefaultRequestHeaders.Add(TestAuthHandler.ActorHeader, actor);
+        }
+
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         client.DefaultRequestHeaders.Add(TestAuthHandler.UserIdHeader, caller.Subject ?? "service");
         client.DefaultRequestHeaders.Add(TestAuthHandler.UserNameHeader, "caller");
@@ -736,14 +958,14 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     /// <summary>A cross-tenant shadow user (xt_) of this tenant whose mapping carries the UserManagement role id.</summary>
-    private async Task NewShadowUserWithMappedUserManagementAsync()
+    private async Task<RtUser> NewShadowUserWithMappedUserManagementAsync()
     {
         var roleId = (await EnsureUserManagementAsync()).RtId.ToString();
         var sourceUser = NewName("home");
         var shadowName = CrossTenantShadowUserName.Build(NormalizedSystemTenantId, sourceUser);
         using var scope = CreateScope();
-        (await scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>()
-            .CreateAsync(new RtUserBuilder().WithUserName(shadowName).WithEmail($"{shadowName}@example.com").Build()))
+        var shadow = new RtUserBuilder().WithUserName(shadowName).WithEmail($"{shadowName}@example.com").Build();
+        (await scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>().CreateAsync(shadow))
             .Succeeded.Should().BeTrue();
         await scope.ServiceProvider.GetRequiredService<IExternalTenantUserMappingStore>().StoreAsync(
             new RtExternalTenantUserMapping
@@ -754,6 +976,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 SourceUserName = sourceUser,
                 MappedRoleIds = new AttributeStringValueList([roleId])
             });
+        return shadow;
     }
 
     #endregion

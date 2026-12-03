@@ -31,6 +31,28 @@ public static class RoleChangeReasons
 }
 
 /// <summary>
+///     AB#10505: why the sole-administrator exception did not apply to a self-grant. Sent as <c>detail</c> next to the
+///     reason <see cref="RoleChangeReasons.SelfGrant" /> (REST problem extension, method failure parameter, audit record).
+/// </summary>
+public static class SoleAdministratorDetails
+{
+    /// <summary>Another user (or not only the caller) effectively holds <c>UserManagement</c>.</summary>
+    public const string OtherAdministrator = "other-administrator";
+
+    /// <summary>
+    ///     The caller is no local interactive user: a client, an <c>xt_</c> shadow user, a token with <c>act</c>
+    ///     (impersonation, token exchange), a subject that is no user of the tenant, an unknown token, or a mapping path.
+    /// </summary>
+    public const string NotLocalUser = "not-local-user";
+
+    /// <summary>The change reaches a platform role, or a role that carries a platform role's name.</summary>
+    public const string PlatformRole = "platform-role";
+
+    /// <summary>The user administrator set was reduced less than 24 h ago, or the reduction record cannot be read.</summary>
+    public const string SoleAdminWindow = "sole-admin-window";
+}
+
+/// <summary>
 ///     The caller of a role change, from the validated token (REST) or the validated principal of the method host.
 ///     A user session is "self" for its own user (<see cref="Subject" />). A client-credentials caller has no subject; since
 ///     AB#8569 it is "self" for its own client (<see cref="SelfClientId" />, the OAuth client id of the token).
@@ -48,12 +70,22 @@ public sealed record RoleChangeCaller(string? Subject, string? ClientId, IReadOn
     /// </summary>
     public string? SelfClientId => Subject == null && !string.IsNullOrEmpty(ClientId) ? ClientId : null;
 
+    /// <summary>
+    ///     AB#10505: <c>true</c> only when the caller's token is known to carry no <c>act</c> claim (no impersonation, token
+    ///     exchange or agent exchange). <c>false</c> when it carries one and when it is not known (a method call without a
+    ///     forwarded token): the sole-administrator exception then never applies (fail closed).
+    /// </summary>
+    public bool HasNoActor { get; init; }
+
     /// <summary>The caller of a REST request: the <c>sub</c>, <c>client_id</c> and role claims of the bearer token.</summary>
     public static RoleChangeCaller FromPrincipal(ClaimsPrincipal principal) => new(
         principal.FindFirst("sub")?.Value,
         principal.FindFirst("client_id")?.Value,
         principal.Claims.Where(c => c.Type == "role" || c.Type == ClaimTypes.Role).Select(c => c.Value)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList())
+    {
+        HasNoActor = !principal.HasClaim(c => c.Type == Services.DelegationConstants.ActClaimType)
+    };
 }
 
 /// <summary>The direct roles of a user before and after a change, together with the caller.</summary>
@@ -129,6 +161,12 @@ public sealed record RoleChangeDecision(string? Reason, IReadOnlyList<string> Ro
     ///     <c>UserManagement</c>). Empty for a refusal and for a change that grants only held, custom or no roles.
     /// </summary>
     public IReadOnlyList<string> AppRolesNotHeld { get; init; } = [];
+
+    /// <summary>
+    ///     AB#10505: for a <see cref="RoleChangeReasons.SelfGrant" /> refusal, why the sole-administrator exception did not
+    ///     apply (<see cref="SoleAdministratorDetails" />); <c>null</c> otherwise.
+    /// </summary>
+    public string? Detail { get; init; }
 
     /// <summary><c>true</c> when the change may be applied.</summary>
     public bool IsAllowed => Reason == null;
@@ -226,9 +264,16 @@ internal sealed class RoleChangeGuard(
     ICrossTenantShadowUserChainResolver chainResolver,
     IPlatformRoleCatalog platformRoles,
     IOctoClientStore clientStore,
+    ISoleAdministratorRecords soleAdministratorRecords,
     ILogger<RoleChangeGuard> logger) : IRoleChangeGuard
 {
     private const int MaxGroupDepth = 10;
+
+    /// <summary>
+    ///     AB#10505: how long after a reduction of the user administrator set the sole-administrator exception stays closed
+    ///     for the whole tenant. A constant on purpose, no option.
+    /// </summary>
+    public static readonly TimeSpan SoleAdministratorWindow = TimeSpan.FromHours(24);
 
     public async Task<RoleChangeDecision> EvaluateAsync(RoleChangeRequest request,
         CancellationToken cancellationToken = default)
@@ -237,10 +282,21 @@ internal sealed class RoleChangeGuard(
         var after = request.DirectRolesAfter == null ? null : ToSet(request.DirectRolesAfter);
         var added = after == null ? [] : after.Except(before, StringComparer.OrdinalIgnoreCase).ToList();
 
+        var target = $"user {request.Target.RtId}";
+        var soleAdministratorGrant = false;
         if (added.Count > 0 && request.Caller.Subject != null &&
             string.Equals(request.Caller.Subject, request.Target.RtId.ToString(), StringComparison.Ordinal))
         {
-            return new RoleChangeDecision(RoleChangeReasons.SelfGrant, added);
+            // AB#10505: the graph is loaded before the reduction record is read (see EvaluateSoleAdministratorAsync).
+            var graph = await LoadGraphAsync().ConfigureAwait(false);
+            var addedRoles = await RolesByNameAsync(added).ConfigureAwait(false);
+            if (await EvaluateSoleAdministratorAsync(request.Caller, graph, addedRoles, added, viaMapping: false)
+                    .ConfigureAwait(false) is { } refusal)
+            {
+                return refusal;
+            }
+
+            soleAdministratorGrant = true;
         }
 
         var grant = await EvaluateGrantCoreAsync(request.Caller, added, cancellationToken).ConfigureAwait(false);
@@ -255,13 +311,173 @@ internal sealed class RoleChangeGuard(
             : before.Contains(userManagement) && !after.Contains(userManagement);
         // A deletion always has to be checked: the target may hold UserManagement only through a group or mapping.
         if ((after == null || removesUserManagement) && await WouldLeaveNoAdministratorAsync(request.Target,
-                before.Contains(userManagement), after?.Contains(userManagement) ?? false).ConfigureAwait(false))
+                before.Contains(userManagement), after?.Contains(userManagement) ?? false, deleted: after == null)
+                .ConfigureAwait(false))
         {
             return new RoleChangeDecision(RoleChangeReasons.LastAdministrator, [userManagement]);
         }
 
-        return LogAppRoleGrant(request.Caller, grant, $"user {request.Target.RtId}");
+        if (after == null || removesUserManagement)
+        {
+            await RecordDirectReductionAsync(request, after == null, target).ConfigureAwait(false);
+        }
+
+        if (soleAdministratorGrant)
+        {
+            await RecordSoleAdministratorGrantAsync(request.Caller, added, "direct", target, null).ConfigureAwait(false);
+        }
+
+        return LogAppRoleGrant(request.Caller, grant, target);
     }
+
+    /// <summary>
+    ///     AB#10505: the direct change (deletion, or removal of the direct <c>UserManagement</c>) applied to the role graph;
+    ///     when the set of effective holders shrinks, the reduction is persisted before the change is written. The lock-out
+    ///     itself is judged by <see cref="WouldLeaveNoAdministratorAsync" /> before this runs.
+    /// </summary>
+    private async Task RecordDirectReductionAsync(RoleChangeRequest request, bool deleted, string target)
+    {
+        var graph = await LoadGraphAsync().ConfigureAwait(false);
+        var before = graph.Holders();
+        if (before.Count == 0)
+        {
+            return;
+        }
+
+        var after = graph.Clone();
+        var targetId = request.Target.RtId.ToString();
+        after.DirectHolders.Remove(targetId);
+        if (deleted)
+        {
+            after.UserIds.Remove(targetId);
+        }
+
+        await RecordReductionAsync(request.Caller, before, after.Holders(),
+            deleted ? $"{target} deleted" : $"{target}, direct {CommonConstants.UserManagementRole} removed")
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Persists the reduction when <paramref name="after" /> lacks holders of <paramref name="before" />.</summary>
+    private async Task RecordReductionAsync(RoleChangeCaller caller, HashSet<string> before, HashSet<string> after,
+        string path)
+    {
+        var removed = before.Where(h => !after.Contains(h)).ToList();
+        if (removed.Count == 0)
+        {
+            return;
+        }
+
+        // Fail closed: when the record cannot be written, the exception propagates and the change is not applied.
+        await soleAdministratorRecords.RecordReductionAsync(caller, removed, path).ConfigureAwait(false);
+        logger.LogWarning(
+            "User administrator set reduced: caller {Caller}, removed holders [{Holders}], {Path}",
+            CallerText(caller), string.Join(",", removed), path);
+    }
+
+    /// <summary>
+    ///     AB#10505, the sole-administrator exception of a self-grant: <c>null</c> when it applies (every other rule of the
+    ///     guard still runs afterwards), else the self-grant refusal with the <see cref="RoleChangeDecision.Detail" />.
+    ///     Applies only when the caller is a local interactive user, the only effective holder of <c>UserManagement</c>
+    ///     (counted like last-administrator: direct, groups, nested groups, mappings, shadow users; disabled and locked users
+    ///     count), no role of the change is or is named like a platform role, and the newest reduction of the holder set is
+    ///     older than <see cref="SoleAdministratorWindow" />.
+    /// </summary>
+    /// <remarks>
+    ///     Order matters: <paramref name="graph" /> is loaded before the reduction record is read. A parallel removal of
+    ///     another administrator writes the record before its change; so either the graph still shows that administrator, or
+    ///     the record already shows the reduction. Both refuse.
+    /// </remarks>
+    private async Task<RoleChangeDecision?> EvaluateSoleAdministratorAsync(RoleChangeCaller caller, RoleGraph graph,
+        IReadOnlyCollection<RtRole> changeRoles, IReadOnlyCollection<string> grantedNames, bool viaMapping)
+    {
+        var detail = await SoleAdministratorRefusalAsync(caller, graph, changeRoles, viaMapping).ConfigureAwait(false);
+        return detail == null
+            ? null
+            : new RoleChangeDecision(RoleChangeReasons.SelfGrant,
+                grantedNames.Order(StringComparer.OrdinalIgnoreCase).ToList()) { Detail = detail };
+    }
+
+    private async Task<string?> SoleAdministratorRefusalAsync(RoleChangeCaller caller, RoleGraph graph,
+        IReadOnlyCollection<RtRole> changeRoles, bool viaMapping)
+    {
+        var subject = caller.Subject;
+        if (viaMapping || subject == null || caller.SelfClientId != null || !caller.HasNoActor ||
+            !graph.UserIds.Contains(subject) || graph.ShadowUserIds.Contains(subject) ||
+            graph.ShadowUserMappings.ContainsKey(subject))
+        {
+            return SoleAdministratorDetails.NotLocalUser;
+        }
+
+        var holders = graph.Holders();
+        if (holders.Count != 1 || !holders.Contains(subject))
+        {
+            return SoleAdministratorDetails.OtherAdministrator;
+        }
+
+        if (changeRoles.Any(IsPlatformOrPlatformNamed))
+        {
+            return SoleAdministratorDetails.PlatformRole;
+        }
+
+        DateTime? newest;
+        try
+        {
+            newest = await soleAdministratorRecords.GetNewestReductionAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Fail closed: an unreadable record never opens the exception.
+            logger.LogWarning(ex, "The user administrator reduction record cannot be read; the sole-administrator " +
+                                  "exception is refused for caller {Caller}", CallerText(caller));
+            return SoleAdministratorDetails.SoleAdminWindow;
+        }
+
+        return newest != null && soleAdministratorRecords.UtcNow - newest.Value < SoleAdministratorWindow
+            ? SoleAdministratorDetails.SoleAdminWindow
+            : null;
+    }
+
+    /// <summary>A platform role (Bootstrap seed, fail closed in the catalog) or any role that carries a platform role's name.</summary>
+    private bool IsPlatformOrPlatformNamed(RtRole role) =>
+        platformRoles.IsPlatformRole(role) ||
+        new[] { role.Name, role.NormalizedName }.Any(n => !string.IsNullOrEmpty(n) && platformRoles.IsPlatformRoleName(n));
+
+    /// <summary>The audit event and WARN line of a grant through the sole-administrator exception.</summary>
+    private async Task RecordSoleAdministratorGrantAsync(RoleChangeCaller caller, IReadOnlyCollection<string> roleNames,
+        string path, string target, string? groupOrMappingId)
+    {
+        logger.LogWarning(
+            "Role change allowed (sole-administrator self-grant): caller {Caller}, target {Target}, path {Path}, roles [{Roles}]",
+            CallerText(caller), target, path, string.Join(",", roleNames));
+        await soleAdministratorRecords.RecordSelfGrantAsync(caller, roleNames, path, groupOrMappingId)
+            .ConfigureAwait(false);
+    }
+
+    private Task<RoleGraph> LoadGraphAsync() =>
+        RoleGraph.LoadAsync(userManager, roleManager, userStore, groupStore, mappingStore, chainResolver);
+
+    /// <summary>Every role that carries one of the names (all of a name, so an ambiguous name is judged in full).</summary>
+    private async Task<IReadOnlyList<RtRole>> RolesByNameAsync(IEnumerable<string> names)
+    {
+        var tenantRoles = TenantRoles();
+        var roles = new List<RtRole>();
+        foreach (var name in names)
+        {
+            if (tenantRoles != null)
+            {
+                roles.AddRange(tenantRoles.Where(r => CarriesName(r, name)));
+            }
+            else if (await roleManager.FindByNameAsync(name).ConfigureAwait(false) is { } found)
+            {
+                roles.Add(found);
+            }
+        }
+
+        return roles;
+    }
+
+    private static string CallerText(RoleChangeCaller caller) =>
+        caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
 
     public async Task<RoleChangeDecision> EvaluateGrantAsync(RoleChangeCaller caller,
         IEnumerable<string> addedRoleNames, CancellationToken cancellationToken = default, string? target = null)
@@ -434,10 +650,9 @@ internal sealed class RoleChangeGuard(
     {
         if (decision.AppRolesNotHeld.Count > 0)
         {
-            var callerText = caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
             logger.LogInformation(
                 "Role change allowed (app-role-grant): caller {Caller}, target {Target}, app roles [{Roles}]",
-                callerText, target, string.Join(",", decision.AppRolesNotHeld));
+                CallerText(caller), target, string.Join(",", decision.AppRolesNotHeld));
         }
 
         return decision;
@@ -446,8 +661,7 @@ internal sealed class RoleChangeGuard(
     public async Task<RoleChangeDecision> EvaluateAsync(RoleChangeCaller caller, RoleGraphChange change,
         CancellationToken cancellationToken = default)
     {
-        var graph = await RoleGraph.LoadAsync(userManager, roleManager, userStore, groupStore, mappingStore,
-            chainResolver).ConfigureAwait(false);
+        var graph = await LoadGraphAsync().ConfigureAwait(false);
         var selfClientRtId = await SelfClientRtIdAsync(caller).ConfigureAwait(false);
 
         var granted = new HashSet<string>(StringComparer.Ordinal);
@@ -497,13 +711,23 @@ internal sealed class RoleChangeGuard(
                 break;
         }
 
+        var soleAdministratorGrant = false;
+        IReadOnlyList<RtRole> grantedRoles = [];
         if (granted.Count > 0)
         {
-            var grantedRoles = await RolesByIdAsync(granted).ConfigureAwait(false);
+            grantedRoles = await RolesByIdAsync(granted).ConfigureAwait(false);
             if (self)
             {
-                return new RoleChangeDecision(RoleChangeReasons.SelfGrant, grantedRoles
-                    .Select(r => r.Name).OfType<string>().Order(StringComparer.OrdinalIgnoreCase).ToList());
+                // AB#10505: the sole-administrator exception judges every role the change reaches, not only the new ones.
+                var changeRoles = await RolesByIdAsync(RolesReachedBy(graph, change)).ConfigureAwait(false);
+                var names = grantedRoles.Select(r => r.Name).OfType<string>().ToList();
+                if (await EvaluateSoleAdministratorAsync(caller, graph, changeRoles, names,
+                        viaMapping: change is RoleGraphChange.MappingRoles).ConfigureAwait(false) is { } refusal)
+                {
+                    return refusal;
+                }
+
+                soleAdministratorGrant = true;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -522,14 +746,82 @@ internal sealed class RoleChangeGuard(
         {
             var after = graph.Clone();
             Apply(after, change);
-            if (after.Holders().Count == 0)
+            var holdersAfter = after.Holders();
+            if (holdersAfter.Count == 0)
             {
                 return new RoleChangeDecision(RoleChangeReasons.LastAdministrator, [CommonConstants.UserManagementRole]);
             }
+
+            // AB#10505: every allowed change that shrinks the holder set is recorded before it is written, whatever path.
+            await RecordReductionAsync(caller, holdersBefore, holdersAfter, Describe(change)).ConfigureAwait(false);
+        }
+
+        if (soleAdministratorGrant)
+        {
+            await RecordSoleAdministratorGrantAsync(caller,
+                grantedRoles.Select(r => r.Name).OfType<string>().ToList(), PathOf(change), Describe(change),
+                TargetIdOf(change)).ConfigureAwait(false);
         }
 
         return LogAppRoleGrant(caller, allowed, Describe(change));
     }
+
+    /// <summary>
+    ///     AB#10505: every role id a self-grant change reaches, for the platform role rule of the exception: the joined
+    ///     group's effective roles (with nested groups), the new role set of a group together with its nested groups' roles,
+    ///     the effective roles of an added child group.
+    /// </summary>
+    private static HashSet<string> RolesReachedBy(RoleGraph graph, RoleGraphChange change)
+    {
+        var roles = new HashSet<string>(StringComparer.Ordinal);
+        switch (change)
+        {
+            case RoleGraphChange.GroupRoles groupRoles:
+                roles.UnionWith(groupRoles.NewRoleIds);
+                if (graph.Groups.TryGetValue(groupRoles.GroupId, out var group))
+                {
+                    foreach (var child in group.Children)
+                    {
+                        roles.UnionWith(graph.EffectiveRoles(child));
+                    }
+                }
+
+                break;
+            case RoleGraphChange.MemberAdded { Kind: GroupMemberKind.Group } child:
+                roles.UnionWith(graph.EffectiveRoles(child.MemberId));
+                break;
+            case RoleGraphChange.MemberAdded member:
+                roles.UnionWith(graph.EffectiveRoles(member.GroupId));
+                break;
+            case RoleGraphChange.MappingRoles mapping:
+                roles.UnionWith(mapping.NewRoleIds);
+                break;
+        }
+
+        return roles;
+    }
+
+    /// <summary>The path name of a self-grant for the audit event.</summary>
+    private static string PathOf(RoleGraphChange change) => change switch
+    {
+        RoleGraphChange.GroupRoles => "group-roles",
+        RoleGraphChange.MemberAdded { Kind: GroupMemberKind.Group } => "child-group",
+        RoleGraphChange.MemberAdded => "group-member",
+        RoleGraphChange.MappingRoles => "mapping",
+        _ => change.GetType().Name
+    };
+
+    /// <summary>The group or mapping a change is about, for the audit event.</summary>
+    private static string? TargetIdOf(RoleGraphChange change) => change switch
+    {
+        RoleGraphChange.GroupRoles roles => roles.GroupId,
+        RoleGraphChange.MemberAdded add => add.GroupId,
+        RoleGraphChange.MemberRemoved remove => remove.GroupId,
+        RoleGraphChange.GroupDeleted deleted => deleted.GroupId,
+        RoleGraphChange.MappingRoles mapping => mapping.MappingId,
+        RoleGraphChange.MappingDeleted deleted => deleted.MappingId,
+        _ => null
+    };
 
     /// <summary>The target of a graph change for the log, in the words of the refusal log (<c>group 1234</c>).</summary>
     private static string Describe(RoleGraphChange change) => change switch
@@ -539,6 +831,10 @@ internal sealed class RoleChangeGuard(
         RoleGraphChange.GroupAutoAssignment auto => $"group {auto.GroupId}, automatic assignment at first login",
         RoleGraphChange.MappingRoles { MappingId: not null } mapping => $"mapping {mapping.MappingId}",
         RoleGraphChange.MappingRoles mapping => $"new mapping {mapping.SourceTenantId}/{mapping.SourceUserName}",
+        RoleGraphChange.MemberRemoved remove =>
+            $"group {remove.GroupId}, {remove.Kind.ToString().ToLowerInvariant()} member {remove.MemberId} removed",
+        RoleGraphChange.GroupDeleted deleted => $"group {deleted.GroupId} deleted",
+        RoleGraphChange.MappingDeleted deleted => $"mapping {deleted.MappingId} deleted",
         _ => change.GetType().Name
     };
 
@@ -671,8 +967,12 @@ internal sealed class RoleChangeGuard(
     /// <summary>
     ///     <c>true</c> when the target effectively holds <c>UserManagement</c> now, does not after the change and no other
     ///     user holds it. A tenant that has no holder at all is not blocked (the change creates no lockout).
+    ///     <paramref name="deleted" /> (AB#10505): the target is deleted (DELETE user, source of <c>User.Merge</c>), so it
+    ///     holds nothing afterwards - neither directly nor through a group, nested group or mapping. Before AB#10505 a user
+    ///     who held <c>UserManagement</c> only through a group or mapping counted as still holding it after the deletion.
     /// </summary>
-    private async Task<bool> WouldLeaveNoAdministratorAsync(RtUser target, bool directBefore, bool directAfter)
+    private async Task<bool> WouldLeaveNoAdministratorAsync(RtUser target, bool directBefore, bool directAfter,
+        bool deleted)
     {
         var role = await roleManager.FindByNameAsync(CommonConstants.UserManagementRole).ConfigureAwait(false);
         if (role == null)
@@ -685,7 +985,7 @@ internal sealed class RoleChangeGuard(
         var inherited = (await groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(targetId, target.UserName)
             .ConfigureAwait(false)).Contains(roleId);
         var holdsBefore = directBefore || inherited;
-        var holdsAfter = directAfter || inherited;
+        var holdsAfter = !deleted && (directAfter || inherited);
         if (!holdsBefore || holdsAfter)
         {
             return false;

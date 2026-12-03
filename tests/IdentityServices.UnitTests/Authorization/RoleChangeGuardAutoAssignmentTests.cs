@@ -58,7 +58,7 @@ public class RoleChangeGuardAutoAssignmentTests
 
         _sut = new RoleChangeGuard(userManager, _roleManager, _groupStore, Substitute.For<IGroupRoleResolver>(),
             userStore, mappingStore, Substitute.For<ICrossTenantShadowUserChainResolver>(), _platformRoles,
-            Substitute.For<IOctoClientStore>(), NullLogger<RoleChangeGuard>.Instance);
+            Substitute.For<IOctoClientStore>(), Substitute.For<ISoleAdministratorRecords>(), NullLogger<RoleChangeGuard>.Instance);
     }
 
     private RtGroup AddGroup(params RtRole[] roles)

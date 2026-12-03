@@ -81,7 +81,7 @@ internal sealed class IdentityMethodFacade(
     public Task<CkMethodResponse> InvokeAsync<TParameters>(string ckTypeId, string methodId, string? targetRtId,
         TParameters parameters, ClaimsPrincipal user, CancellationToken cancellationToken) where TParameters : class =>
         DispatchAsync(ckTypeId, methodId, targetRtId, parameters, CkMethodPrincipal.FromClaimsPrincipal(user),
-            cancellationToken);
+            cancellationToken, hasNoActor: !user.HasClaim(c => c.Type == Services.DelegationConstants.ActClaimType));
 
     public Task<CkMethodResponse> InvokeForAccountOwnerAsync<TParameters>(string methodId, string userRtId,
         TParameters parameters, ClaimsPrincipal accountUser, CancellationToken cancellationToken) where TParameters : class
@@ -102,7 +102,8 @@ internal sealed class IdentityMethodFacade(
     }
 
     private async Task<CkMethodResponse> DispatchAsync<TParameters>(string ckTypeId, string methodId, string? targetRtId,
-        TParameters parameters, CkMethodPrincipal caller, CancellationToken cancellationToken) where TParameters : class
+        TParameters parameters, CkMethodPrincipal caller, CancellationToken cancellationToken, bool hasNoActor = false)
+        where TParameters : class
     {
         var tenantId = tenantResolver.GetTenantId();
         var request = new CkMethodRequest(tenantId)
@@ -116,7 +117,7 @@ internal sealed class IdentityMethodFacade(
         };
 
         // The in-process transport hands exactly this principal object to the handler; a bus message can never produce it.
-        RestFacadePrincipals.Mark(caller);
+        RestFacadePrincipals.Mark(caller, hasNoActor);
         using (CkMethodPrincipalScope.Begin(caller))
         {
             return await dispatcher.InvokeAsync(request, cancellationToken).ConfigureAwait(false);
@@ -132,12 +133,26 @@ internal sealed class IdentityMethodFacade(
 /// </summary>
 internal static class RestFacadePrincipals
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CkMethodPrincipal, object> Marked = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CkMethodPrincipal, FacadeMark> Marked = new();
 
-    /// <summary>Marks <paramref name="principal" /> as built by a REST facade of this process.</summary>
-    public static void Mark(CkMethodPrincipal principal) => Marked.AddOrUpdate(principal, Marked);
+    /// <summary>
+    ///     Marks <paramref name="principal" /> as built by a REST facade of this process. <paramref name="hasNoActor" />
+    ///     (AB#10505): the HTTP principal carried no <c>act</c> claim; the facade forwards no token, so this is the only
+    ///     place the method path can learn it.
+    /// </summary>
+    public static void Mark(CkMethodPrincipal principal, bool hasNoActor = false) =>
+        Marked.AddOrUpdate(principal, new FacadeMark(hasNoActor));
 
     /// <summary><c>true</c> when <paramref name="principal" /> is the very object a REST facade of this process built.</summary>
     public static bool IsMarked(CkMethodPrincipal? principal) =>
         principal != null && Marked.TryGetValue(principal, out _);
+
+    /// <summary>
+    ///     AB#10505: for a principal a REST facade of this process built, whether its HTTP principal carried no <c>act</c>
+    ///     claim; <c>null</c> for any other principal.
+    /// </summary>
+    public static bool? HasNoActor(CkMethodPrincipal? principal) =>
+        principal != null && Marked.TryGetValue(principal, out var mark) ? mark.HasNoActor : null;
+
+    private sealed record FacadeMark(bool HasNoActor);
 }

@@ -264,7 +264,13 @@ public class UserRoleMethodTests : IntegrationTestBase, IAsyncDisposable
         var outcome = await AddRoleAsync(admin, principal, roles[0]);
 
         outcome.Failure!.Code.Should().Be("METHOD_FORBIDDEN");
-        outcome.Failure.Parameters.Should().BeEquivalentTo(new Dictionary<string, string> { ["reason"] = "self-grant" });
+        // AB#10505 adds `detail`: the call forwards no token, so the caller is not known to be a local interactive user and
+        // the sole-administrator exception does not apply.
+        outcome.Failure.Parameters.Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["reason"] = "self-grant",
+            ["detail"] = "not-local-user"
+        });
         (await DirectRolesAsync(admin)).Should().BeEmpty();
     }
 

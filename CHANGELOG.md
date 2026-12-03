@@ -5,6 +5,16 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10505 Fix (security): the only user administrator of a tenant may grant themselves app and custom roles (never a
+  platform role or a role named like one), directly or through a group, while they are the only effective holder of
+  `UserManagement`, sign in as a local user (no `act`, no client, no `xt_`) and no administrator was removed in the last
+  24 h. Every change that shrinks the set of user administrators now writes `Identity.AdministratorSetReduced` (tenant
+  configuration row `AdministratorSetReductions`) before it is applied; when that write fails, the change is refused. A
+  refused self-grant carries `detail` (`other-administrator`, `not-local-user`, `platform-role`, `sole-admin-window`) in
+  the REST problem, in the method failure parameters (also `User.AddRole`/`SetRoles`) and in the audit. Also fixed: deleting
+  or merging away the last user who holds `UserManagement` only through a group, nested group or mapping is now refused
+  (`409 last-administrator`). Docs: `docs/role-guards.md`.
+
 - New (security): System.Identity.Bootstrap 1.14.0 seeds the built-in role `WorkloadDeployment`
   (660…65), the narrow role of the CD clients, in the system tenant and every child tenant, and assigns it to the group
   `TenantOwners`. System.Communication 4.26.0 (communication controller) accepts it only on
