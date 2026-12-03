@@ -322,6 +322,12 @@ internal sealed class ClientCreateClientHandler(IServiceProvider services)
             {
                 return CkMethodOutcome<ClientCreateClientResult>.Fail(shapeInvalid);
             }
+
+            // A provisioned client is always confidential: created with its secret, never as a client without one.
+            if (!change.SetsSecret)
+            {
+                return CkMethodOutcome<ClientCreateClientResult>.ValidationFailed("clientSecret", "required");
+            }
         }
         else if (ClientCrudSupport.CheckSecretCaller(call, change) is { } secretDenied)
         {

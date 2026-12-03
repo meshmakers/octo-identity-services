@@ -134,13 +134,30 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
     public async Task Create_WithAWiderShape_IsRefused_AndNothingIsCreated(string shape)
     {
         var ct = TestContext.Current.CancellationToken;
-        var parameters = new ClientCreateClientParameters { ClientId = NewHostId() };
+        var parameters = new ClientCreateClientParameters
+        {
+            ClientId = NewHostId(), ClientSecret = $"shape-secret-{Guid.NewGuid():N}"
+        };
         Widen(parameters, shape);
 
         var outcome = await CreateAsync(ProvisionerA, parameters, ct);
 
         outcome.Failure!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed, shape);
+        outcome.Failure.Parameters.Should().NotContainValue("required", "the wider shape is refused, not the secret");
         (await FindAsync(parameters.ClientId)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Create_WithoutASecret_IsRefused_AProvisionedClientIsAlwaysConfidential()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clientId = NewHostId();
+
+        var outcome = await CreateAsync(ProvisionerA, new ClientCreateClientParameters { ClientId = clientId }, ct);
+
+        outcome.Failure!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed);
+        outcome.Failure.Parameters.Should().ContainValue("required");
+        (await FindAsync(clientId)).Should().BeNull();
     }
 
     [Theory]
@@ -390,6 +407,20 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
         var provisionerId = $"provisioner-{Guid.NewGuid():N}";
         const string provisionerSecret = "provisioner-secret-0001";
         await CreateProvisionerClientAsync(provisionerId, provisionerSecret);
+        try
+        {
+            await RunEndToEndAsync(provisionerId, provisionerSecret, ct);
+        }
+        finally
+        {
+            // The provisioner must not outlive the test: the invariant test requires that nobody holds the role.
+            using var scope = _host.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IOctoClientStore>().DeleteAsync(provisionerId);
+        }
+    }
+
+    private async Task RunEndToEndAsync(string provisionerId, string provisionerSecret, CancellationToken ct)
+    {
         var (principal, token) = await TokenAsync(provisionerId, provisionerSecret, ct);
         principal.Roles.Should().Contain(IdentityServiceConstants.ClientProvisioningRole);
         principal.IsServiceToken.Should().BeTrue();
@@ -465,13 +496,8 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
                 holderClientIds.Add(client?.ClientId ?? $"not-a-client:{holder}");
             }
 
-            // The system tenant may carry the provisioner clients the end-to-end test of this class assigned explicitly.
-            holderClientIds.Should().OnlyContain(id => id.StartsWith("provisioner-", StringComparison.Ordinal),
-                $"no setup step grants the role in tenant '{tenantId}'");
-            if (tenantId == childTenantId)
-            {
-                holderClientIds.Should().BeEmpty();
-            }
+            // The end-to-end test of this class removes its explicitly assigned provisioner client again.
+            holderClientIds.Should().BeEmpty($"no setup step grants the role in tenant '{tenantId}'");
         }
     }
 

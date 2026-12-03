@@ -530,7 +530,7 @@ updates (enable, disable, secret, name, lifetime) and deletes only those, with i
   (token exchange, impersonation, on-behalf-of, authorization code, device code, refresh token, password), a scope other than `octo_api` and
   the octo defaults, redirect, post-logout, CORS, client, front- and back-channel URIs, `allowOfflineAccess` = true,
   `requireClientSecret` = false, `autoProvisionInChildTenants` = true and a rename (`clientId` other than the stored one). The
-  create sets `RequireClientSecret`, no PKCE, no browser tokens, no offline access, no mirrors and only `client_credentials`.
+  create needs `clientSecret` (`METHOD_VALIDATION_FAILED` on `clientSecret` otherwise) and sets `RequireClientSecret`, no PKCE, no browser tokens, no offline access, no mirrors and only `client_credentials`.
 - **No roles, no grants.** `Client.SetRoles`/`AddRole`/`RemoveRole`, `Group.AddMember`, the secret methods and the mirror
   methods keep their roles, so a provisioner cannot give its clients a role, a group, an impersonation edge or a mirror
   (`METHOD_FORBIDDEN`, `role-required`). No method and no REST endpoint a provisioner reaches writes an impersonation
