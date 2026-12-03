@@ -63,7 +63,7 @@ Tenant owners could not hand out the roles their own blueprints seed (e.g. `Ener
 `role-not-held` judged every built-in role alike. Decision by Gerald (2026-11-08): holders of `UserManagement` may grant **app roles**;
 **platform roles** keep the role change guard protection.
 
-- **Platform role** = a built-in role (stored `RtWellKnownName`) that `System.Identity.Bootstrap` seeds (today the 18 roles of
+- **Platform role** = a built-in role (stored `RtWellKnownName`) that `System.Identity.Bootstrap` seeds (today the 19 roles of
   `seed-data/roles.yaml`: `TenantManagement`, `UserManagement`, `StreamDataAdmin`, `SecretManagement`, `DataModelManagement`, …).
   **App role** = every other built-in role, i.e. one a blueprint installed in the tenant seeds. Custom roles (no `RtWellKnownName`) stay free for everybody.
 - **How the service knows.** `IPlatformRoleCatalog` / `BootstrapPlatformRoleCatalog` (`Authorization/RoleChange/PlatformRoleCatalog.cs`, singleton) reads the
@@ -224,6 +224,31 @@ role `66…0B`), so no seed bump is needed.
 
 - **Tests:** `UserManagementServiceTests` (membership added / not twice / missing group) and `Api/Setup/SetupAdminTenantOwnersTests` (real MongoDB: setup via REST, the admin adds
   another user to `TenantOwners`, control case without the membership = 403 `role-not-held`, re-run refused without a second edge, guard not injected into setup/group store).
+
+## WorkloadDeployment: the narrow CD role
+
+`WorkloadDeployment` (660…65, System.Identity.Bootstrap 1.14.0) is the role of the CD clients
+(`ci-deploy-<cluster>`). It opens exactly two System.Communication methods, `DeployableWorkload.SetChartVersion-1` and
+`Deploy-1` (System.Communication 4.25.0, in addition to `CommunicationManagement`), and the communication controller's two
+REST endpoints of the same operations; nothing else accepts it. **Holders:** the group `TenantOwners` (a seed edge, so every
+tenant has it after the 1.14.0 re-import and every member holds it); nobody gets it directly. It is narrower than
+`CommunicationManagement`, which `TenantOwners` already holds, so the group gains no right. **Who grants it:** it is a platform
+role (the catalog reads the seed), so under the guard only a holder grants it - a tenant administrator through
+`TenantOwners`. It is **not** on the mirror deny-list: an administrator who holds it puts it on a CD client's mirror list with
+`Client.SetMirrorRoles-1` (`docs/client-mirroring.md`), and the mirrors in every child tenant get it. No one-time grant step.
+**Side effect on `TenantOwners` grants:** the guard judges every role of a group it hands out, so after the 1.14.0
+re-import adding a member to `TenantOwners` and the admin provisioning (`ProvisionAdmin`, `ProvisionAdminWithGroups`,
+`ProvisionCurrentUser`) need a caller whose token carries `WorkloadDeployment`. An administrator whose access token was
+issued before the re-import gets 403 `role-not-held [WorkloadDeployment]` until a new token (fresh login or token refresh).
+**Known limitation:** a tenant that holds a custom role named `WorkloadDeployment` created before 1.14.0 has two roles of
+that name after the re-import. The custom role keeps its existing assignments, but the guard refuses every grant of the
+name as ambiguous (403 `role-not-held [WorkloadDeployment]`), for every caller, holders included. Because `TenantOwners`
+carries the role, this also refuses adding a member to `TenantOwners`, `ProvisionAdmin`, `ProvisionAdminWithGroups`,
+`ProvisionCurrentUser` and `Client.SetMirrorRoles-1` with `WorkloadDeployment` in that tenant. **Remedy:** rename or delete
+the custom role; the grants work again at once.
+Tests: `WorkloadDeploymentRoleSeedTests`, `BootstrapWorkloadDeploymentUpgradeIntegrationTests` (fresh tenant, upgrade from
+1.13.0 keeps every assignment and the roles' runtime state), `PlatformRoleCatalogTests`, `ClientSetMirrorRolesMethodTests`
+(`WorkloadDeployment_*`).
 
 ## AiBudgetAdmin: one-time grant in the system tenant
 

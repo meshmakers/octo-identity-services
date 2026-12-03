@@ -1,12 +1,22 @@
 $schema: https://schemas.meshmakers.cloud/blueprint-meta.schema.json
-blueprintId: System.Identity.Bootstrap-1.13.0
+blueprintId: System.Identity.Bootstrap-1.14.0
 description: |
   Service-managed Identity tenant seed — system + every child tenant. Provides
-  the default role set (19 roles), the five OIDC identity resources, five API
+  the default role set (20 roles), the five OIDC identity resources, five API
   scopes (full-access / read-only / data-model-management / ai.llm.invoke / octo_agent), the OctoApi resource,
   the MCP resource indicator, the OAuth client baseline (OctoTool / IdentityServices
   Swagger / Refinery Studio SPA / MCP Services Swagger + Device / Platform Services
-  Swagger) and the TenantOwners group with every role except AiBudgetAdmin.
+  Swagger) and the TenantOwners group with every role except AiBudgetAdmin and ClientProvisioning.
+
+  1.14.0: adds the role `WorkloadDeployment` (660…65), the narrow role of the CD
+  clients (ci-deploy-<cluster>). System.Communication 4.25.0 accepts it on DeployableWorkload.SetChartVersion-1 and
+  Deploy-1 only (in addition to CommunicationManagement), and the communication controller's two REST endpoints of the
+  same operations admit it too; nothing else does. The group TenantOwners holds it (an AssignedRole edge in
+  groups.yaml), so the administrators hold it, which the role change guard requires before Client.SetMirrorRoles-1
+  accepts it on a mirror list. It is narrower than CommunicationManagement, which TenantOwners already hold, so the
+  group gains no right. It is a platform role (PlatformRoleCatalog reads this seed) and not on the mirror deny-list.
+  The version bump makes every existing tenant re-import the seed, which creates the role and the TenantOwners edge;
+  existing role assignments, SubjectIds and RoleClaims stay (isRuntimeState). No one-time grant step, no manual step.
 
   1.13.0: adds the role `ClientProvisioning` (660…64), the data permission `identity.clientProvisioning` (660…56) it
   grants and the data policy `ClientProvisioningPolicy` (660…57, System.Identity/Client, Read/Write/Delete, AuditOnly
@@ -216,9 +226,10 @@ ckModelDependencies:
 # All files below are merged into ONE runtime model before the import runs, so the order
 # is presentation only and associations may cross files (the UserManagement role in
 # roles.yaml grants the DataPermission in data-permissions.yaml; the TenantOwners group
-# in groups.yaml references sixteen of the nineteen roles, all but SecretManagement, which the
+# in groups.yaml references seventeen of the twenty roles, all but SecretManagement, which the
 # identity service adds to the group after the apply - see the comment in groups.yaml -, and
-# AiBudgetAdmin and ClientProvisioning, which are never assigned to the group).
+# AiBudgetAdmin and ClientProvisioning, which are never assigned to the group; WorkloadDeployment
+# (1.14.0) is assigned).
 seedDataPaths:
   - seed-data/roles.yaml
   - seed-data/identity-resources.yaml

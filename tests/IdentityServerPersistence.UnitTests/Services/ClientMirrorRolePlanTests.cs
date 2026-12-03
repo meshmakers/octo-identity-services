@@ -26,6 +26,7 @@ public class ClientMirrorRolePlanTests
 
     [Theory]
     [InlineData("CommunicationManagement")]
+    [InlineData("WorkloadDeployment")] // The narrow CD role is meant for mirror lists
     [InlineData("DashboardViewer")]
     [InlineData("")]
     [InlineData(null)]

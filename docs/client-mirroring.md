@@ -345,6 +345,21 @@ keep it and is taken when either side added it), so a role identity just added i
 it. Should the merge write fail as well, or the row write fail for another reason, the next pass converges: an edge whose row write
 failed is adopted while it is still listed, a removed edge is forgotten.
 
+**The CD client.** The `ci-deploy-<cluster>` clients carry the list `[ WorkloadDeployment ]`: the narrow role
+(System.Identity.Bootstrap 1.14.0) that System.Communication 4.25.0 accepts only on `DeployableWorkload.SetChartVersion-1` and
+`Deploy-1`, the two writes of the CD (`deploy-workload.yml`: `UpdateWorkloadChartVersion`, `DeployWorkload`); its reads need no
+role. An administrator holds the role through `TenantOwners` and sets the list once in the tenant of the original:
+
+```
+octo-cli -c SetClientMirrorRoles -id ci-deploy-<cluster> -r WorkloadDeployment          # dry run: the plan per child tenant
+octo-cli -c SetClientMirrorRoles -id ci-deploy-<cluster> -r WorkloadDeployment -apply
+```
+
+(or `Client.SetMirrorRoles-1` with `roleNames: [ WorkloadDeployment ]`). Replacing `CommunicationManagement` by it removes
+the managed `CommunicationManagement` edges and adds the narrow role; hand-set roles stay (`handSet`). A child tenant still on
+System.Communication 4.24.0 or older refuses the role (`METHOD_FORBIDDEN`), so the switch per cluster comes after every rolled
+tenant runs 4.25.0.
+
 **Changing or clearing the list** reconciles every tracked mirror at once: added roles are assigned, removed roles are taken away
 only where identity manages them (adopted hand grants count as managed), hand-set roles stay and are listed. Switching
 `AutoProvisionInChildTenants` off leaves the mirrors and their roles as they are; a removed mirror or a deleted tenant takes its role
