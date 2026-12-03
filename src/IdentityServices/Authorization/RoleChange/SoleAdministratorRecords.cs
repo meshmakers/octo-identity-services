@@ -5,7 +5,7 @@ using Meshmakers.Octo.Services.Infrastructure.Services;
 namespace Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 
 /// <summary>
-///     The records of the sole-administrator self-grant exception (AB#10505) for the tenant of the current call: the
+///     The records of the sole-administrator self-grant exception for the tenant of the current call: the
 ///     persisted reduction record <c>Identity.AdministratorSetReduced</c> (mirrored to the tenant event log) and the audit
 ///     event <c>Identity.RoleSelfGrantSoleAdministrator</c>. Ids and role names only, never a token or a claim value.
 /// </summary>

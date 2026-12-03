@@ -14,7 +14,7 @@ using Xunit;
 namespace IdentityServices.UnitTests.Authorization;
 
 /// <summary>
-///     AB#10505: the sole user administrator of a tenant may grant themselves app and custom roles (never a platform role)
+///     The sole user administrator of a tenant may grant themselves app and custom roles (never a platform role)
 ///     when nobody else holds <c>UserManagement</c> and the holder set was not reduced in the last 24 h (T1-T6 of the work
 ///     item). One test per abuse case of the invariant comment; the REST and method transports are covered end to end by
 ///     the integration tests <c>SoleAdministratorSelfGrantTests</c>.
@@ -86,7 +86,12 @@ public class RoleChangeGuardSoleAdministratorTests
         ((IUserRoleStore<RtUser>)_userStore).GetUsersInRoleAsync(default!, default)
             .ReturnsForAnyArgs(_ => _directHolders.ToList());
         _groupStore.GetAllAsync().ReturnsForAnyArgs(_ => _groups.AsEnumerable());
-        _mappingStore.GetAllAsync().ReturnsForAnyArgs(_ => _mappings.ToList());
+        // The mappings are the last read of RoleGraph.LoadAsync: their read marks a completed graph load.
+        _mappingStore.GetAllAsync().ReturnsForAnyArgs(_ =>
+        {
+            _calls.Add("load-graph");
+            return _mappings.ToList();
+        });
         _chainResolver.GetSourceChainAsync(Arg.Any<string?>()).Returns([]);
 
         _alice = AddUser("alice");
@@ -692,7 +697,7 @@ public class RoleChangeGuardSoleAdministratorTests
     }
 
     /// <summary>
-    ///     Pre-existing gap fixed in <c>WouldLeaveNoAdministratorAsync</c> (Tyr, comment 6723275): a deleted user (DELETE
+    ///     Pre-existing gap fixed in <c>WouldLeaveNoAdministratorAsync</c> (rated low by the Security Office): a deleted user (DELETE
     ///     user, merge source of <c>User.Merge</c>, both a request with <c>DirectRolesAfter</c> null) holds nothing
     ///     afterwards, also not through a group, a nested group or a mapping. Before, such a holder counted as still holding
     ///     <c>UserManagement</c> and the deletion of the last one was not refused.
@@ -764,17 +769,43 @@ public class RoleChangeGuardSoleAdministratorTests
         (await _sut.EvaluateAsync(Alice(),
             new RoleGraphChange.MemberRemoved(Id(admins), GroupMemberKind.User, Id(_bob)),
             TestContext.Current.CancellationToken)).IsAllowed.Should().BeTrue();
-        _calls.Should().Equal("write-record");
+        _calls.Should().Contain("write-record").And.NotContain("read-record");
+        _calls.Clear();
 
         // A's parallel self-grant: while the graph still shows B, T1 refuses (record not even read) ...
         ShouldBeRefused(await JoinAccounting(), SoleAdministratorDetails.OtherAdministrator);
-        _calls.Should().Equal("write-record");
+        _calls.Should().Contain("load-graph").And.NotContain("read-record");
+        _calls.Clear();
 
-        // ... and once B's removal is written, the record written before it refuses.
+        // ... and once B's removal is written, the record written before it refuses - read after the graph was loaded.
         _groupStore.GetMemberUserIdsAsync(admins.RtId).Returns([]);
         _newestReduction = Now;
         ShouldBeRefused(await JoinAccounting(), SoleAdministratorDetails.SoleAdminWindow);
-        _calls.Should().Equal("write-record", "read-record");
+        ShouldReadTheRecordOnlyAfterTheGraph();
+    }
+
+    [Fact]
+    public async Task T6_Race_DirectSelfGrant_ReadsTheRecordOnlyAfterTheGraph()
+    {
+        _newestReduction = Now;
+
+        var decision = await _sut.EvaluateAsync(new RoleChangeRequest(Alice(), _alice, [], [Accounting]),
+            TestContext.Current.CancellationToken);
+
+        ShouldBeRefused(decision, SoleAdministratorDetails.SoleAdminWindow);
+        ShouldReadTheRecordOnlyAfterTheGraph();
+    }
+
+    /// <summary>
+    ///     The record is read exactly once and only after a completed graph load (moving the read before
+    ///     <c>LoadGraphAsync</c> would let a parallel removal and self-grant both pass).
+    /// </summary>
+    private void ShouldReadTheRecordOnlyAfterTheGraph()
+    {
+        _calls.Should().ContainSingle(c => c == "read-record");
+        var read = _calls.IndexOf("read-record");
+        read.Should().BeGreaterThan(0, "the graph is loaded before the record is read");
+        _calls[read - 1].Should().Be("load-graph", "the record is read right after the graph load the exception judges");
     }
 
     // ---------------------------------------------------------------- unchanged rules

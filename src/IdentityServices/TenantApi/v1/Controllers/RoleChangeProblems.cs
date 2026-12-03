@@ -31,7 +31,7 @@ public static class RoleChangeProblems
             problem.Extensions["roleNames"] = decision.RoleNames;
         }
 
-        // AB#10505: why the sole-administrator exception did not apply to a self-grant (other-administrator,
+        // Why the sole-administrator exception did not apply to a self-grant (other-administrator,
         // not-local-user, platform-role, sole-admin-window) - the standard `detail` member, not an extension, so the
         // answer never carries the key twice.
         problem.Detail = decision.Detail;

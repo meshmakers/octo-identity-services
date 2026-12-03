@@ -137,7 +137,7 @@ internal static class RestFacadePrincipals
 
     /// <summary>
     ///     Marks <paramref name="principal" /> as built by a REST facade of this process. <paramref name="hasNoActor" />
-    ///     (AB#10505): the HTTP principal carried no <c>act</c> claim; the facade forwards no token, so this is the only
+    ///     means the HTTP principal carried no <c>act</c> claim; the facade forwards no token, so this is the only
     ///     place the method path can learn it.
     /// </summary>
     public static void Mark(CkMethodPrincipal principal, bool hasNoActor = false) =>
@@ -148,7 +148,7 @@ internal static class RestFacadePrincipals
         principal != null && Marked.TryGetValue(principal, out _);
 
     /// <summary>
-    ///     AB#10505: for a principal a REST facade of this process built, whether its HTTP principal carried no <c>act</c>
+    ///     For a principal a REST facade of this process built, whether its HTTP principal carried no <c>act</c>
     ///     claim; <c>null</c> for any other principal.
     /// </summary>
     public static bool? HasNoActor(CkMethodPrincipal? principal) =>

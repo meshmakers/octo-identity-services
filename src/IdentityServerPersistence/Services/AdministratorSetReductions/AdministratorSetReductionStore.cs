@@ -6,11 +6,12 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Microsoft.Extensions.Logging;
 
 namespace IdentityServerPersistence.Services.AdministratorSetReductions;
 
 /// <summary>
-///     One reduction of the set of users that effectively hold <c>UserManagement</c> in a tenant (AB#10505): who changed
+///     One reduction of the set of users that effectively hold <c>UserManagement</c> in a tenant: who changed
 ///     what, which holders lost the role and when. Never a token or a claim value.
 /// </summary>
 public sealed class AdministratorSetReduction
@@ -39,7 +40,7 @@ public sealed class AdministratorSetReductions
 }
 
 /// <summary>
-///     The persisted record <c>Identity.AdministratorSetReduced</c> of a tenant (AB#10505): every change the role change
+///     The persisted record <c>Identity.AdministratorSetReduced</c> of a tenant: every change the role change
 ///     guard allowed that shrank the set of user administrators. The sole-administrator self-grant exception reads the
 ///     newest entry; both sides fail closed (a failed write refuses the reducing change, an unreadable record refuses the
 ///     exception).
@@ -60,10 +61,12 @@ public interface IAdministratorSetReductionStore
 /// <remarks>
 ///     A <c>System/TenantConfiguration</c> row (<see cref="ConfigurationKey" />) like <c>CrossTenantGrantPermissionStore</c>:
 ///     no CK model change, read and written in one MongoDB transaction, a fixed row id so two first writes collide instead
-///     of creating two rows. A row whose value cannot be parsed is never overwritten silently: the append throws, so the
-///     exception stays refused until an operator repairs or removes the row.
+///     of creating two rows. A row whose value cannot be parsed (e.g. written through the generic runtime API) refuses the
+///     exception (<see cref="GetNewestAsync" /> throws), but never blocks a reducing change: the append replaces it with a
+///     record that holds only the new reduction and logs a warning, so the exception stays closed for the next 24 h.
 /// </remarks>
-public sealed class AdministratorSetReductionStore : IAdministratorSetReductionStore
+public sealed class AdministratorSetReductionStore(ILogger<AdministratorSetReductionStore> logger)
+    : IAdministratorSetReductionStore
 {
     /// <summary>Well-known name of the tenant configuration row.</summary>
     public const string ConfigurationKey = "AdministratorSetReductions";
@@ -107,12 +110,19 @@ public sealed class AdministratorSetReductionStore : IAdministratorSetReductionS
         }
     }
 
-    private static async Task AppendOnceAsync(ITenantRepository repository, AdministratorSetReduction reduction)
+    private async Task AppendOnceAsync(ITenantRepository repository, AdministratorSetReduction reduction)
     {
         using var session = await repository.GetSessionAsync();
         session.StartTransaction();
         var row = await FindRowAsync(repository, session);
-        var stored = Parse(row);
+        var stored = ParseForAppend(row, out var replaced);
+        if (replaced)
+        {
+            logger.LogWarning(
+                "The tenant configuration {ConfigurationKey} cannot be parsed; it is replaced by a record of the new reduction",
+                ConfigurationKey);
+        }
+
         stored.Entries.Add(reduction);
         if (stored.Entries.Count > MaxEntries)
         {
@@ -149,6 +159,24 @@ public sealed class AdministratorSetReductionStore : IAdministratorSetReductionS
                      throw new InvalidOperationException($"The tenant configuration '{ConfigurationKey}' is empty JSON.");
         stored.Entries ??= [];
         return stored;
+    }
+
+    /// <summary>
+    ///     The stored reductions for an append: a row that cannot be parsed is replaced (<paramref name="replaced" />
+    ///     <c>true</c>), so a broken row never blocks a change that reduces the administrator set.
+    /// </summary>
+    internal static AdministratorSetReductions ParseForAppend(RtTenantConfiguration? row, out bool replaced)
+    {
+        try
+        {
+            replaced = false;
+            return Parse(row);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            replaced = true;
+            return new AdministratorSetReductions();
+        }
     }
 
     private static bool IsCollision(Exception exception)

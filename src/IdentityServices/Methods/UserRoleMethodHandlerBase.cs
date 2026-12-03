@@ -103,7 +103,7 @@ internal abstract class UserRoleMethodHandlerBase<TParameters>(IServiceProvider 
             parameters["roleNames"] = string.Join(",", decision.RoleNames);
         }
 
-        // AB#10505: why the sole-administrator exception did not apply - in the failure parameters (as the REST problem's
+        // Why the sole-administrator exception did not apply - in the failure parameters (as the REST problem's
         // `detail`) and in the Identity.Method audit record.
         if (decision.Detail != null)
         {
@@ -202,7 +202,7 @@ internal sealed class UserRoleChange
     /// <summary>The roles a refusal is about (<c>role-not-held</c>: the roles the caller does not hold).</summary>
     public IReadOnlyList<string> RefusedRoleNames { get; set; } = [];
 
-    /// <summary>AB#10505: why the sole-administrator exception did not apply to a refused self-grant.</summary>
+    /// <summary>Why the sole-administrator exception did not apply to a refused self-grant.</summary>
     public string? RefusalDetail { get; set; }
 
     public IReadOnlyDictionary<string, string>? ToAuditDetails()

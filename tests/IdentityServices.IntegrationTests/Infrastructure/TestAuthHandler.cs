@@ -58,7 +58,7 @@ public class TestAuthHandler : AuthenticationHandler<TestAuthHandlerOptions>
     // never reaches the gate. Off by default: existing tests keep their behaviour.
     public const string RealBearerPrincipalHeader = "X-Test-RealBearerPrincipal";
 
-    // AB#10505: the value becomes an "act" claim (the actor of an impersonation or token exchange token).
+    // The value becomes an "act" claim (the actor of an impersonation or token exchange token).
     public const string ActorHeader = "X-Test-Actor";
 
     public TestAuthHandler(

@@ -31,7 +31,7 @@ public static class RoleChangeReasons
 }
 
 /// <summary>
-///     AB#10505: why the sole-administrator exception did not apply to a self-grant. Sent as <c>detail</c> next to the
+///     Why the sole-administrator exception did not apply to a self-grant. Sent as <c>detail</c> next to the
 ///     reason <see cref="RoleChangeReasons.SelfGrant" /> (REST problem extension, method failure parameter, audit record).
 /// </summary>
 public static class SoleAdministratorDetails
@@ -71,7 +71,7 @@ public sealed record RoleChangeCaller(string? Subject, string? ClientId, IReadOn
     public string? SelfClientId => Subject == null && !string.IsNullOrEmpty(ClientId) ? ClientId : null;
 
     /// <summary>
-    ///     AB#10505: <c>true</c> only when the caller's token is known to carry no <c>act</c> claim (no impersonation, token
+    ///     <c>true</c> only when the caller's token is known to carry no <c>act</c> claim (no impersonation, token
     ///     exchange or agent exchange). <c>false</c> when it carries one and when it is not known (a method call without a
     ///     forwarded token): the sole-administrator exception then never applies (fail closed).
     /// </summary>
@@ -163,7 +163,7 @@ public sealed record RoleChangeDecision(string? Reason, IReadOnlyList<string> Ro
     public IReadOnlyList<string> AppRolesNotHeld { get; init; } = [];
 
     /// <summary>
-    ///     AB#10505: for a <see cref="RoleChangeReasons.SelfGrant" /> refusal, why the sole-administrator exception did not
+    ///     For a <see cref="RoleChangeReasons.SelfGrant" /> refusal, why the sole-administrator exception did not
     ///     apply (<see cref="SoleAdministratorDetails" />); <c>null</c> otherwise.
     /// </summary>
     public string? Detail { get; init; }
@@ -270,7 +270,7 @@ internal sealed class RoleChangeGuard(
     private const int MaxGroupDepth = 10;
 
     /// <summary>
-    ///     AB#10505: how long after a reduction of the user administrator set the sole-administrator exception stays closed
+    ///     How long after a reduction of the user administrator set the sole-administrator exception stays closed
     ///     for the whole tenant. A constant on purpose, no option.
     /// </summary>
     public static readonly TimeSpan SoleAdministratorWindow = TimeSpan.FromHours(24);
@@ -287,7 +287,7 @@ internal sealed class RoleChangeGuard(
         if (added.Count > 0 && request.Caller.Subject != null &&
             string.Equals(request.Caller.Subject, request.Target.RtId.ToString(), StringComparison.Ordinal))
         {
-            // AB#10505: the graph is loaded before the reduction record is read (see EvaluateSoleAdministratorAsync).
+            // The graph is loaded before the reduction record is read (see EvaluateSoleAdministratorAsync).
             var graph = await LoadGraphAsync().ConfigureAwait(false);
             var addedRoles = await RolesByNameAsync(added).ConfigureAwait(false);
             if (await EvaluateSoleAdministratorAsync(request.Caller, graph, addedRoles, added, viaMapping: false)
@@ -331,7 +331,7 @@ internal sealed class RoleChangeGuard(
     }
 
     /// <summary>
-    ///     AB#10505: the direct change (deletion, or removal of the direct <c>UserManagement</c>) applied to the role graph;
+    ///     The direct change (deletion, or removal of the direct <c>UserManagement</c>) applied to the role graph;
     ///     when the set of effective holders shrinks, the reduction is persisted before the change is written. The lock-out
     ///     itself is judged by <see cref="WouldLeaveNoAdministratorAsync" /> before this runs.
     /// </summary>
@@ -375,7 +375,7 @@ internal sealed class RoleChangeGuard(
     }
 
     /// <summary>
-    ///     AB#10505, the sole-administrator exception of a self-grant: <c>null</c> when it applies (every other rule of the
+    ///     The sole-administrator exception of a self-grant: <c>null</c> when it applies (every other rule of the
     ///     guard still runs afterwards), else the self-grant refusal with the <see cref="RoleChangeDecision.Detail" />.
     ///     Applies only when the caller is a local interactive user, the only effective holder of <c>UserManagement</c>
     ///     (counted like last-administrator: direct, groups, nested groups, mappings, shadow users; disabled and locked users
@@ -718,7 +718,7 @@ internal sealed class RoleChangeGuard(
             grantedRoles = await RolesByIdAsync(granted).ConfigureAwait(false);
             if (self)
             {
-                // AB#10505: the sole-administrator exception judges every role the change reaches, not only the new ones.
+                // The sole-administrator exception judges every role the change reaches, not only the new ones.
                 var changeRoles = await RolesByIdAsync(RolesReachedBy(graph, change)).ConfigureAwait(false);
                 var names = grantedRoles.Select(r => r.Name).OfType<string>().ToList();
                 if (await EvaluateSoleAdministratorAsync(caller, graph, changeRoles, names,
@@ -752,7 +752,7 @@ internal sealed class RoleChangeGuard(
                 return new RoleChangeDecision(RoleChangeReasons.LastAdministrator, [CommonConstants.UserManagementRole]);
             }
 
-            // AB#10505: every allowed change that shrinks the holder set is recorded before it is written, whatever path.
+            // Every allowed change that shrinks the holder set is recorded before it is written, whatever path.
             await RecordReductionAsync(caller, holdersBefore, holdersAfter, Describe(change)).ConfigureAwait(false);
         }
 
@@ -767,7 +767,7 @@ internal sealed class RoleChangeGuard(
     }
 
     /// <summary>
-    ///     AB#10505: every role id a self-grant change reaches, for the platform role rule of the exception: the joined
+    ///     Every role id a self-grant change reaches, for the platform role rule of the exception: the joined
     ///     group's effective roles (with nested groups), the new role set of a group together with its nested groups' roles,
     ///     the effective roles of an added child group.
     /// </summary>
@@ -967,8 +967,8 @@ internal sealed class RoleChangeGuard(
     /// <summary>
     ///     <c>true</c> when the target effectively holds <c>UserManagement</c> now, does not after the change and no other
     ///     user holds it. A tenant that has no holder at all is not blocked (the change creates no lockout).
-    ///     <paramref name="deleted" /> (AB#10505): the target is deleted (DELETE user, source of <c>User.Merge</c>), so it
-    ///     holds nothing afterwards - neither directly nor through a group, nested group or mapping. Before AB#10505 a user
+    ///     <paramref name="deleted" />: the target is deleted (DELETE user, source of <c>User.Merge</c>), so it
+    ///     holds nothing afterwards - neither directly nor through a group, nested group or mapping. Before this fix a user
     ///     who held <c>UserManagement</c> only through a group or mapping counted as still holding it after the deletion.
     /// </summary>
     private async Task<bool> WouldLeaveNoAdministratorAsync(RtUser target, bool directBefore, bool directAfter,

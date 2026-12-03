@@ -28,7 +28,7 @@ internal sealed class RoleGraph
     public HashSet<string> UserIds { get; internal init; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     AB#10505: ids of every cross-tenant shadow user (<c>xt_</c> user name), also one whose source chain cannot be
+    ///     Ids of every cross-tenant shadow user (<c>xt_</c> user name), also one whose source chain cannot be
     ///     resolved. Such a user is never a local user.
     /// </summary>
     public HashSet<string> ShadowUserIds { get; internal init; } = new(StringComparer.Ordinal);

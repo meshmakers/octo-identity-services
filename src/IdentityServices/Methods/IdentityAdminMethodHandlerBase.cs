@@ -46,7 +46,7 @@ internal static class IdentityMethodCallerRules
         };
 
     /// <summary>
-    ///     AB#10505: <c>true</c> only when the caller's token is known to carry no <c>act</c> claim. A REST facade principal of
+    ///     <c>true</c> only when the caller's token is known to carry no <c>act</c> claim. A REST facade principal of
     ///     this process answers from the facade's record of the HTTP principal; any other caller from the forwarded access
     ///     token (validated by the method host). Without either the answer is <c>false</c> (fail closed).
     /// </summary>
@@ -94,7 +94,7 @@ internal sealed class IdentityMethodCall(IServiceProvider services, CkMethodPrin
 
     private RoleChangeCaller? _caller;
 
-    /// <summary>The caller for the role change guard (with the actor marker of the forwarded token, AB#10505).</summary>
+    /// <summary>The caller for the role change guard (with the actor marker of the forwarded token).</summary>
     public RoleChangeCaller Caller => _caller ??= IdentityMethodCallerRules.ToRoleChangeCaller(Principal, CallerAccessToken);
 
     /// <summary>Non-secret facts of the call for the <c>Identity.Method</c> event (identifiers, role names, reason).</summary>

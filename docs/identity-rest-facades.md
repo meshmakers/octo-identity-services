@@ -25,7 +25,7 @@ call the method through `IIdentityMethodFacade` (`src/IdentityServices/Methods/I
 - **Audit.** Every REST call writes exactly one `Identity.Method` event (the handler's). A guard refusal (`METHOD_FORBIDDEN` with
   `reason` `self-grant` / `role-not-held` / `last-administrator`) is turned back into the role-change-guard answer: 403/409 problem+json via
   `RoleChangeProblems`, the WARN log and the `Identity.RoleChangeRefused` record (REST contract, kept). The failure parameter
-  `detail` of a refused sole-administrator self-grant (AB#10505) becomes the problem's `detail`. The facade marks the principal it
+  `detail` of a refused sole-administrator self-grant becomes the problem's `detail`. The facade marks the principal it
   hands to the handler with "token carries no `act`" (`RestFacadePrincipals.Mark`), because it forwards no token; see
   `docs/role-guards.md`, "Sole user administrator may self-grant".
 

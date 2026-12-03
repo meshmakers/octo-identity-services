@@ -28,7 +28,7 @@ internal sealed class RoleChangeRefusals(IIdentityAuditService auditService, ILo
         return RoleChangeProblems.ToResult(decision);
     }
 
-    /// <summary>AB#10505: <c>, detail sole-admin-window</c> when the refusal carries a detail, else empty.</summary>
+    /// <summary><c>, detail sole-admin-window</c> when the refusal carries a detail, else empty.</summary>
     internal static string DetailText(RoleChangeDecision decision) =>
         decision.Detail == null ? string.Empty : $", detail {decision.Detail}";
 }

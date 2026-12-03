@@ -99,7 +99,7 @@ public static class RuntimeEngineBuilderExtensions
         // implementation first.
         builder.Services.TryAddScoped<ISourceTenantGrantPolicy, AllowListSourceTenantGrantPolicy>();
         builder.Services.TryAddSingleton<ICrossTenantGrantPermissionStore, CrossTenantGrantPermissionStore>();
-        // AB#10505: the persisted record of reductions of the user administrator set (sole-administrator exception).
+        // The persisted record of reductions of the user administrator set (sole-administrator exception).
         builder.Services.TryAddSingleton<IdentityServerPersistence.Services.AdministratorSetReductions.IAdministratorSetReductionStore,
             IdentityServerPersistence.Services.AdministratorSetReductions.AdministratorSetReductionStore>();
         builder.Services.TryAddSingleton<ISourceUserLookupAuditSink, NoOpSourceUserLookupAuditSink>();

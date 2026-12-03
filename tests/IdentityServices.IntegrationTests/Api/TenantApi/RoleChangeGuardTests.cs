@@ -74,7 +74,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
             services.AddSingleton(events);
-            // AB#10505: the clock of the reduction record (no shift unless a test sets one)
+            // The clock of the reduction record (no shift unless a test sets one)
             services.AddSingleton<TimeProvider>(_clock);
         }));
     }
@@ -255,7 +255,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     /// <summary>
-    ///     AB#10505, pre-existing gap: a user who holds UserManagement only through a group, a nested group or a mapping
+    ///     Pre-existing gap: a user who holds UserManagement only through a group, a nested group or a mapping
     ///     counted as still holding it after being deleted, so deleting or merging away the last such holder was not refused.
     ///     The fix is in the shared guard (<c>WouldLeaveNoAdministratorAsync</c>), so the REST delete and the merge source of
     ///     <c>User.Merge</c> (UserMergeService) are both covered.
@@ -466,7 +466,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
 
     #endregion
 
-    #region Sole administrator (AB#10505)
+    #region Sole administrator
 
     public static TheoryData<string> SoleAdministratorTransports => new() { "rest", "method-forwarded-token" };
 
