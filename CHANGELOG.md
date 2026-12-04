@@ -23,7 +23,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   makes every existing tenant re-import the seed, which extends the (seed-owned) target list; the enforcement mode is
   tenant-owned and stays as the tenant set it. New tenants are still seeded in AuditOnly; the switch of 660…51 and
   660…57 to Enforce stays per tenant (AB#9311). Under Enforce only the permission `identity.administration` (role
-  `UserManagement`) reads identity entities: `TenantManagement` alone does not. The identity service (client
+  `UserManagement`; `ClientProvisioning` for the clients through 660…57) reads identity entities on GraphQL and the generic
+  MCP query tools: `TenantManagement` alone does not. The identity REST reads (`IdentityTenantAdministrationReadPolicy`,
+  `TenantManagement` or `UserManagement`) and the MCP tools built on them (`get_clients`, `get_identity_providers`, …) are
+  not narrowed by the policy. The identity service (client
   credentials with the stored secret hash, authorization code, refresh, device flow, the verified identifier lookup)
   reads without a caller context and is not affected (`IdentityPolicyEnforcePlatformPathsHttpTests`); the mesh
   adapter's caller binding opens its session without a caller context too. With engine and asset repository

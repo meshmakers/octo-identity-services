@@ -233,12 +233,17 @@ type (OAuth token payloads, OAuth authorizations, the verified phone, e-mail and
 `IdentityAdministrationPolicyTargetsSeedTests.AdministrationPolicy_CoversEveryIdentityType` fails for a new identity type
 that no target covers. `TargetCkTypeIds` is seed-owned (every tenant gets the list on the service-managed update), the
 enforcement mode is tenant-owned (a tenant keeps AuditOnly or Enforce). New tenants are still seeded in **AuditOnly**;
-the switch of 660…51 and 660…57 to Enforce is made per tenant (`DataPolicy.SetEnforcementMode-1`, AB#9311) after the
+the switch of 660…51 and 660…57 to Enforce is made per tenant (`DataPolicy.SetEnforcementMode-1`) after the
 AuditOnly `ReadViolation` inventory.
 
-**Under Enforce** a principal without `identity.administration` reads 0 rows of every identity type on GraphQL (typed and
-generic) and in the MCP read tools; **`TenantManagement` alone no longer reads identity entities**, only `UserManagement`
-does. The identity service itself is not affected: its stores (token, authorization, client, user, verified identifier)
+**Under Enforce** a principal without `identity.administration` reads 0 rows of every identity type on the data-policy
+filtered paths: GraphQL (typed and generic) and the generic MCP query tools (`query_entities`, `get_entity_by_id`, …);
+there **`TenantManagement` alone no longer reads identity entities**, only `UserManagement` (and `ClientProvisioning`
+for the clients, through 660…57) does. **Not narrowed by the policy:** the identity REST reads under
+`IdentityTenantAdministrationReadPolicy` (`TenantManagement` or `UserManagement`: clients, identity providers, API
+resources and scopes, e-mail domain group rules, client mirrors, the `apiSecrets` lists) and the MCP tools that call them
+(`get_clients`, `get_client`, `get_identity_providers`, `get_client_secrets`, …) read through the identity store as the
+platform, so a `TenantManagement` holder still gets those answers. The identity service itself is not affected: its stores (token, authorization, client, user, verified identifier)
 open their sessions without a caller context, so no data policy filters them
 (`IdentityPolicyEnforcePlatformPathsHttpTests`: client credentials with the stored hash and a wrong secret, authorization
 code with refresh, device flow, verified identifier lookup, each under an enforcing policy on these types). The mesh

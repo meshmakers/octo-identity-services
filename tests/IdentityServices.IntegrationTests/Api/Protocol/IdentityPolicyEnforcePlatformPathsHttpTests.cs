@@ -243,12 +243,18 @@ public class IdentityPolicyEnforcePlatformPathsHttpTests : IntegrationTestBase
             await resolver.StoreBindingAsync(new VerifiedIdentifierBinding(RtIdentifierKindEnum.EmailAddress, value,
                 user.RtId, RtTrustLevelEnum.Strong, RtIdentifierSourceEnum.Admin));
 
-            var resolution = await resolver.ResolveAsync(RtIdentifierKindEnum.EmailAddress, value,
-                RtTrustLevelEnum.Strong);
+            try
+            {
+                var resolution = await resolver.ResolveAsync(RtIdentifierKindEnum.EmailAddress, value,
+                    RtTrustLevelEnum.Strong);
 
-            resolution.Should().NotBeNull("the identity service resolves bindings without a caller context");
-            resolution!.User.RtId.Should().Be(user.RtId);
-            await resolver.RemoveBindingAsync(RtIdentifierKindEnum.EmailAddress, value);
+                resolution.Should().NotBeNull("the identity service resolves bindings without a caller context");
+                resolution!.User.RtId.Should().Be(user.RtId);
+            }
+            finally
+            {
+                await resolver.RemoveBindingAsync(RtIdentifierKindEnum.EmailAddress, value);
+            }
         }
         finally
         {
