@@ -586,11 +586,12 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 tenant = _restAuditTenants[^1];
             }
 
-            tenant.Should().NotBeNullOrEmpty();
+            tenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
+            // The REST record of a facade refusal names the roles only for role-not-held and built-in-role; the refused
+            // roles of a self-grant are in the Identity.Method record of the same call (asserted below)
             record.Should().Contain("Identity.RoleChangeRefused").And.Contain("self-grant")
                 .And.Contain($"detail {detail}").And.Contain($"caller subject {admin.RtId}")
-                .And.Contain($"target user {admin.RtId}").And.ContainEquivalentOf($"roles [{role}]")
-                .And.Contain("PUT ").And.Contain($"/roles/{role}");
+                .And.Contain($"target user {admin.RtId}").And.Contain("PUT ").And.Contain($"/roles/{role}");
             record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
         }
 
@@ -604,7 +605,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
             methodTenant = _methodAuditTenants[^1];
         }
 
-        methodTenant.Should().NotBeNullOrEmpty();
+        methodTenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
         methodRecord.Should().Contain("reason", "self-grant").And.Contain("detail", detail)
             .And.Contain("callerSubject", admin.RtId.ToString()).And.Contain("targetRtId", admin.RtId.ToString())
             .And.ContainKey("methodId");
@@ -614,7 +615,8 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
 
     /// <summary>
     ///     Audit criterion on a group path: the sole administrator joining a group that carries a platform role is refused,
-    ///     and the refusal record names the group, the role, the caller, the detail and the request.
+    ///     the REST refusal record names the group, the caller, the detail and the request, and the method record of the same
+    ///     call the group and the refused roles.
     /// </summary>
     [Fact]
     public async Task SoleAdministrator_RefusedGroupJoin_RecordsTheGroup()
@@ -640,12 +642,26 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
             tenant = _restAuditTenants[^1];
         }
 
-        tenant.Should().NotBeNullOrEmpty();
+        tenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
         record.Should().Contain("Identity.RoleChangeRefused").And.Contain("self-grant")
             .And.Contain("detail platform-role").And.Contain($"caller subject {admin.RtId}")
-            .And.Contain(group.ToString()).And.ContainEquivalentOf(platformRole)
-            .And.Contain("PUT ").And.Contain($"/groups/{group}/members/users/");
+            .And.Contain($"group {group}").And.Contain("PUT ").And.Contain($"/groups/{group}/members/users/");
         record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
+
+        // The Identity.Method record of the same call names the group and the refused roles
+        Dictionary<string, string> methodRecord;
+        string methodTenant;
+        lock (_methodAudit)
+        {
+            methodRecord = _methodAudit[^1];
+            methodTenant = _methodAuditTenants[^1];
+        }
+
+        methodTenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
+        methodRecord.Should().Contain("reason", "self-grant").And.Contain("detail", "platform-role")
+            .And.Contain("callerSubject", admin.RtId.ToString()).And.Contain("targetRtId", group.ToString());
+        methodRecord["roleNames"].Split(',').Should().ContainEquivalentOf(platformRole);
+        methodRecord.Values.Should().NotContain(v => v.Contains("eyJ", StringComparison.Ordinal));
     }
 
     [Fact]

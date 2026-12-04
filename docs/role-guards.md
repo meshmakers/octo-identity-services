@@ -145,6 +145,9 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
 - **Audit**: a grant through the exception writes `Identity.RoleSelfGrantSoleAdministrator` (tenant, caller rtId, roles, path,
   group or mapping id) and a WARN line. A refusal carries `detail` in the REST problem (the standard `detail` member), in the
   method failure parameters (next to `reason`) and in `Identity.RoleChangeRefused` / `Identity.Method`. Never a token or claim value.
+  The refused role names of a self-grant are in the `Identity.Method` record of the call (`roleNames`, with `targetRtId`, the
+  user or group); the REST record of a facade refusal names roles only for `role-not-held` and `built-in-role`, because the method
+  answer carries them only there.
 - **Last administrator, pre-existing gap fixed**: `WouldLeaveNoAdministratorAsync` counted a user who held `UserManagement` only through a
   group or mapping as still holding it after a **deletion** (`holdsAfter = directAfter || inherited`), so deleting or merging away the
   last such holder was not refused. Now a deleted target (`DirectRolesAfter == null`: `DELETE users/{u}`, merge source of `User.Merge`)
