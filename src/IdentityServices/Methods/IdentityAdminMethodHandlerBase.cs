@@ -39,8 +39,46 @@ internal static class IdentityMethodCallerRules
             principal.Roles.Contains(role, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>The caller as the role change guard and the data-permission evaluator see it.</summary>
-    public static RoleChangeCaller ToRoleChangeCaller(CkMethodPrincipal? principal) =>
-        new(principal?.SubjectId, principal?.ClientId, principal?.Roles ?? []);
+    public static RoleChangeCaller ToRoleChangeCaller(CkMethodPrincipal? principal, string? callerAccessToken = null) =>
+        new(principal?.SubjectId, principal?.ClientId, principal?.Roles ?? [])
+        {
+            HasNoActor = HasNoActor(principal, callerAccessToken)
+        };
+
+    /// <summary>
+    ///     <c>true</c> only when the caller's token is known to carry no <c>act</c> claim. A REST facade principal of
+    ///     this process answers from the facade's record of the HTTP principal; any other caller from the forwarded access
+    ///     token (validated by the method host). Without either the answer is <c>false</c> (fail closed).
+    /// </summary>
+    internal static bool HasNoActor(CkMethodPrincipal? principal, string? callerAccessToken)
+    {
+        if (principal == null)
+        {
+            return false;
+        }
+
+        if (RestFacadePrincipals.HasNoActor(principal) is { } fromFacade)
+        {
+            return fromFacade;
+        }
+
+        if (string.IsNullOrWhiteSpace(callerAccessToken))
+        {
+            return false;
+        }
+
+        try
+        {
+            var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(callerAccessToken);
+            // An encrypted token (JWE) hides its claims: whether it carries act is unknown, so fail closed.
+            return !token.IsEncrypted &&
+                   !token.TryGetPayloadValue<object>(Services.DelegationConstants.ActClaimType, out _);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>The same security context a repository session of this caller would carry.</summary>
     public static RtSecurityContext ToSecurityContext(CkMethodPrincipal principal) =>
@@ -56,8 +94,10 @@ internal sealed class IdentityMethodCall(IServiceProvider services, CkMethodPrin
     /// <summary>The validated caller.</summary>
     public CkMethodPrincipal Principal { get; } = principal;
 
-    /// <summary>The caller for the role change guard.</summary>
-    public RoleChangeCaller Caller { get; } = IdentityMethodCallerRules.ToRoleChangeCaller(principal);
+    private RoleChangeCaller? _caller;
+
+    /// <summary>The caller for the role change guard (with the actor marker of the forwarded token).</summary>
+    public RoleChangeCaller Caller => _caller ??= IdentityMethodCallerRules.ToRoleChangeCaller(Principal, CallerAccessToken);
 
     /// <summary>Non-secret facts of the call for the <c>Identity.Method</c> event (identifiers, role names, reason).</summary>
     public Dictionary<string, string> Details { get; } = new(StringComparer.Ordinal);
@@ -81,11 +121,22 @@ internal sealed class IdentityMethodCall(IServiceProvider services, CkMethodPrin
     {
         Details["reason"] = decision.Reason!;
         var parameters = new Dictionary<string, string> { ["reason"] = decision.Reason! };
+        var names = string.Join(",", decision.RoleNames);
         if (decision.Reason is RoleChangeReasons.RoleNotHeld or RoleChangeReasons.BuiltInRole)
         {
-            var names = string.Join(",", decision.RoleNames);
             parameters["roleNames"] = names;
+        }
+
+        if (decision.RoleNames.Count > 0)
+        {
+            // The audit record names the refused roles for every reason (the answer only for the two above)
             Details["roleNames"] = names;
+        }
+
+        if (decision.Detail != null)
+        {
+            parameters["detail"] = decision.Detail;
+            Details["detail"] = decision.Detail;
         }
 
         return CkMethodOutcome.Fail(new CkMethodFailure(CkMethodErrorCodes.MethodForbidden, parameters));

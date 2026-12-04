@@ -58,6 +58,9 @@ public class TestAuthHandler : AuthenticationHandler<TestAuthHandlerOptions>
     // never reaches the gate. Off by default: existing tests keep their behaviour.
     public const string RealBearerPrincipalHeader = "X-Test-RealBearerPrincipal";
 
+    // The value becomes an "act" claim (the actor of an impersonation or token exchange token).
+    public const string ActorHeader = "X-Test-Actor";
+
     public TestAuthHandler(
         IOptionsMonitor<TestAuthHandlerOptions> options,
         ILoggerFactory logger,
@@ -103,6 +106,12 @@ public class TestAuthHandler : AuthenticationHandler<TestAuthHandlerOptions>
             // A client-credentials token carries no subject — the platform recognizes service tokens
             // by the absence of "sub".
             claims.Add(new Claim("client_id", clientCredentialsClientId));
+        }
+
+        var actor = GetHeaderValue(ActorHeader, string.Empty);
+        if (!string.IsNullOrEmpty(actor))
+        {
+            claims.Add(new Claim("act", actor));
         }
 
         // Add tenant_id claim from the route tenant so TenantAuthorizationMiddleware passes.

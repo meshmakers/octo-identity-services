@@ -57,8 +57,8 @@ internal abstract class UserRoleMethodHandlerBase<TParameters>(IServiceProvider 
     {
         var change = new UserRoleChange
         {
-            Caller = new RoleChangeCaller(context.CallerPrincipal?.SubjectId, context.CallerPrincipal?.ClientId,
-                context.CallerPrincipal?.Roles ?? [])
+            Caller = IdentityMethodCallerRules.ToRoleChangeCaller(context.CallerPrincipal,
+                context.Request.CallerAccessToken)
         };
         CkMethodOutcome outcome;
         try
@@ -102,6 +102,15 @@ internal abstract class UserRoleMethodHandlerBase<TParameters>(IServiceProvider 
         {
             parameters["roleNames"] = string.Join(",", decision.RoleNames);
         }
+
+        // Why the sole-administrator exception did not apply - in the failure parameters (as the REST problem's
+        // `detail`) and in the Identity.Method audit record.
+        if (decision.Detail != null)
+        {
+            parameters["detail"] = decision.Detail;
+        }
+
+        change.RefusalDetail = decision.Detail;
 
         return CkMethodOutcome.Fail(new CkMethodFailure(CkMethodErrorCodes.MethodForbidden, parameters));
     }
@@ -193,6 +202,9 @@ internal sealed class UserRoleChange
     /// <summary>The roles a refusal is about (<c>role-not-held</c>: the roles the caller does not hold).</summary>
     public IReadOnlyList<string> RefusedRoleNames { get; set; } = [];
 
+    /// <summary>Why the sole-administrator exception did not apply to a refused self-grant.</summary>
+    public string? RefusalDetail { get; set; }
+
     public IReadOnlyDictionary<string, string>? ToAuditDetails()
     {
         if (!Loaded)
@@ -212,6 +224,11 @@ internal sealed class UserRoleChange
             if (RefusedRoleNames.Count > 0)
             {
                 details["roleNames"] = string.Join(",", RefusedRoleNames);
+            }
+
+            if (RefusalDetail != null)
+            {
+                details["detail"] = RefusalDetail;
             }
         }
 

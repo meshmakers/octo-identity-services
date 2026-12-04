@@ -74,7 +74,7 @@ public class RoleChangeGuardClientSelfTests
 
         _sut = new RoleChangeGuard(userManager, _roleManager, _groupStore, Substitute.For<IGroupRoleResolver>(),
             userStore, mappingStore, Substitute.For<ICrossTenantShadowUserChainResolver>(), _platformRoles, _clientStore,
-            NullLogger<RoleChangeGuard>.Instance);
+            Substitute.For<ISoleAdministratorRecords>(), NullLogger<RoleChangeGuard>.Instance);
     }
 
     private RtRole AddRole(string name, bool platform)
@@ -245,6 +245,20 @@ public class RoleChangeGuardClientSelfTests
 
         decision.Reason.Should().Be(RoleChangeReasons.SelfGrant);
         decision.RoleNames.Should().Equal(App, UserManagement);
+    }
+
+    /// <summary>
+    ///     T2 of the sole-administrator exception: Client.AddRole to the caller's own client names why the sole-administrator exception does not
+    ///     apply, like the group path does.
+    /// </summary>
+    [Fact]
+    public async Task ClientGrant_ToItsOwnClient_CarriesTheDetailNotLocalUser()
+    {
+        var decision = await _sut.EvaluateClientGrantAsync(ClientCaller(), _self, [App],
+            TestContext.Current.CancellationToken);
+
+        decision.Reason.Should().Be(RoleChangeReasons.SelfGrant);
+        decision.Detail.Should().Be(SoleAdministratorDetails.NotLocalUser);
     }
 
     [Fact]

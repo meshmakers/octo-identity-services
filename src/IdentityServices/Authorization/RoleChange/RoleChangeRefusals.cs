@@ -22,9 +22,13 @@ internal sealed class RoleChangeRefusals(IIdentityAuditService auditService, ILo
     {
         var callerText = caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
         var message =
-            $"Role change refused ({decision.Reason}): caller {callerText}, target {target}, roles [{string.Join(",", decision.RoleNames)}], {http.Request.Method} {http.Request.Path.Value}";
+            $"Role change refused ({decision.Reason}): caller {callerText}, target {target}, roles [{string.Join(",", decision.RoleNames)}]{DetailText(decision)}, {http.Request.Method} {http.Request.Path.Value}";
         logger.LogWarning("{Message}", message);
         await auditService.StoreFailureAsync(RoleChangeProblems.AuditEventName, message).ConfigureAwait(false);
         return RoleChangeProblems.ToResult(decision);
     }
+
+    /// <summary><c>, detail sole-admin-window</c> when the refusal carries a detail, else empty.</summary>
+    internal static string DetailText(RoleChangeDecision decision) =>
+        decision.Detail == null ? string.Empty : $", detail {decision.Detail}";
 }

@@ -38,9 +38,9 @@ The role change guards on groups, mappings and role definitions (next section) a
 
 | Rule (checked in this order, on the **difference** before/after, never on the full list) | REST | Method (`METHOD_FORBIDDEN`, parameter `reason`) |
 |---|---|---|
-| `self-grant`: caller `sub` == target rtId and a direct role is **added** (removing own roles and an unchanged list are fine) | 403 problem+json, `code` | `self-grant` |
+| `self-grant`: caller `sub` == target rtId and a direct role is **added** (removing own roles and an unchanged list are fine); exception for the sole administrator, section "Sole user administrator may self-grant" below | 403 problem+json, `code`, `detail` when the exception was checked | `self-grant` (+ `detail`) |
 | `role-not-held`: an added **built-in** role (stored `RtWellKnownName`) is not in the caller's role claims; custom roles are free; removing is never judged. A caller holding `UserManagement` is refused only for **platform** roles; **app** roles are free for it (section "App roles and platform roles" below) | 403, `code`, `roleNames` | `role-not-held` + `roleNames` (comma separated) |
-| `last-administrator`: the target effectively holds `UserManagement` now, not after the change, and **no other user** holds it (direct, through groups incl. nested, `xt_` shadow users through mappings via `IGroupRoleResolver`; **clients do not count**; a tenant with zero holders is not blocked) | 409, `code` | `last-administrator` |
+| `last-administrator`: the target effectively holds `UserManagement` now, not after the change, and **no other user** holds it (direct, through groups incl. nested, `xt_` shadow users through mappings via `IGroupRoleResolver`; **clients do not count**; a tenant with zero holders is not blocked; a **deleted** target holds nothing afterwards, also not through a group or mapping) | 409, `code` | `last-administrator` |
 
 - **Caller** = `RoleChangeCaller` (`sub`, `client_id`, `role` claims of the validated token; for methods the validated `CkMethodPrincipal`, never the informational `Caller`).
   A client-credentials caller has no `sub`: never self for a **user**, judged with the client's roles; it is self for its **own client**
@@ -115,6 +115,47 @@ and gain the app role: `self-grant` only knew user sessions. Decision by Gerald 
 - **Tests:** `Authorization/RoleChangeGuardClientSelfTests` (unit: membership by rtId and client id, group roles direct and nested, nesting, other client,
   removal, user session with the same `client_id`, direct client grant), `Api/TenantApi/AppRoleGrantTests` region "Client self-grant" (REST) and the
   client-caller cases (`AddMember_AClient…`, `SetRoles_AClient…`, `RemoveMember_AClient…`) of `Api/Methods/GroupMethodTests`.
+
+## Sole user administrator may self-grant non-platform roles
+
+The only user administrator of a tenant may give themselves **app and custom roles**, never a platform role, because a
+tenant with one administrator otherwise needs a second account to use an app blueprint. The conditions of the security
+review are the rules T1-T6. Implementation: `RoleChangeGuard.EvaluateSoleAdministratorAsync`,
+called at the two self-grant refusals (direct user roles in `EvaluateAsync(RoleChangeRequest)`, graph changes in
+`EvaluateAsync(caller, RoleGraphChange)`); when it returns `null` the change goes on
+through every other rule (grant rule, ambiguity, last-administrator), otherwise it is the `self-grant` refusal with a `Detail`.
+
+| Rule | Refusal `detail` |
+|---|---|
+| T2: local interactive user: `sub` of a local, non-`xt_` user of the tenant, no shadow-user mapping, no client caller (`SelfClientId`), not via a mapping change, and the token is **known** to carry no `act` (`RoleChangeCaller.HasNoActor`) | `not-local-user` |
+| T1: the effective `UserManagement` holder set (`RoleGraph.Holders()`: direct, groups, nested groups, mappings, `xt_` users; disabled, locked and never-logged-in users count) is exactly the caller | `other-administrator` |
+| T4/T5: no role the change reaches (added roles, the joined group with its nested children, a group's new roles, an added child group) is a platform role (`IPlatformRoleCatalog`, fail closed) or carries a platform role's name | `platform-role` |
+| T3: the newest entry of the reduction record is older than 24 h (`SoleAdministratorWindow`, time from `TimeProvider`); an unreadable record refuses | `sole-admin-window` |
+
+- **`HasNoActor`** (fail closed): REST from the `act` claim of the principal (`RoleChangeCaller.FromPrincipal`); a REST facade marks the
+  principal it hands to the method (`RestFacadePrincipals.Mark(principal, hasNoActor)`); a method call from the bus reads the forwarded
+  `CallerAccessToken` the host validated. A method call without a forwarded token is `not-local-user`.
+- **Reduction record** `Identity.AdministratorSetReduced`: a `System/TenantConfiguration` row `AdministratorSetReductions`
+  (`AdministratorSetReductionStore`, transactional, last 50 entries) plus a mirror in the tenant event log. Every change the guard
+  allows that shrinks the holder set (holders before minus after on the role graph, every path: direct RemoveRole/SetRoles, user
+  delete, merge source, group member removal, group SetRoles, group delete, child group removal, mapping update/delete) writes it
+  **before the guard returns**; a failed write refuses the change. A row that cannot be parsed refuses the exception (unreadable),
+  but never blocks a reducing change: the append replaces it with a record of the new reduction and logs a WARN. Order: the graph is loaded before the record is read, so a
+  removal and a self-grant in parallel cannot both pass (test `T6_Race_…`).
+- **Audit**: a grant through the exception writes `Identity.RoleSelfGrantSoleAdministrator` (tenant, caller rtId, roles, path,
+  group or mapping id) and a WARN line. A refusal carries `detail` in the REST problem (the standard `detail` member), in the
+  method failure parameters (next to `reason`) and in `Identity.RoleChangeRefused` / `Identity.Method`. Never a token or claim value.
+  The refused role names of a self-grant are in the `Identity.Method` record of the call (`roleNames`, with `targetRtId`, the
+  user or group); the REST record of a facade refusal names roles only for `role-not-held` and `built-in-role`, because the method
+  answer carries them only there.
+- **Last administrator, pre-existing gap fixed**: `WouldLeaveNoAdministratorAsync` counted a user who held `UserManagement` only through a
+  group or mapping as still holding it after a **deletion** (`holdsAfter = directAfter || inherited`), so deleting or merging away the
+  last such holder was not refused. Now a deleted target (`DirectRolesAfter == null`: `DELETE users/{u}`, merge source of `User.Merge`)
+  holds nothing afterwards. Rated low by the Security Office.
+- MFA evidence (`amr`) for the exception is out of scope (a follow-up).
+- **Tests:** `Authorization/RoleChangeGuardSoleAdministratorTests` (one per abuse case T1-T6, race, audit, the deletion gap),
+  `Api/TenantApi/RoleChangeGuardTests` region "Sole administrator" (REST and method path with and without forwarded token, every
+  `detail`, the 24 h window with a shifted `TimeProvider`) and `LastAdministrator_DeleteAndMergeSource_OfAHolderOnlyThrough…`.
 
 ## Role change guard on groups, mappings and role definitions
 

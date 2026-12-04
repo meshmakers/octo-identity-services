@@ -115,6 +115,8 @@ try
     // AB#7899: administrator revokes all sessions and tokens of a user / of the shadow users of a tenant.
     builder.Services.AddScoped<IUserSessionRevocationService, UserSessionRevocationService>();
     builder.Services.AddScoped<IRoleChangeGuard, RoleChangeGuard>(); // AB#7914
+    // Reduction record and audit of the sole-administrator self-grant exception.
+    builder.Services.AddScoped<ISoleAdministratorRecords, SoleAdministratorRecords>();
     // AB#8564: platform roles = the roles of the embedded System.Identity.Bootstrap seed; other built-in roles are app roles.
     builder.Services.AddSingleton<BootstrapPlatformRoleCatalog>();
     builder.Services.AddSingleton<IPlatformRoleCatalog>(sp => sp.GetRequiredService<BootstrapPlatformRoleCatalog>());

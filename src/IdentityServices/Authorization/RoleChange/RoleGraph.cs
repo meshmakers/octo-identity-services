@@ -27,6 +27,12 @@ internal sealed class RoleGraph
     /// <summary>Ids of all users.</summary>
     public HashSet<string> UserIds { get; internal init; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    ///     Ids of every cross-tenant shadow user (<c>xt_</c> user name), also one whose source chain cannot be
+    ///     resolved. Such a user is never a local user.
+    /// </summary>
+    public HashSet<string> ShadowUserIds { get; internal init; } = new(StringComparer.Ordinal);
+
     /// <summary>Cross-tenant shadow user id to the ids of the mappings that serve it.</summary>
     public Dictionary<string, HashSet<string>> ShadowUserMappings { get; internal init; } = new(StringComparer.Ordinal);
 
@@ -78,6 +84,7 @@ internal sealed class RoleGraph
                 continue;
             }
 
+            graph.ShadowUserIds.Add(id);
             var chain = await chainResolver.GetSourceChainAsync(user.UserName).ConfigureAwait(false);
             if (chain.Count == 0)
             {
@@ -112,6 +119,7 @@ internal sealed class RoleGraph
         Mappings = Mappings.ToDictionary(m => m.Key, m => new MappingNode { Roles = [.. m.Value.Roles] },
             StringComparer.Ordinal),
         UserIds = [.. UserIds],
+        ShadowUserIds = [.. ShadowUserIds],
         ShadowUserMappings = ShadowUserMappings.ToDictionary(s => s.Key, s => new HashSet<string>(s.Value),
             StringComparer.Ordinal),
         DirectHolders = [.. DirectHolders]

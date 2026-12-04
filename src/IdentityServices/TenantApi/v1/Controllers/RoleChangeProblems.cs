@@ -31,6 +31,11 @@ public static class RoleChangeProblems
             problem.Extensions["roleNames"] = decision.RoleNames;
         }
 
+        // Why the sole-administrator exception did not apply to a self-grant (other-administrator,
+        // not-local-user, platform-role, sole-admin-window) - the standard `detail` member, not an extension, so the
+        // answer never carries the key twice.
+        problem.Detail = decision.Detail;
+
         return new ObjectResult(problem)
         {
             StatusCode = status,
@@ -57,6 +62,9 @@ public static class RoleChangeProblems
         var roleNames = error.Parameters.TryGetValue("roleNames", out var names)
             ? names.Split(',', StringSplitOptions.RemoveEmptyEntries)
             : [];
-        return new RoleChangeDecision(reason, roleNames);
+        return new RoleChangeDecision(reason, roleNames)
+        {
+            Detail = error.Parameters.TryGetValue("detail", out var detail) ? detail : null
+        };
     }
 }

@@ -4,11 +4,16 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using IdentityServerPersistence.Services;
+using IdentityServerPersistence.Services.AdministratorSetReductions;
 using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.ConstructionKit.Models.System.Generated.System.v2;
 using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Methods;
@@ -42,6 +47,15 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private readonly List<string> _restAudit = [];
     private readonly List<Dictionary<string, string>> _methodAudit = [];
 
+    /// <summary>The tenant each record of <see cref="_restAudit" /> and <see cref="_methodAudit" /> was written to.</summary>
+    private readonly List<string> _restAuditTenants = [];
+    private readonly List<string> _methodAuditTenants = [];
+
+    /// <summary>The events of the sole-administrator exception as written to the tenant event log (audit criterion).</summary>
+    private readonly List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)>
+        _soleAdministratorEvents = [];
+    private readonly ShiftedClock _clock = new();
+
     public RoleChangeGuardTests(CustomWebApplicationFactory factory) : base(factory)
     {
         var events = Substitute.For<IEventRepository>();
@@ -52,6 +66,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 lock (_restAudit)
                 {
                     _restAudit.Add(call.ArgAt<string>(2));
+                    _restAuditTenants.Add(call.ArgAt<string>(0));
                 }
             });
         events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
@@ -59,7 +74,20 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
             .Do(call =>
             {
-                if (call.ArgAt<string?>(4) != IdentityMethodAuditWriter.Category)
+                var category = call.ArgAt<string?>(4);
+                if (category is SoleAdministratorRecords.SelfGrantEventName or SoleAdministratorRecords.ReductionEventName)
+                {
+                    lock (_soleAdministratorEvents)
+                    {
+                        _soleAdministratorEvents.Add((call.ArgAt<string>(0), category, call.ArgAt<string>(3),
+                            (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
+                            .ToDictionary(d => d.Key, d => d.Value)));
+                    }
+
+                    return;
+                }
+
+                if (category != IdentityMethodAuditWriter.Category)
                 {
                     return;
                 }
@@ -68,9 +96,15 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 {
                     _methodAudit.Add((call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
                         .ToDictionary(d => d.Key, d => d.Value));
+                    _methodAuditTenants.Add(call.ArgAt<string>(0));
                 }
             });
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services => services.AddSingleton(events)));
+        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(events);
+            // The clock of the reduction record (no shift unless a test sets one)
+            services.AddSingleton<TimeProvider>(_clock);
+        }));
     }
 
     public static TheoryData<string> Transports => new() { "rest", "method" };
@@ -79,7 +113,21 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     ///     Every test instance builds its own derived host; an undisposed host keeps its configuration file watchers
     ///     (inotify instances), and the CI agents allow only 128 of them.
     /// </summary>
-    public void Dispose() => _host.Dispose();
+    public void Dispose()
+    {
+        try
+        {
+            if (_wroteReductionRecords)
+            {
+                // The region "Sole administrator" leaves no reduction record behind in the shared system tenant.
+                EraseReductionRecordsAsync().GetAwaiter().GetResult();
+            }
+        }
+        finally
+        {
+            _host.Dispose();
+        }
+    }
 
     #region Self-grant
 
@@ -248,6 +296,52 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         (await DirectRolesAsync(admin)).Should().BeEquivalentTo(UserManagement.ToUpperInvariant());
     }
 
+    /// <summary>
+    ///     Pre-existing gap: a user who holds UserManagement only through a group, a nested group or a mapping
+    ///     counted as still holding it after being deleted, so deleting or merging away the last such holder was not refused.
+    ///     The fix is in the shared guard (<c>WouldLeaveNoAdministratorAsync</c>), so the REST delete and the merge source of
+    ///     <c>User.Merge</c> (UserMergeService) are both covered.
+    /// </summary>
+    [Theory]
+    [InlineData("group")]
+    [InlineData("nested-group")]
+    [InlineData("mapping")]
+    public async Task LastAdministrator_DeleteAndMergeSource_OfAHolderOnlyThroughAGroupNestedGroupOrMapping_AreRefused(
+        string path)
+    {
+        await ClearAdministratorsAsync();
+        RtUser admin;
+        switch (path)
+        {
+            case "group":
+                admin = await NewUserAsync();
+                await AddGroupMemberAsync(await NewGroupAsync(UserManagement), admin);
+                break;
+            case "nested-group":
+                admin = await NewUserAsync();
+                var parent = await NewGroupAsync();
+                await AddChildGroupAsync(parent, await NewGroupAsync(UserManagement));
+                await AddGroupMemberAsync(parent, admin);
+                break;
+            default:
+                admin = await NewShadowUserWithMappedUserManagementAsync();
+                break;
+        }
+
+        var keeper = await NewUserAsync();
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"users/{admin.UserName}"),
+            TestContext.Current.CancellationToken);
+        var merge = await client.PostAsJsonAsync(TenantApiUrl($"users/{keeper.UserName}/merge"),
+            new { sourceUserName = admin.UserName }, TestContext.Current.CancellationToken);
+
+        await AssertProblemAsync(delete, HttpStatusCode.Conflict, "last-administrator");
+        await AssertProblemAsync(merge, HttpStatusCode.Conflict, "last-administrator");
+        (await FindUserAsync(admin.UserName!)).Should().NotBeNull();
+    }
+
     [Fact]
     public async Task LastAdministrator_Rest_DeleteAndMerge_OfAUserWhoIsNotTheLastHolder_Succeed()
     {
@@ -414,6 +508,382 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
 
     #endregion
 
+    #region Sole administrator
+
+    public static TheoryData<string> SoleAdministratorTransports => new() { "rest", "method-forwarded-token" };
+
+    /// <summary>
+    ///     The exception on every transport: the only effective UserManagement holder, a local user whose token carries no
+    ///     <c>act</c>, grants themselves a custom (non-platform) role. REST knows the token from the request; the method
+    ///     path from the token the host forwards (and checked before the handler runs).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SoleAdministratorTransports))]
+    public async Task SoleAdministrator_SelfGrantOfANonPlatformRole_IsAllowed(string transport)
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+
+        var result = await SelfGrantAsync(transport, caller, admin, role);
+
+        result.Should().Be(Accepted);
+        (await DirectRolesAsync(admin)).Should().Contain(role.ToUpperInvariant());
+    }
+
+    /// <summary>The refusals of the exception carry their detail on REST (problem member) and on the method path (parameter).</summary>
+    [Theory]
+    [InlineData("rest", "other-administrator")]
+    [InlineData("method-forwarded-token", "other-administrator")]
+    [InlineData("rest", "platform-role")]
+    [InlineData("method-forwarded-token", "platform-role")]
+    [InlineData("rest", "sole-admin-window")]
+    [InlineData("method-forwarded-token", "sole-admin-window")]
+    [InlineData("rest-act", "not-local-user")]
+    [InlineData("method-forwarded-token-act", "not-local-user")]
+    [InlineData("method-no-token", "not-local-user")]
+    public async Task SoleAdministrator_Refusals_CarryTheirDetail_OnEveryTransport(string transport, string detail)
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        switch (detail)
+        {
+            case "other-administrator":
+                await NewUserAsync(UserManagement);
+                break;
+            case "platform-role":
+                role = await NewRoleAsync(builtIn: true);
+                break;
+            case "sole-admin-window":
+                // a second administrator removed through the guard starts the tenant-wide 24 h window
+                var other = await NewUserAsync(UserManagement);
+                (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+                break;
+        }
+
+        int RestCount() { lock (_restAudit) { return _restAudit.Count; } }
+        int MethodCount() { lock (_methodAudit) { return _methodAudit.Count; } }
+        var restBefore = RestCount();
+        var methodBefore = MethodCount();
+
+        var (ok, reason, actual) = await SelfGrantWithDetailAsync(transport, caller, admin, role);
+
+        ok.Should().BeFalse();
+        reason.Should().Be("self-grant");
+        actual.Should().Be(detail);
+        (await DirectRolesAsync(admin)).Should().NotContain(role.ToUpperInvariant());
+
+        // Audit criterion: the refusal record names the detail, never a token
+        if (transport.StartsWith("rest", StringComparison.Ordinal))
+        {
+            RestCount().Should().Be(restBefore + 1);
+            string record;
+            lock (_restAudit)
+            {
+                record = _restAudit[^1];
+            }
+
+            string tenant;
+            lock (_restAudit)
+            {
+                tenant = _restAuditTenants[^1];
+            }
+
+            tenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
+            // The REST record of a facade refusal names the roles only for role-not-held and built-in-role; the refused
+            // roles of a self-grant are in the Identity.Method record of the same call (asserted below)
+            record.Should().Contain("Identity.RoleChangeRefused").And.Contain("self-grant")
+                .And.Contain($"detail {detail}").And.Contain($"caller subject {admin.RtId}")
+                .And.Contain($"target user {admin.RtId}").And.Contain("PUT ").And.Contain($"/roles/{role}");
+            record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
+        }
+
+        // The method record: every transport writes it (the REST facade calls the same handler)
+        MethodCount().Should().BeGreaterThan(methodBefore);
+        Dictionary<string, string> methodRecord;
+        string methodTenant;
+        lock (_methodAudit)
+        {
+            methodRecord = _methodAudit[^1];
+            methodTenant = _methodAuditTenants[^1];
+        }
+
+        methodTenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
+        methodRecord.Should().Contain("reason", "self-grant").And.Contain("detail", detail)
+            .And.Contain("callerSubject", admin.RtId.ToString()).And.Contain("targetRtId", admin.RtId.ToString())
+            .And.ContainKey("methodId");
+        methodRecord["roleNames"].Should().BeEquivalentTo(role);
+        methodRecord.Values.Should().NotContain(v => v.Contains("eyJ", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Audit criterion on a group path: the sole administrator joining a group that carries a platform role is refused,
+    ///     the REST refusal record names the group, the caller, the detail and the request, and the method record of the same
+    ///     call the group and the refused roles.
+    /// </summary>
+    [Fact]
+    public async Task SoleAdministrator_RefusedGroupJoin_RecordsTheGroup()
+    {
+        var (admin, caller, _) = await SoleAdministratorAsync();
+        var platformRole = await NewRoleAsync(builtIn: true);
+        var group = await NewGroupAsync(platformRole);
+        int RestCount() { lock (_restAudit) { return _restAudit.Count; } }
+        var before = RestCount();
+
+        using var client = RestClient(caller);
+        var response = await client.PutAsync(TenantApiUrl($"groups/{group}/members/users/{admin.RtId}"), null,
+            TestContext.Current.CancellationToken);
+
+        var problem = await AssertProblemAsync(response, HttpStatusCode.Forbidden, "self-grant");
+        problem.GetProperty("detail").GetString().Should().Be("platform-role");
+        RestCount().Should().Be(before + 1);
+        string record;
+        string tenant;
+        lock (_restAudit)
+        {
+            record = _restAudit[^1];
+            tenant = _restAuditTenants[^1];
+        }
+
+        tenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
+        record.Should().Contain("Identity.RoleChangeRefused").And.Contain("self-grant")
+            .And.Contain("detail platform-role").And.Contain($"caller subject {admin.RtId}")
+            .And.Contain($"group {group}").And.Contain("PUT ").And.Contain($"/groups/{group}/members/users/");
+        record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
+
+        // The Identity.Method record of the same call names the group and the refused roles
+        Dictionary<string, string> methodRecord;
+        string methodTenant;
+        lock (_methodAudit)
+        {
+            methodRecord = _methodAudit[^1];
+            methodTenant = _methodAuditTenants[^1];
+        }
+
+        methodTenant.Should().BeEquivalentTo(NormalizedSystemTenantId);
+        methodRecord.Should().Contain("reason", "self-grant").And.Contain("detail", "platform-role")
+            .And.Contain("callerSubject", admin.RtId.ToString()).And.Contain("targetRtId", group.ToString());
+        methodRecord["roleNames"].Split(',').Should().ContainEquivalentOf(platformRole);
+        methodRecord.Values.Should().NotContain(v => v.Contains("eyJ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SoleAdministrator_Window_EndsAfter24Hours()
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        var other = await NewUserAsync(UserManagement);
+        (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+
+        _clock.Shift += TimeSpan.FromHours(23);
+        (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
+        _clock.Shift += TimeSpan.FromHours(2);
+        (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+    }
+
+    /// <summary>
+    ///     Audit criterion: a real grant through the exception writes <c>Identity.RoleSelfGrantSoleAdministrator</c> and a real
+    ///     reduction writes <c>Identity.AdministratorSetReduced</c> into the tenant event log, each with tenant, caller,
+    ///     roles or removed holders and path, and without a token.
+    /// </summary>
+    [Fact]
+    public async Task SoleAdministrator_GrantAndReduction_WriteTheirEvents_WithTheFacts_AndNoToken()
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        lock (_soleAdministratorEvents)
+        {
+            _soleAdministratorEvents.Clear();
+        }
+
+        (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+        var other = await NewUserAsync(UserManagement);
+        (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+
+        List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)> written;
+        lock (_soleAdministratorEvents)
+        {
+            written = [.. _soleAdministratorEvents];
+        }
+
+        var grant = written.Should().ContainSingle(e => e.EventName == SoleAdministratorRecords.SelfGrantEventName)
+            .Subject;
+        grant.TenantId.Should().NotBeNullOrEmpty();
+        grant.Details.Should().Contain("tenantId", grant.TenantId)
+            .And.Contain("callerRtId", admin.RtId.ToString())
+            .And.Contain("path", "direct")
+            .And.NotContainKey("targetId");
+        grant.Details["roles"].Should().BeEquivalentTo(role);
+        grant.Message.Should().Contain(admin.RtId.ToString()).And.ContainEquivalentOf(role);
+
+        var reduction = written.Should().ContainSingle(e => e.EventName == SoleAdministratorRecords.ReductionEventName)
+            .Subject;
+        reduction.TenantId.Should().Be(grant.TenantId);
+        reduction.Details.Should().Contain("tenantId", grant.TenantId)
+            .And.Contain("caller", $"subject {admin.RtId}")
+            .And.Contain("removedHolders", other.RtId.ToString())
+            .And.ContainKey("path");
+
+        foreach (var text in written.SelectMany(e => e.Details.Values.Append(e.Message)))
+        {
+            text.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("test-token").And.NotContain("eyj");
+        }
+    }
+
+    /// <summary>
+    ///     A reduction record that cannot be parsed (e.g. written through the generic runtime API) refuses the exception
+    ///     (fail closed) and never blocks a change that reduces the administrator set: that change replaces the row, and the
+    ///     window then runs from the new reduction.
+    /// </summary>
+    [Fact]
+    public async Task SoleAdministrator_BrokenReductionRecord_RefusesTheException_AndNeverBlocksAReduction()
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        await WriteReductionRecordAsync("{not json");
+
+        (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
+
+        var other = await NewUserAsync(UserManagement);
+        (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+
+        _clock.Shift += TimeSpan.FromHours(23);
+        (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
+        _clock.Shift += TimeSpan.FromHours(2);
+        (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+    }
+
+    private bool _wroteReductionRecords;
+
+    /// <summary>
+    ///     Erases every reduction record row of the system tenant, so a test of the region starts without one and leaves
+    ///     none for later tests (also not a row written with the shifted clock or a broken one).
+    /// </summary>
+    private async Task EraseReductionRecordsAsync()
+    {
+        using var scope = CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ISystemContext>().GetSystemTenantRepositoryAsAdmin();
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var rows = await repository.GetRtEntitiesByTypeAsync<RtTenantConfiguration>(session,
+            RtEntityQueryOptions.Create().FieldEquals(nameof(RtTenantConfiguration.RtWellKnownName),
+                AdministratorSetReductionStore.ConfigurationKey));
+        foreach (var row in rows.Items)
+        {
+            await repository.DeleteOneRtEntityByRtIdAsync<RtTenantConfiguration>(session, row.RtId,
+                Meshmakers.Octo.Runtime.Contracts.Repositories.DeleteOptions.Erase);
+        }
+
+        await session.CommitTransactionAsync();
+    }
+
+    /// <summary>Overwrites the value of the tenant's reduction record row, as a generic runtime write could.</summary>
+    private async Task WriteReductionRecordAsync(string value)
+    {
+        using var scope = CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ISystemContext>().GetSystemTenantRepositoryAsAdmin();
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var rows = await repository.GetRtEntitiesByTypeAsync<RtTenantConfiguration>(session,
+            RtEntityQueryOptions.Create().FieldEquals(nameof(RtTenantConfiguration.RtWellKnownName),
+                AdministratorSetReductionStore.ConfigurationKey));
+        var row = rows.Items.OrderBy(r => r.RtId).FirstOrDefault();
+        if (row == null)
+        {
+            await repository.InsertOneRtEntityAsync(session, new RtTenantConfiguration
+            {
+                RtId = AdministratorSetReductionStore.RowRtId,
+                RtWellKnownName = AdministratorSetReductionStore.ConfigurationKey,
+                ConfigurationValue = value
+            });
+        }
+        else
+        {
+            row.ConfigurationValue = value;
+            await repository.ReplaceOneRtEntityByIdAsync(session, row.RtId, row);
+        }
+
+        await session.CommitTransactionAsync();
+    }
+
+    /// <summary>
+    ///     A tenant whose only UserManagement holder is a fresh local user; the clock moves past every reduction record an
+    ///     earlier test wrote (each test of this region moves it two days further).
+    /// </summary>
+    private async Task<(RtUser Admin, Caller Caller, string Role)> SoleAdministratorAsync()
+    {
+        _clock.Shift = TimeSpan.FromDays(2 * Interlocked.Increment(ref _soleAdministratorEpoch));
+        _wroteReductionRecords = true;
+        await EraseReductionRecordsAsync();
+        await ClearAdministratorsAsync();
+        var admin = await NewUserAsync(UserManagement);
+        var role = await NewRoleAsync();
+        return (admin, new Caller(admin.RtId.ToString(), null, [UserManagement]), role);
+    }
+
+    private static int _soleAdministratorEpoch;
+
+    private async Task<Result> SelfGrantAsync(string transport, Caller caller, RtUser admin, string role)
+    {
+        var (ok, reason, _) = await SelfGrantWithDetailAsync(transport, caller, admin, role);
+        return ok ? Accepted : Refused(reason!);
+    }
+
+    private async Task<(bool Ok, string? Reason, string? Detail)> SelfGrantWithDetailAsync(string transport,
+        Caller caller, RtUser admin, string role)
+    {
+        if (transport.StartsWith("rest", StringComparison.Ordinal))
+        {
+            using var client = RestClient(caller, transport == "rest-act" ? "impersonator" : null);
+            var response = await client.PutAsync(TenantApiUrl($"users/{admin.UserName}/roles/{role}"), null,
+                TestContext.Current.CancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return (true, null, null);
+            }
+
+            var json = await AssertProblemAsync(response, HttpStatusCode.Forbidden, "self-grant");
+            return (false, json.GetProperty("code").GetString(),
+                json.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        var token = transport switch
+        {
+            "method-forwarded-token" => UnsignedToken(caller.Subject!, actor: null),
+            "method-forwarded-token-act" => UnsignedToken(caller.Subject!, actor: "impersonator"),
+            _ => null
+        };
+        var outcome = await InvokeOutcomeAsync<UserAddRoleHandler, UserAddRoleParameters>(caller, admin,
+            new UserAddRoleParameters { RoleName = role }, SystemIdentityCkIds.UserAddRoleMethodId, token);
+        if (outcome.IsSuccess)
+        {
+            return (true, null, null);
+        }
+
+        outcome.Failure!.Code.Should().Be("METHOD_FORBIDDEN");
+        return (false, outcome.Failure.Parameters!["reason"], outcome.Failure.Parameters.GetValueOrDefault("detail"));
+    }
+
+    /// <summary>
+    ///     The payload of a forwarded access token. The handler reads only whether it carries <c>act</c>; the method host
+    ///     checks the token before (see <c>AForgedCaller_WithoutAValidToken_IsRejectedByTheHost</c> in UserRoleMethodTests).
+    /// </summary>
+    private static string UnsignedToken(string subject, string? actor)
+    {
+        static string Encode(object value) =>
+            Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(value)).TrimEnd('=').Replace('+', '-')
+                .Replace('/', '_');
+
+        object payload = actor == null
+            ? new { sub = subject }
+            : new { sub = subject, act = new { sub = actor } };
+        return $"{Encode(new { alg = "none", typ = "JWT" })}.{Encode(payload)}.";
+    }
+
+    /// <summary>The system clock moved by <see cref="Shift" />.</summary>
+    private sealed class ShiftedClock : TimeProvider
+    {
+        public TimeSpan Shift { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Shift;
+    }
+
+    #endregion
+
     #region Helpers
 
     private static readonly Result Accepted = new(true, null, []);
@@ -506,24 +976,10 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     private async Task<Result> InvokeAsync<THandler, TParameters>(Caller caller, RtUser target, TParameters parameters,
-        string methodId) where THandler : ICkMethodHandler<TParameters> where TParameters : class
+        string methodId, string? forwardedToken = null) where THandler : ICkMethodHandler<TParameters>
+        where TParameters : class
     {
-        using var scope = _host.Services.CreateScope();
-        var handler = ActivatorUtilities.CreateInstance<THandler>(scope.ServiceProvider);
-        var request = new CkMethodRequest(NormalizedSystemTenantId)
-        {
-            InvocationId = Guid.NewGuid(),
-            MethodId = methodId,
-            CkTypeId = "System.Identity/User",
-            TargetRtId = target.RtId.ToString(),
-            DeadlineUtc = Infrastructure.TestHostMethodDeadlineFloor.DeadlineFromNow(),
-            ParametersJson = "{}"
-        };
-        var outcome = await handler.HandleAsync(new CkMethodContext<TParameters>(request, parameters)
-        {
-            CallerPrincipal = new CkMethodPrincipal(caller.Subject, caller.Roles, ["octo_api"], caller.ClientId)
-        }, TestContext.Current.CancellationToken);
-
+        var outcome = await InvokeOutcomeAsync<THandler, TParameters>(caller, target, parameters, methodId, forwardedToken);
         if (outcome.IsSuccess)
         {
             return Accepted;
@@ -541,9 +997,40 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         return new Result(false, reason, names);
     }
 
-    private HttpClient RestClient(Caller caller)
+    /// <summary>
+    ///     Runs the handler as the method host does after it validated the forwarded token: the principal of the token and
+    ///     the token itself (<paramref name="forwardedToken" />, <c>null</c> = a call that forwards none).
+    /// </summary>
+    private async Task<CkMethodOutcome> InvokeOutcomeAsync<THandler, TParameters>(Caller caller, RtUser target,
+        TParameters parameters, string methodId, string? forwardedToken)
+        where THandler : ICkMethodHandler<TParameters> where TParameters : class
+    {
+        using var scope = _host.Services.CreateScope();
+        var handler = ActivatorUtilities.CreateInstance<THandler>(scope.ServiceProvider);
+        var request = new CkMethodRequest(NormalizedSystemTenantId)
+        {
+            InvocationId = Guid.NewGuid(),
+            MethodId = methodId,
+            CkTypeId = "System.Identity/User",
+            TargetRtId = target.RtId.ToString(),
+            DeadlineUtc = Infrastructure.TestHostMethodDeadlineFloor.DeadlineFromNow(),
+            CallerAccessToken = forwardedToken,
+            ParametersJson = "{}"
+        };
+        return await handler.HandleAsync(new CkMethodContext<TParameters>(request, parameters)
+        {
+            CallerPrincipal = new CkMethodPrincipal(caller.Subject, caller.Roles, ["octo_api"], caller.ClientId)
+        }, TestContext.Current.CancellationToken);
+    }
+
+    private HttpClient RestClient(Caller caller, string? actor = null)
     {
         var client = _host.CreateClient();
+        if (actor != null)
+        {
+            client.DefaultRequestHeaders.Add(TestAuthHandler.ActorHeader, actor);
+        }
+
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         client.DefaultRequestHeaders.Add(TestAuthHandler.UserIdHeader, caller.Subject ?? "service");
         client.DefaultRequestHeaders.Add(TestAuthHandler.UserNameHeader, "caller");
@@ -736,14 +1223,14 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     /// <summary>A cross-tenant shadow user (xt_) of this tenant whose mapping carries the UserManagement role id.</summary>
-    private async Task NewShadowUserWithMappedUserManagementAsync()
+    private async Task<RtUser> NewShadowUserWithMappedUserManagementAsync()
     {
         var roleId = (await EnsureUserManagementAsync()).RtId.ToString();
         var sourceUser = NewName("home");
         var shadowName = CrossTenantShadowUserName.Build(NormalizedSystemTenantId, sourceUser);
         using var scope = CreateScope();
-        (await scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>()
-            .CreateAsync(new RtUserBuilder().WithUserName(shadowName).WithEmail($"{shadowName}@example.com").Build()))
+        var shadow = new RtUserBuilder().WithUserName(shadowName).WithEmail($"{shadowName}@example.com").Build();
+        (await scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>().CreateAsync(shadow))
             .Succeeded.Should().BeTrue();
         await scope.ServiceProvider.GetRequiredService<IExternalTenantUserMappingStore>().StoreAsync(
             new RtExternalTenantUserMapping
@@ -754,6 +1241,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 SourceUserName = sourceUser,
                 MappedRoleIds = new AttributeStringValueList([roleId])
             });
+        return shadow;
     }
 
     #endregion

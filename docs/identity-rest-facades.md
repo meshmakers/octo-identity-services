@@ -24,7 +24,10 @@ call the method through `IIdentityMethodFacade` (`src/IdentityServices/Methods/I
   requires scope `octo_api` and role `UserManagement`, which is what the handlers check again; no token reaches the facade without it.
 - **Audit.** Every REST call writes exactly one `Identity.Method` event (the handler's). A guard refusal (`METHOD_FORBIDDEN` with
   `reason` `self-grant` / `role-not-held` / `last-administrator`) is turned back into the role-change-guard answer: 403/409 problem+json via
-  `RoleChangeProblems`, the WARN log and the `Identity.RoleChangeRefused` record (REST contract, kept).
+  `RoleChangeProblems`, the WARN log and the `Identity.RoleChangeRefused` record (REST contract, kept). The failure parameter
+  `detail` of a refused sole-administrator self-grant becomes the problem's `detail`. The facade marks the principal it
+  hands to the handler with "token carries no `act`" (`RestFacadePrincipals.Mark`), because it forwards no token; see
+  `docs/role-guards.md`, "Sole user administrator may self-grant".
 
 Parity table (REST before -> facade; the method wins unless the REST contract would change):
 
