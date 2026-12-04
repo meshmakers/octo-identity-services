@@ -17,7 +17,7 @@ namespace IdentityServices.UnitTests.Authorization;
 ///     The sole user administrator of a tenant may grant themselves app and custom roles (never a platform role)
 ///     when nobody else holds <c>UserManagement</c> and the holder set was not reduced in the last 24 h (T1-T6 of the work
 ///     item). One test per abuse case of the invariant comment; the REST and method transports are covered end to end by
-///     the integration tests <c>SoleAdministratorSelfGrantTests</c>.
+///     the integration tests in region "Sole administrator" of <c>RoleChangeGuardTests</c>.
 /// </summary>
 public class RoleChangeGuardSoleAdministratorTests
 {
@@ -284,15 +284,25 @@ public class RoleChangeGuardSoleAdministratorTests
     public async Task T1_DisabledLockedOrNeverLoggedInSecondHolder_StillCounts(string state)
     {
         // The holder count includes every user id: the account state is not read, so it cannot open the exception.
+        // A user has no separate "disabled" flag: an administrator disables an account with a lockout without end, a
+        // sign-in lock is a temporary lockout after failed attempts, and a user who never signed in has an unconfirmed
+        // e-mail address, no password and no failed attempts.
         switch (state)
         {
             case "locked":
-                _bob.LockoutEnd = DateTimeOffset.MaxValue;
                 _bob.LockoutEnabled = true;
+                _bob.AccessFailedCount = 5;
+                _bob.LockoutEnd = DateTimeOffset.UtcNow.AddMinutes(15);
                 break;
             case "disabled":
                 _bob.LockoutEnabled = true;
                 _bob.LockoutEnd = DateTimeOffset.MaxValue;
+                break;
+            case "never-logged-in":
+                _bob.EmailConfirmed = false;
+                _bob.PasswordHash = null;
+                _bob.AccessFailedCount = 0;
+                _bob.LockoutEnd = null;
                 break;
         }
 

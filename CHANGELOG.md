@@ -5,7 +5,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
-- AB#10505 Fix (security): the only user administrator of a tenant may grant themselves app and custom roles (never a
+- Fix (security): the only user administrator of a tenant may grant themselves app and custom roles (never a
   platform role or a role named like one), directly or through a group, while they are the only effective holder of
   `UserManagement`, sign in as a local user (no `act`, no client, no `xt_`) and no administrator was removed in the last
   24 h. Every change that shrinks the set of user administrators now writes `Identity.AdministratorSetReduced` (tenant

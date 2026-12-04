@@ -107,7 +107,16 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     ///     Every test instance builds its own derived host; an undisposed host keeps its configuration file watchers
     ///     (inotify instances), and the CI agents allow only 128 of them.
     /// </summary>
-    public void Dispose() => _host.Dispose();
+    public void Dispose()
+    {
+        if (_wroteReductionRecords)
+        {
+            // The region "Sole administrator" leaves no reduction record behind in the shared system tenant.
+            EraseReductionRecordsAsync().GetAwaiter().GetResult();
+        }
+
+        _host.Dispose();
+    }
 
     #region Self-grant
 
@@ -664,6 +673,30 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     /// <summary>Overwrites the value of the tenant's reduction record row, as a generic runtime write could.</summary>
+    private bool _wroteReductionRecords;
+
+    /// <summary>
+    ///     Erases every reduction record row of the system tenant, so a test of the region starts without one and leaves
+    ///     none for later tests (also not a row written with the shifted clock or a broken one).
+    /// </summary>
+    private async Task EraseReductionRecordsAsync()
+    {
+        using var scope = CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ISystemContext>().GetSystemTenantRepositoryAsAdmin();
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var rows = await repository.GetRtEntitiesByTypeAsync<RtTenantConfiguration>(session,
+            RtEntityQueryOptions.Create().FieldEquals(nameof(RtTenantConfiguration.RtWellKnownName),
+                AdministratorSetReductionStore.ConfigurationKey));
+        foreach (var row in rows.Items)
+        {
+            await repository.DeleteOneRtEntityByRtIdAsync<RtTenantConfiguration>(session, row.RtId,
+                Meshmakers.Octo.Runtime.Contracts.Repositories.DeleteOptions.Erase);
+        }
+
+        await session.CommitTransactionAsync();
+    }
+
     private async Task WriteReductionRecordAsync(string value)
     {
         using var scope = CreateScope();
@@ -699,6 +732,8 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private async Task<(RtUser Admin, Caller Caller, string Role)> SoleAdministratorAsync()
     {
         _clock.Shift = TimeSpan.FromDays(2 * Interlocked.Increment(ref _soleAdministratorEpoch));
+        _wroteReductionRecords = true;
+        await EraseReductionRecordsAsync();
         await ClearAdministratorsAsync();
         var admin = await NewUserAsync(UserManagement);
         var role = await NewRoleAsync();
