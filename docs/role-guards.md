@@ -118,9 +118,9 @@ and gain the app role: `self-grant` only knew user sessions. Decision by Gerald 
 
 ## Sole user administrator may self-grant non-platform roles
 
-Decision by Gerald (2026-12-03, option B): the only user administrator of a tenant may give themselves **app and custom roles**,
-never a platform role, because a tenant with one administrator otherwise needs a second account to use an app blueprint. Tyr's
-conditions (Security Office review) are the rules T1-T6. Implementation: `RoleChangeGuard.EvaluateSoleAdministratorAsync`,
+The only user administrator of a tenant may give themselves **app and custom roles**, never a platform role, because a
+tenant with one administrator otherwise needs a second account to use an app blueprint. The conditions of the security
+review are the rules T1-T6. Implementation: `RoleChangeGuard.EvaluateSoleAdministratorAsync`,
 called at the two self-grant refusals (direct user roles in `EvaluateAsync(RoleChangeRequest)`, graph changes in
 `EvaluateAsync(caller, RoleGraphChange)`); when it returns `null` the change goes on
 through every other rule (grant rule, ambiguity, last-administrator), otherwise it is the `self-grant` refusal with a `Detail`.

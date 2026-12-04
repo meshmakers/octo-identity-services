@@ -69,8 +69,10 @@ internal static class IdentityMethodCallerRules
 
         try
         {
-            return !new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(callerAccessToken)
-                .TryGetPayloadValue<object>(Services.DelegationConstants.ActClaimType, out _);
+            var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(callerAccessToken);
+            // An encrypted token (JWE) hides its claims: whether it carries act is unknown, so fail closed.
+            return !token.IsEncrypted &&
+                   !token.TryGetPayloadValue<object>(Services.DelegationConstants.ActClaimType, out _);
         }
         catch (ArgumentException)
         {
@@ -119,10 +121,15 @@ internal sealed class IdentityMethodCall(IServiceProvider services, CkMethodPrin
     {
         Details["reason"] = decision.Reason!;
         var parameters = new Dictionary<string, string> { ["reason"] = decision.Reason! };
+        var names = string.Join(",", decision.RoleNames);
         if (decision.Reason is RoleChangeReasons.RoleNotHeld or RoleChangeReasons.BuiltInRole)
         {
-            var names = string.Join(",", decision.RoleNames);
             parameters["roleNames"] = names;
+        }
+
+        if (decision.RoleNames.Count > 0)
+        {
+            // The audit record names the refused roles for every reason (the answer only for the two above)
             Details["roleNames"] = names;
         }
 

@@ -47,6 +47,10 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private readonly List<string> _restAudit = [];
     private readonly List<Dictionary<string, string>> _methodAudit = [];
 
+    /// <summary>The tenant each record of <see cref="_restAudit" /> and <see cref="_methodAudit" /> was written to.</summary>
+    private readonly List<string> _restAuditTenants = [];
+    private readonly List<string> _methodAuditTenants = [];
+
     /// <summary>The events of the sole-administrator exception as written to the tenant event log (audit criterion).</summary>
     private readonly List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)>
         _soleAdministratorEvents = [];
@@ -62,6 +66,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 lock (_restAudit)
                 {
                     _restAudit.Add(call.ArgAt<string>(2));
+                    _restAuditTenants.Add(call.ArgAt<string>(0));
                 }
             });
         events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
@@ -91,6 +96,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 {
                     _methodAudit.Add((call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
                         .ToDictionary(d => d.Key, d => d.Value));
+                    _methodAuditTenants.Add(call.ArgAt<string>(0));
                 }
             });
         _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
@@ -109,13 +115,18 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     /// </summary>
     public void Dispose()
     {
-        if (_wroteReductionRecords)
+        try
         {
-            // The region "Sole administrator" leaves no reduction record behind in the shared system tenant.
-            EraseReductionRecordsAsync().GetAwaiter().GetResult();
+            if (_wroteReductionRecords)
+            {
+                // The region "Sole administrator" leaves no reduction record behind in the shared system tenant.
+                EraseReductionRecordsAsync().GetAwaiter().GetResult();
+            }
         }
-
-        _host.Dispose();
+        finally
+        {
+            _host.Dispose();
+        }
     }
 
     #region Self-grant
@@ -569,24 +580,72 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 record = _restAudit[^1];
             }
 
+            string tenant;
+            lock (_restAudit)
+            {
+                tenant = _restAuditTenants[^1];
+            }
+
+            tenant.Should().NotBeNullOrEmpty();
             record.Should().Contain("Identity.RoleChangeRefused").And.Contain("self-grant")
-                .And.Contain($"detail {detail}").And.Contain(admin.RtId.ToString());
+                .And.Contain($"detail {detail}").And.Contain($"caller subject {admin.RtId}")
+                .And.Contain($"target user {admin.RtId}").And.ContainEquivalentOf($"roles [{role}]")
+                .And.Contain("PUT ").And.Contain($"/roles/{role}");
             record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
         }
 
-        // The method record: the method transports, and the REST facade of an impersonated caller, which also writes it
-        if (transport != "rest")
+        // The method record: every transport writes it (the REST facade calls the same handler)
+        MethodCount().Should().BeGreaterThan(methodBefore);
+        Dictionary<string, string> methodRecord;
+        string methodTenant;
+        lock (_methodAudit)
         {
-            MethodCount().Should().BeGreaterThan(methodBefore);
-            Dictionary<string, string> record;
-            lock (_methodAudit)
-            {
-                record = _methodAudit[^1];
-            }
-
-            record.Should().Contain("reason", "self-grant").And.Contain("detail", detail);
-            record.Values.Should().NotContain(v => v.Contains("eyJ", StringComparison.Ordinal));
+            methodRecord = _methodAudit[^1];
+            methodTenant = _methodAuditTenants[^1];
         }
+
+        methodTenant.Should().NotBeNullOrEmpty();
+        methodRecord.Should().Contain("reason", "self-grant").And.Contain("detail", detail)
+            .And.Contain("callerSubject", admin.RtId.ToString()).And.Contain("targetRtId", admin.RtId.ToString())
+            .And.ContainKey("methodId");
+        methodRecord["roleNames"].Should().BeEquivalentTo(role);
+        methodRecord.Values.Should().NotContain(v => v.Contains("eyJ", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Audit criterion on a group path: the sole administrator joining a group that carries a platform role is refused,
+    ///     and the refusal record names the group, the role, the caller, the detail and the request.
+    /// </summary>
+    [Fact]
+    public async Task SoleAdministrator_RefusedGroupJoin_RecordsTheGroup()
+    {
+        var (admin, caller, _) = await SoleAdministratorAsync();
+        var platformRole = await NewRoleAsync(builtIn: true);
+        var group = await NewGroupAsync(platformRole);
+        int RestCount() { lock (_restAudit) { return _restAudit.Count; } }
+        var before = RestCount();
+
+        using var client = RestClient(caller);
+        var response = await client.PutAsync(TenantApiUrl($"groups/{group}/members/users/{admin.RtId}"), null,
+            TestContext.Current.CancellationToken);
+
+        var problem = await AssertProblemAsync(response, HttpStatusCode.Forbidden, "self-grant");
+        problem.GetProperty("detail").GetString().Should().Be("platform-role");
+        RestCount().Should().Be(before + 1);
+        string record;
+        string tenant;
+        lock (_restAudit)
+        {
+            record = _restAudit[^1];
+            tenant = _restAuditTenants[^1];
+        }
+
+        tenant.Should().NotBeNullOrEmpty();
+        record.Should().Contain("Identity.RoleChangeRefused").And.Contain("self-grant")
+            .And.Contain("detail platform-role").And.Contain($"caller subject {admin.RtId}")
+            .And.Contain(group.ToString()).And.ContainEquivalentOf(platformRole)
+            .And.Contain("PUT ").And.Contain($"/groups/{group}/members/users/");
+        record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
     }
 
     [Fact]
@@ -672,7 +731,6 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
     }
 
-    /// <summary>Overwrites the value of the tenant's reduction record row, as a generic runtime write could.</summary>
     private bool _wroteReductionRecords;
 
     /// <summary>
@@ -697,6 +755,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         await session.CommitTransactionAsync();
     }
 
+    /// <summary>Overwrites the value of the tenant's reduction record row, as a generic runtime write could.</summary>
     private async Task WriteReductionRecordAsync(string value)
     {
         using var scope = CreateScope();

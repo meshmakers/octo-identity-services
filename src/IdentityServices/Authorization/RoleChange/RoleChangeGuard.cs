@@ -32,7 +32,7 @@ public static class RoleChangeReasons
 
 /// <summary>
 ///     Why the sole-administrator exception did not apply to a self-grant. Sent as <c>detail</c> next to the
-///     reason <see cref="RoleChangeReasons.SelfGrant" /> (REST problem extension, method failure parameter, audit record).
+///     reason <see cref="RoleChangeReasons.SelfGrant" /> (the standard <c>detail</c> member of the REST problem, method failure parameter, audit record).
 /// </summary>
 public static class SoleAdministratorDetails
 {
