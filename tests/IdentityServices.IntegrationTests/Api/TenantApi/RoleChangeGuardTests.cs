@@ -47,7 +47,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private readonly List<string> _restAudit = [];
     private readonly List<Dictionary<string, string>> _methodAudit = [];
 
-    /// <summary>The events of the sole-administrator exception as written to the tenant event log (AB#10505 audit).</summary>
+    /// <summary>The events of the sole-administrator exception as written to the tenant event log (audit criterion).</summary>
     private readonly List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)>
         _soleAdministratorEvents = [];
     private readonly ShiftedClock _clock = new();
@@ -550,8 +550,8 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         actual.Should().Be(detail);
         (await DirectRolesAsync(admin)).Should().NotContain(role.ToUpperInvariant());
 
-        // AB#10505 audit: the refusal record names the detail, never a token
-        if (transport == "rest")
+        // Audit criterion: the refusal record names the detail, never a token
+        if (transport.StartsWith("rest", StringComparison.Ordinal))
         {
             RestCount().Should().Be(restBefore + 1);
             string record;
@@ -564,7 +564,9 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 .And.Contain($"detail {detail}").And.Contain(admin.RtId.ToString());
             record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
         }
-        else
+
+        // The method record: the method transports, and the REST facade of an impersonated caller, which also writes it
+        if (transport != "rest")
         {
             MethodCount().Should().BeGreaterThan(methodBefore);
             Dictionary<string, string> record;
@@ -592,7 +594,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     /// <summary>
-    ///     AB#10505 audit: a real grant through the exception writes <c>Identity.RoleSelfGrantSoleAdministrator</c> and a real
+    ///     Audit criterion: a real grant through the exception writes <c>Identity.RoleSelfGrantSoleAdministrator</c> and a real
     ///     reduction writes <c>Identity.AdministratorSetReduced</c> into the tenant event log, each with tenant, caller,
     ///     roles or removed holders and path, and without a token.
     /// </summary>

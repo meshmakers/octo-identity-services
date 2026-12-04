@@ -12,13 +12,13 @@ using Xunit;
 namespace IdentityServices.UnitTests.Authorization;
 
 /// <summary>
-///     AB#10505 audit criterion: the records of the sole-administrator exception carry tenant, caller, roles, path and the
+///     Audit criterion of the sole-administrator exception: the records of the sole-administrator exception carry tenant, caller, roles, path and the
 ///     group or mapping id, and never a token, claim value or other secret of the caller. The reduction record is persisted
 ///     before its mirror in the tenant event log; a failed write throws (the reducing change is refused then).
 /// </summary>
 public class SoleAdministratorRecordsTests
 {
-    private const string TenantId = "tenant-ab10505";
+    private const string TenantId = "tenant-records";
     private const string Subject = "6750a1b2c3d4e5f6a7b8c9d0";
     private const string TokenValue = "eyJhbGciOiJSUzI1NiJ9.secret-token-value.signature";
     private const string ClaimSecret = "claim-secret-value";
@@ -175,7 +175,8 @@ public class SoleAdministratorRecordsTests
         foreach (var text in texts)
         {
             text.Should().NotContain(TokenValue).And.NotContain("secret-token").And.NotContain(ClaimSecret)
-                .And.NotContain("octo-studio").And.NotContainEquivalentOf("bearer");
+                .And.NotContain("octo-studio").And.NotContainEquivalentOf("bearer")
+                .And.NotContain("UserManagement");
         }
     }
 

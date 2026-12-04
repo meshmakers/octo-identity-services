@@ -248,8 +248,8 @@ public class RoleChangeGuardClientSelfTests
     }
 
     /// <summary>
-    ///     AB#10505 T2: Client.AddRole to the caller's own client names why the sole-administrator exception does not
-    ///     apply, like the group path does (found by Ariadne on the lane stack).
+    ///     T2 of the sole-administrator exception: Client.AddRole to the caller's own client names why the sole-administrator exception does not
+    ///     apply, like the group path does.
     /// </summary>
     [Fact]
     public async Task ClientGrant_ToItsOwnClient_CarriesTheDetailNotLocalUser()
