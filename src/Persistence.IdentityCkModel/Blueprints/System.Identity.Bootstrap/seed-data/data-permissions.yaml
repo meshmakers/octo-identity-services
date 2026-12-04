@@ -44,6 +44,13 @@ entities:
           - System.Identity/PermissionRole
           - System.Identity/DataPermission
           - System.Identity/DataPolicy
+          # Blueprint 1.15.0: the three identity types that derive from System/Entity and were reachable by
+          # every caller even under Enforce - OAuth token payloads, OAuth authorizations and the verified external
+          # identifiers (phone, e-mail and Entra ID bindings of users). TargetCkTypeIds is seed-owned, so the
+          # service-managed update extends the list on every tenant; the enforcement mode stays what the tenant set.
+          - System.Identity/OAuthToken
+          - System.Identity/OAuthAuthorization
+          - System.Identity/VerifiedExternalIdentifier
       - id: System.Identity/PolicyActions
         value:
           - Read

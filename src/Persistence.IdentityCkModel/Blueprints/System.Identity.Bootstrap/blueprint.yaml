@@ -1,5 +1,5 @@
 $schema: https://schemas.meshmakers.cloud/blueprint-meta.schema.json
-blueprintId: System.Identity.Bootstrap-1.14.0
+blueprintId: System.Identity.Bootstrap-1.15.0
 description: |
   Service-managed Identity tenant seed — system + every child tenant. Provides
   the default role set (20 roles), the five OIDC identity resources, five API
@@ -7,6 +7,17 @@ description: |
   the MCP resource indicator, the OAuth client baseline (OctoTool / IdentityServices
   Swagger / Refinery Studio SPA / MCP Services Swagger + Device / Platform Services
   Swagger) and the TenantOwners group with every role except AiBudgetAdmin and ClientProvisioning.
+
+  1.15.0: `IdentityAdministrationPolicy` (660…51) also targets `System.Identity/OAuthToken`,
+  `System.Identity/OAuthAuthorization` and `System.Identity/VerifiedExternalIdentifier`. The three types derive from
+  System/Entity, so no target of the policy covered them: OAuth token payloads, OAuth authorizations and the verified
+  phone, e-mail and Entra ID bindings of users stayed readable by every caller, also under Enforce. TargetCkTypeIds is
+  seed-owned: the version bump makes every existing tenant re-import the seed, which extends the target list.
+  PolicyEnforcementMode is tenant-owned and unchanged: a tenant in AuditOnly stays in AuditOnly (the new targets only
+  produce audit events), a tenant in Enforce reads the three types only with the permission `identity.administration`
+  (role UserManagement) from then on. The identity service, the mesh adapter's caller binding and the token stores read
+  them without a caller context, so they are not affected. No new entity, no manual step; new tenants are still seeded
+  in AuditOnly (the switch to Enforce stays per tenant).
 
   1.14.0: adds the role `WorkloadDeployment` (660…65), the narrow role of the CD
   clients (ci-deploy-<cluster>). System.Communication 4.26.0 accepts it on DeployableWorkload.SetChartVersion-1 and
