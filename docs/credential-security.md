@@ -246,13 +246,17 @@ resources and scopes, e-mail domain group rules, client mirrors, the `apiSecrets
 platform, so a `TenantManagement` holder still gets those answers. The identity service itself is not affected: its stores (token, authorization, client, user, verified identifier)
 open their sessions without a caller context, so no data policy filters them
 (`IdentityPolicyEnforcePlatformPathsHttpTests`: client credentials with the stored hash and a wrong secret, authorization
-code with refresh, device flow, verified identifier lookup, each under an enforcing policy on these types). The mesh
-adapter's caller binding (`CkEmailUserLookup`, `CkPhoneUserLookup`, `CkEntraIdUserLookup`) opens its session without a
-caller context too.
+code with refresh, device flow, verified identifier lookup, each under an enforcing policy on these types). Token
+introspection has no such test (API resource secrets authenticate nothing since OpenIddict). **Not yet proven by a
+test:** the mesh adapter's caller binding (`CkEmailUserLookup`, `CkPhoneUserLookup`, `CkEntraIdUserLookup`) opens its
+session without a caller context in the code as well, but no integration test runs it under an enforcing policy. Do not
+switch a tenant with a Mesh Adapter to Enforce before that test exists.
 
-**Stored secret values.** `Client.Secrets[].Value` and `ApiResource.Secrets[].Value` (unsalted SHA-256) are never
+**Stored secret values.** With the engine and asset repository releases that carry the read projection (engine
+`WithheldAttributeValues`, the first releases after this change; older engine or asset repository versions still return
+the values), `Client.Secrets[].Value` and `ApiResource.Secrets[].Value` (unsalted SHA-256) are never
 returned by the asset repository GraphQL (typed and generic) or the MCP read tools, for any role, `UserManagement` and
-`ClientProvisioning` included, and cannot be filtered, sorted or aggregated on (engine `WithheldAttributeValues`). Type,
+`ClientProvisioning` included, and cannot be filtered, sorted or aggregated on. Type,
 description and expiration stay readable. The RT export never contained them (ownership `Secret`). Client authentication
 is unchanged (the identity service reads the hash from its own store). This is a read projection without a CK change; the
 next System.Identity major makes the assignments `access: Hidden`.
