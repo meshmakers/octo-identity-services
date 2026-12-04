@@ -504,8 +504,12 @@ internal sealed class RoleChangeGuard(
         if (addedRoleNames.Count > 0 && caller.SelfClientId != null &&
             string.Equals(caller.SelfClientId, target.ClientId, StringComparison.Ordinal))
         {
+            // A client never uses the sole-administrator exception (T2); say so like the graph path does.
             return new RoleChangeDecision(RoleChangeReasons.SelfGrant,
-                addedRoleNames.Order(StringComparer.OrdinalIgnoreCase).ToList());
+                addedRoleNames.Order(StringComparer.OrdinalIgnoreCase).ToList())
+            {
+                Detail = SoleAdministratorDetails.NotLocalUser
+            };
         }
 
         return await EvaluateGrantAsync(caller, addedRoleNames, cancellationToken, $"client {target.ClientId}")

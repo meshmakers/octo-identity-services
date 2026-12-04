@@ -7,6 +7,7 @@ using IdentityServerPersistence.Services;
 using IdentityServerPersistence.Services.AdministratorSetReductions;
 using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Models.System.Generated.System.v2;
@@ -45,6 +46,10 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private readonly WebApplicationFactory<Program> _host;
     private readonly List<string> _restAudit = [];
     private readonly List<Dictionary<string, string>> _methodAudit = [];
+
+    /// <summary>The events of the sole-administrator exception as written to the tenant event log (AB#10505 audit).</summary>
+    private readonly List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)>
+        _soleAdministratorEvents = [];
     private readonly ShiftedClock _clock = new();
 
     public RoleChangeGuardTests(CustomWebApplicationFactory factory) : base(factory)
@@ -64,7 +69,20 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
             .Do(call =>
             {
-                if (call.ArgAt<string?>(4) != IdentityMethodAuditWriter.Category)
+                var category = call.ArgAt<string?>(4);
+                if (category is SoleAdministratorRecords.SelfGrantEventName or SoleAdministratorRecords.ReductionEventName)
+                {
+                    lock (_soleAdministratorEvents)
+                    {
+                        _soleAdministratorEvents.Add((call.ArgAt<string>(0), category, call.ArgAt<string>(3),
+                            (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
+                            .ToDictionary(d => d.Key, d => d.Value)));
+                    }
+
+                    return;
+                }
+
+                if (category != IdentityMethodAuditWriter.Category)
                 {
                     return;
                 }
@@ -520,12 +538,44 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 break;
         }
 
+        int RestCount() { lock (_restAudit) { return _restAudit.Count; } }
+        int MethodCount() { lock (_methodAudit) { return _methodAudit.Count; } }
+        var restBefore = RestCount();
+        var methodBefore = MethodCount();
+
         var (ok, reason, actual) = await SelfGrantWithDetailAsync(transport, caller, admin, role);
 
         ok.Should().BeFalse();
         reason.Should().Be("self-grant");
         actual.Should().Be(detail);
         (await DirectRolesAsync(admin)).Should().NotContain(role.ToUpperInvariant());
+
+        // AB#10505 audit: the refusal record names the detail, never a token
+        if (transport == "rest")
+        {
+            RestCount().Should().Be(restBefore + 1);
+            string record;
+            lock (_restAudit)
+            {
+                record = _restAudit[^1];
+            }
+
+            record.Should().Contain("Identity.RoleChangeRefused").And.Contain("self-grant")
+                .And.Contain($"detail {detail}").And.Contain(admin.RtId.ToString());
+            record.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("eyj");
+        }
+        else
+        {
+            MethodCount().Should().BeGreaterThan(methodBefore);
+            Dictionary<string, string> record;
+            lock (_methodAudit)
+            {
+                record = _methodAudit[^1];
+            }
+
+            record.Should().Contain("reason", "self-grant").And.Contain("detail", detail);
+            record.Values.Should().NotContain(v => v.Contains("eyJ", StringComparison.Ordinal));
+        }
     }
 
     [Fact]
@@ -539,6 +589,54 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         (await SelfGrantWithDetailAsync("rest", caller, admin, role)).Detail.Should().Be("sole-admin-window");
         _clock.Shift += TimeSpan.FromHours(2);
         (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+    }
+
+    /// <summary>
+    ///     AB#10505 audit: a real grant through the exception writes <c>Identity.RoleSelfGrantSoleAdministrator</c> and a real
+    ///     reduction writes <c>Identity.AdministratorSetReduced</c> into the tenant event log, each with tenant, caller,
+    ///     roles or removed holders and path, and without a token.
+    /// </summary>
+    [Fact]
+    public async Task SoleAdministrator_GrantAndReduction_WriteTheirEvents_WithTheFacts_AndNoToken()
+    {
+        var (admin, caller, role) = await SoleAdministratorAsync();
+        lock (_soleAdministratorEvents)
+        {
+            _soleAdministratorEvents.Clear();
+        }
+
+        (await SelfGrantAsync("rest", caller, admin, role)).Should().Be(Accepted);
+        var other = await NewUserAsync(UserManagement);
+        (await Transport("rest").RemoveAsync(caller, other, UserManagement)).Should().Be(Accepted);
+
+        List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)> written;
+        lock (_soleAdministratorEvents)
+        {
+            written = [.. _soleAdministratorEvents];
+        }
+
+        var grant = written.Should().ContainSingle(e => e.EventName == SoleAdministratorRecords.SelfGrantEventName)
+            .Subject;
+        grant.TenantId.Should().NotBeNullOrEmpty();
+        grant.Details.Should().Contain("tenantId", grant.TenantId)
+            .And.Contain("callerRtId", admin.RtId.ToString())
+            .And.Contain("path", "direct")
+            .And.NotContainKey("targetId");
+        grant.Details["roles"].Should().BeEquivalentTo(role);
+        grant.Message.Should().Contain(admin.RtId.ToString()).And.ContainEquivalentOf(role);
+
+        var reduction = written.Should().ContainSingle(e => e.EventName == SoleAdministratorRecords.ReductionEventName)
+            .Subject;
+        reduction.TenantId.Should().Be(grant.TenantId);
+        reduction.Details.Should().Contain("tenantId", grant.TenantId)
+            .And.Contain("caller", $"subject {admin.RtId}")
+            .And.Contain("removedHolders", other.RtId.ToString())
+            .And.ContainKey("path");
+
+        foreach (var text in written.SelectMany(e => e.Details.Values.Append(e.Message)))
+        {
+            text.ToLowerInvariant().Should().NotContain("bearer").And.NotContain("test-token").And.NotContain("eyj");
+        }
     }
 
     /// <summary>

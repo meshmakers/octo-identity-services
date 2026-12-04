@@ -11,7 +11,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   24 h. Every change that shrinks the set of user administrators now writes `Identity.AdministratorSetReduced` (tenant
   configuration row `AdministratorSetReductions`) before it is applied; when that write fails, the change is refused. A
   refused self-grant carries `detail` (`other-administrator`, `not-local-user`, `platform-role`, `sole-admin-window`) in
-  the REST problem, in the method failure parameters (also `User.AddRole`/`SetRoles`) and in the audit. Also fixed: deleting
+  the REST problem, in the method failure parameters (also `User.AddRole`/`SetRoles`) and in the audit; a client granting
+  roles to its own client gets `not-local-user` as well. Also fixed: deleting
   or merging away the last user who holds `UserManagement` only through a group, nested group or mapping is now refused
   (`409 last-administrator`). Docs: `docs/role-guards.md`.
 

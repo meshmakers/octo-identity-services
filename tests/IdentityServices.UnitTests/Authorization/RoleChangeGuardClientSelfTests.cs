@@ -247,6 +247,20 @@ public class RoleChangeGuardClientSelfTests
         decision.RoleNames.Should().Equal(App, UserManagement);
     }
 
+    /// <summary>
+    ///     AB#10505 T2: Client.AddRole to the caller's own client names why the sole-administrator exception does not
+    ///     apply, like the group path does (found by Ariadne on the lane stack).
+    /// </summary>
+    [Fact]
+    public async Task ClientGrant_ToItsOwnClient_CarriesTheDetailNotLocalUser()
+    {
+        var decision = await _sut.EvaluateClientGrantAsync(ClientCaller(), _self, [App],
+            TestContext.Current.CancellationToken);
+
+        decision.Reason.Should().Be(RoleChangeReasons.SelfGrant);
+        decision.Detail.Should().Be(SoleAdministratorDetails.NotLocalUser);
+    }
+
     [Fact]
     public async Task ClientGrant_ToAnotherClient_FollowsTheGrantRule()
     {
