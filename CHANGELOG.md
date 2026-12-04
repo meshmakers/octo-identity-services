@@ -16,6 +16,19 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   or merging away the last user who holds `UserManagement` only through a group, nested group or mapping is now refused
   (`409 last-administrator`). Docs: `docs/role-guards.md`.
 
+- Security: System.Identity.Bootstrap 1.15.0 adds `System.Identity/OAuthToken`, `System.Identity/OAuthAuthorization` and
+  `System.Identity/VerifiedExternalIdentifier` to the targets of `IdentityAdministrationPolicy` (660…51, AB#10520). The
+  three types derive from System/Entity, so no target covered them and every caller read OAuth token payloads, OAuth
+  authorizations and the verified phone, e-mail and Entra ID bindings of users, also under Enforce. The version bump
+  makes every existing tenant re-import the seed, which extends the (seed-owned) target list; the enforcement mode is
+  tenant-owned and stays as the tenant set it. New tenants are still seeded in AuditOnly; the switch of 660…51 and
+  660…57 to Enforce stays per tenant (AB#9311). Under Enforce only the permission `identity.administration` (role
+  `UserManagement`) reads identity entities: `TenantManagement` alone does not. The identity service (client
+  credentials with the stored secret hash, authorization code, refresh, device flow, the verified identifier lookup)
+  reads without a caller context and is not affected (`IdentityPolicyEnforcePlatformPathsHttpTests`); the mesh
+  adapter's caller binding opens its session without a caller context too. With engine and asset repository
+  of AB#10520, the stored secret values of clients and API resources are no longer returned by GraphQL or the MCP read
+  tools; the REST `apiSecrets` list still returns them as the reference for update and delete (open point).
 - New (security): System.Identity.Bootstrap 1.14.0 seeds the built-in role `WorkloadDeployment`
   (660…65), the narrow role of the CD clients, in the system tenant and every child tenant, and assigns it to the group
   `TenantOwners`. System.Communication 4.26.0 (communication controller) accepts it only on

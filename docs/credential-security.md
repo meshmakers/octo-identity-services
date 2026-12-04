@@ -223,3 +223,37 @@ recovery after 2FA off), `CrossTenantSecondFactorTests.PasswordLogin_SourceUserW
   rounds, threshold lockout, reset after a successful sign-in, parallel reset + profile update, concurrent profile updates,
   a stale `UpdateAsync` after a counted failure / threshold lockout / reset returns `ConcurrencyFailure` and keeps the
   lockout). They assert the final state, never the number of retries.
+
+## Who reads identity entities and stored secret values (Security)
+
+**Data policy coverage.** `IdentityAdministrationPolicy` (660…51, permission `identity.administration`, granted to
+`UserManagement` only) targets every identity type: since System.Identity.Bootstrap 1.15.0 also `OAuthToken`,
+`OAuthAuthorization` and `VerifiedExternalIdentifier`, which derive from System/Entity and were not covered through a base
+type (OAuth token payloads, OAuth authorizations, the verified phone, e-mail and Entra ID bindings of users).
+`IdentityAdministrationPolicyTargetsSeedTests.AdministrationPolicy_CoversEveryIdentityType` fails for a new identity type
+that no target covers. `TargetCkTypeIds` is seed-owned (every tenant gets the list on the service-managed update), the
+enforcement mode is tenant-owned (a tenant keeps AuditOnly or Enforce). New tenants are still seeded in **AuditOnly**;
+the switch of 660…51 and 660…57 to Enforce is made per tenant (`DataPolicy.SetEnforcementMode-1`, AB#9311) after the
+AuditOnly `ReadViolation` inventory.
+
+**Under Enforce** a principal without `identity.administration` reads 0 rows of every identity type on GraphQL (typed and
+generic) and in the MCP read tools; **`TenantManagement` alone no longer reads identity entities**, only `UserManagement`
+does. The identity service itself is not affected: its stores (token, authorization, client, user, verified identifier)
+open their sessions without a caller context, so no data policy filters them
+(`IdentityPolicyEnforcePlatformPathsHttpTests`: client credentials with the stored hash and a wrong secret, authorization
+code with refresh, device flow, verified identifier lookup, each under an enforcing policy on these types). The mesh
+adapter's caller binding (`CkEmailUserLookup`, `CkPhoneUserLookup`, `CkEntraIdUserLookup`) opens its session without a
+caller context too.
+
+**Stored secret values.** `Client.Secrets[].Value` and `ApiResource.Secrets[].Value` (unsalted SHA-256) are never
+returned by the asset repository GraphQL (typed and generic) or the MCP read tools, for any role, `UserManagement` and
+`ClientProvisioning` included, and cannot be filtered, sorted or aggregated on (engine `WithheldAttributeValues`). Type,
+description and expiration stay readable. The RT export never contained them (ownership `Secret`). Client authentication
+is unchanged (the identity service reads the hash from its own store). This is a read projection without a CK change; the
+next System.Identity major makes the assignments `access: Hidden`.
+
+**Open:** the REST list `GET {tenant}/v1/apiSecrets/client/{clientId}` and `.../apiResource/{name}` (and the legacy
+`GET .../{value}` lookups, `ApiSecretsController`, policy `IdentityTenantAdministrationReadPolicy`: scope `octo_api` or
+`octo_api.read_only` plus `TenantManagement` or `UserManagement`) still return the stored value, because octo-cli and MCP
+(`get_client_secrets`, `get_api_resource_secrets`) use it as the reference for update and delete. These endpoints read
+through the identity store (system session), so a data policy in Enforce does not narrow them.
