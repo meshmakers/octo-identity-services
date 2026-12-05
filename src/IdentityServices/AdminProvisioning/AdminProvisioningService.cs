@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using IdentityServerPersistence;
 using IdentityServerPersistence.Services;
+using IdentityServerPersistence.Services.TenantOwners;
 using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Backend.Authentication.DynamicAuth;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
@@ -907,14 +908,13 @@ internal sealed class AdminProvisioningService(
     }
 
     /// <summary>
-    /// Roles a provisioned administrator never receives, neither through TenantOwners nor in a mapping's role list:
-    /// <c>AiBudgetAdmin</c> (System.Identity.Bootstrap 1.11.0) goes once to the system tenant's human administrators and
-    /// afterwards only from a holder.
+    /// Roles a provisioned administrator never receives, neither through TenantOwners nor in a mapping's role list: the
+    /// roles TenantOwners never carries (<see cref="TenantOwnersExcludedRoles" />): <c>AiBudgetAdmin</c> goes once to the
+    /// system tenant's human administrators and afterwards only from a holder, <c>ClientProvisioning</c> is assigned
+    /// explicitly to the one provisioning service client. A TenantOwners group that still carries one of them is not
+    /// silently narrowed here: the grant rule judges the whole group and refuses (AB#10572); the tenant setup repairs it.
     /// </summary>
-    private static bool IsNeverProvisionedRole(RtRole role) =>
-        string.Equals(role.Name, IdentityServiceConstants.AiBudgetAdminRole, StringComparison.OrdinalIgnoreCase) ||
-        // Assigned explicitly to the one provisioning service client, never to a provisioned administrator.
-        string.Equals(role.Name, IdentityServiceConstants.ClientProvisioningRole, StringComparison.OrdinalIgnoreCase);
+    private static bool IsNeverProvisionedRole(RtRole role) => TenantOwnersExcludedRoles.IsExcluded(role);
 
     /// <summary>
     /// True when the group has an <c>AssignedRole</c> edge to every one of <paramref name="roleIds"/>: only then the

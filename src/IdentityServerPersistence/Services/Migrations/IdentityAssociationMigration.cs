@@ -6,6 +6,7 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using IdentityServerPersistence.Services.TenantOwners;
 using Meshmakers.Octo.Services.Infrastructure.Migrations;
 using Microsoft.Extensions.Logging;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
@@ -223,10 +224,17 @@ internal class IdentityAssociationMigration(
             group = groupResult.Items.First();
         }
 
-        // Collect all role RtIds and ensure associations
+        // Collect the role RtIds and ensure associations: only the roles TenantOwners carries by definition
+        // (TenantOwnersSeedRoles, the Bootstrap seed plus SecretManagement), never every role of the tenant (AB#10572).
+        // Every identity replica runs this migration for a new tenant without a lock, so it can run after another
+        // replica applied System.Identity.Bootstrap; it must never widen the seeded group (AiBudgetAdmin,
+        // ClientProvisioning or any role added later).
         var roleResult = await childRepo.GetRtEntitiesByTypeAsync<RtRole>(
             adminSession, RtEntityQueryOptions.Create());
-        var roleIds = roleResult.Items.Select(r => r.RtId.ToString()).ToList();
+        var roleIds = roleResult.Items
+            .Where(TenantOwnersSeedRoles.IsSeedRole)
+            .Select(r => r.RtId.ToString())
+            .ToList();
 
         var groupEntityId = group.ToRtEntityId();
         var roleCkTypeId = RtEntityExtensions.GetRtCkTypeId<RtRole>();

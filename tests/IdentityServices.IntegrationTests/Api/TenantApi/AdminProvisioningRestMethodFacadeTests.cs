@@ -1232,6 +1232,155 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
     #endregion
 
+    #region TenantOwners never carries AiBudgetAdmin or ClientProvisioning (AB#10572)
+
+    /// <summary>
+    ///     AB#10572, the counted-run failure: the tenant is fully set up first (System.Identity.Bootstrap applied, roles,
+    ///     data and method permissions seeded), then the infrastructure migration 9→10 runs again, as another identity
+    ///     replica does for a new tenant without a lock, and only then the system administrator provisions themselves.
+    ///     Provisioning succeeds, deterministically, and TenantOwners does not gain AiBudgetAdmin or ClientProvisioning
+    ///     (before the fix the migration gave the group every role and the provisioning was refused with role-not-held
+    ///     [ClientProvisioning]).
+    /// </summary>
+    [Fact]
+    public async Task ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_ProvisionsTheSystemAdministrator()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        (await RoleNamesAsync(target)).Should().Contain(CommonConstants.TenantManagementRole,
+            "the roles are seeded before the provisioning");
+
+        await RunAssociationMigrationAsync(target);
+
+        (await TenantOwnersRoleNamesAsync(target)).Should()
+            .NotContain(["ClientProvisioning", "AiBudgetAdmin"], "the migration never widens TenantOwners");
+        var user = await CreateTestUserAsync(NewName("lmr"));
+        var caller = Admin() with { SubjectId = user.RtId.ToString() };
+
+        var provisioned = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+
+        provisioned.Success.Should().BeTrue($"{provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        var mapping = (await MappingAsync(target, user.RtId.ToString()))!;
+        (await GroupNamesAsync(target, mapping)).Should().Contain(CommonConstants.TenantOwnersGroup);
+        (mapping.MappedRoleIds ?? Enumerable.Empty<string>()).Should().NotContain(
+            [await RoleIdAsync(target, "ClientProvisioning"), await RoleIdAsync(target, "AiBudgetAdmin")]);
+    }
+
+    /// <summary>
+    ///     AB#10572, abuse case: a TenantOwners group that still carries ClientProvisioning (left by the old migration) is
+    ///     never narrowed silently by the provisioning: the grant rule judges the whole group, so a system administrator
+    ///     who does not hold ClientProvisioning is refused (role-not-held) and nothing is written - no mapping that would
+    ///     gain ClientProvisioning. The next tenant setup removes the edge, and the same call then provisions.
+    /// </summary>
+    [Fact]
+    public async Task ProvisionCurrentUser_WhileTenantOwnersCarriesClientProvisioning_IsRefused_UntilTheSetupRepairsTheGroup()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
+        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
+        var user = await CreateTestUserAsync(NewName("tcp"));
+        var caller = Admin() with { SubjectId = user.RtId.ToString() };
+        var parameters = new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target };
+
+        var refused = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId, parameters);
+
+        refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing is written");
+
+        using (var scope = CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IDefaultConfigurationCreatorService>().SetupAsync(target);
+        }
+
+        (await TenantOwnersRoleNamesAsync(target)).Should().NotContain("ClientProvisioning");
+        var provisioned = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId, parameters);
+        provisioned.Success.Should().BeTrue($"{provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+    }
+
+    /// <summary>
+    ///     AB#10572, AC 3 at test level: three tenants created one after the other, each with a late migration, are each
+    ///     provisioned for the same system administrator.
+    /// </summary>
+    [Fact]
+    public async Task ThreeConsecutiveTenants_AreEachProvisionedForTheSystemAdministrator()
+    {
+        var host = Host();
+        var user = await CreateTestUserAsync(NewName("c3t"));
+        var caller = Admin() with { SubjectId = user.RtId.ToString() };
+        for (var i = 0; i < 3; i++)
+        {
+            var target = await CreateChildTenantAsync();
+            await RunAssociationMigrationAsync(target);
+
+            var provisioned = await DispatchAsync(host, caller,
+                SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+                new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+
+            provisioned.Success.Should().BeTrue($"tenant {i + 1}: {provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        }
+    }
+
+    /// <summary>Runs the infrastructure migration 9→10 on <paramref name="tenantId" /> again (a second replica's late run).</summary>
+    private async Task RunAssociationMigrationAsync(string tenantId)
+    {
+        var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
+        var tenantContext = await systemContext.GetChildTenantContextAsync(tenantId);
+        using var adminSession = await tenantContext.GetAdminSessionAsync();
+        var result = await new IdentityServerPersistence.Services.Migrations.IdentityAssociationMigration(
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<
+                    IdentityServerPersistence.Services.Migrations.IdentityAssociationMigration>.Instance)
+            .MigrateAsync(adminSession, tenantContext);
+        result.HasError.Should().BeFalse(result.ErrorText);
+    }
+
+    /// <summary>The names of the roles the TenantOwners group of <paramref name="tenantId" /> carries directly.</summary>
+    private async Task<List<string>> TenantOwnersRoleNamesAsync(string tenantId)
+    {
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(tenantId));
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        var edges = await repo.GetRtAssociationsAsync(session,
+            new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), owners),
+            RtAssociationExtendedQueryOptions.Create(GraphDirections.Outbound,
+                roleId: IdentityServerPersistence.IdentityAssociationConstants.AssignedRoleId));
+        var names = new List<string>();
+        foreach (var edge in edges.Items)
+        {
+            if (await repo.GetRtEntityByRtIdAsync<RtRole>(session, edge.TargetRtId) is { Name: { } name })
+            {
+                names.Add(name);
+            }
+        }
+
+        await session.CommitTransactionAsync();
+        return names;
+    }
+
+    /// <summary>Adds an <c>AssignedRole</c> edge from the group to the role.</summary>
+    private async Task LinkGroupRoleAsync(string tenantId, OctoObjectId groupId, OctoObjectId roleId)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        await repo.ApplyChangesAsync(session,
+            [
+                AssociationUpdateInfo.CreateInsert(new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), groupId),
+                    new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtRole>(), roleId),
+                    IdentityServerPersistence.IdentityAssociationConstants.AssignedRoleId)
+            ],
+            new OperationResult());
+        await session.CommitTransactionAsync();
+    }
+
+    #endregion
+
     #region Helpers
 
     private CkMethodPrincipal Admin() =>
