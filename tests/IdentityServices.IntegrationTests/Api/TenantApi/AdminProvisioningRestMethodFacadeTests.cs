@@ -1269,60 +1269,62 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     }
 
     /// <summary>
-    ///     Abuse case: a TenantOwners group that still carries ClientProvisioning (left by the old migration) is
-    ///     never narrowed silently by the provisioning: the grant rule judges the whole group, so a system administrator
-    ///     who does not hold ClientProvisioning is refused (role-not-held) and nothing is written - no mapping that would
-    ///     gain ClientProvisioning. The next tenant setup removes the edge, and the same call then provisions.
+    ///     An existing tenant whose TenantOwners still carries ClientProvisioning and AiBudgetAdmin (left by the old
+    ///     migration; its setup has not run the repair yet): the provisioning takes the two direct edges off first, so the
+    ///     system administrator is provisioned at once and the mapping receives neither role. No silent narrowing: the
+    ///     group itself is clean afterwards.
     /// </summary>
     [Fact]
-    public async Task ProvisionCurrentUser_WhileTenantOwnersCarriesClientProvisioning_IsRefused_UntilTheSetupRepairsTheGroup()
+    public async Task ProvisionCurrentUser_IntoAnUnrepairedTenantOwners_RepairsTheGroupFirst_AndProvisions()
     {
         var host = Host();
         var target = await CreateChildTenantAsync();
         var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
         await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
+        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "AiBudgetAdmin")));
         var user = await CreateTestUserAsync(NewName("tcp"));
         var caller = Admin() with { SubjectId = user.RtId.ToString() };
-        var parameters = new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target };
 
-        var refused = await DispatchAsync(host, caller,
-            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId, parameters);
-
-        refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
-        refused.Error.Parameters.Should().Contain("reason", "role-not-held");
-        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing is written");
-
-        using (var scope = CreateScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<IDefaultConfigurationCreatorService>().SetupAsync(target);
-        }
-
-        (await TenantOwnersRoleNamesAsync(target)).Should().NotContain("ClientProvisioning");
         var provisioned = await DispatchAsync(host, caller,
-            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId, parameters);
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+
         provisioned.Success.Should().BeTrue($"{provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        (await TenantOwnersRoleNamesAsync(target)).Should().NotContain(["ClientProvisioning", "AiBudgetAdmin"]);
+        var mapping = (await MappingAsync(target, user.RtId.ToString()))!;
+        (await GroupNamesAsync(target, mapping)).Should().Contain(CommonConstants.TenantOwnersGroup);
     }
 
     /// <summary>
-    ///     Abuse case, caller holds the excluded role: TenantOwners carries only AiBudgetAdmin and the system administrator
-    ///     holds AiBudgetAdmin, so the grant rule alone would admit it. Joining the group is still refused - on
-    ///     ProvisionCurrentUser, on ProvisionAdmin with TenantManagement (joins TenantOwners) and on ProvisionAdminWithGroups
-    ///     choosing TenantOwners - and nothing is written: a provisioned administrator never receives AiBudgetAdmin.
+    ///     Abuse case, caller holds the excluded role: a group an administrator nested under TenantOwners carries
+    ///     AiBudgetAdmin (the repair only takes direct TenantOwners edges off) and the system administrator holds
+    ///     AiBudgetAdmin, so the grant rule alone would admit it. Every provisioning that would give the mapping the role is
+    ///     refused with role-not-held [AiBudgetAdmin] - ProvisionCurrentUser (create, and the repair of an existing bare
+    ///     mapping), ProvisionAdmin with TenantManagement (joins TenantOwners) and ProvisionAdminWithGroups choosing a group
+    ///     that nests TenantOwners - and nothing is written: a provisioned administrator never receives AiBudgetAdmin.
     /// </summary>
     [Fact]
-    public async Task Provisioning_IntoATenantOwnersGroupWithAiBudgetAdmin_IsRefused_EvenForAHolder()
+    public async Task Provisioning_WithAiBudgetAdminReachedThroughTenantOwners_IsRefused_EvenForAHolder()
     {
         var host = Host();
         var target = await CreateChildTenantAsync();
         var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
-        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "AiBudgetAdmin")));
+        var nested = await GroupWithRoleIdAsync(target, new OctoObjectId(await RoleIdAsync(target, "AiBudgetAdmin")));
+        await NestGroupAsync(target, owners, nested);
+        var parent = new OctoObjectId(await GroupIdAsync(target));
+        await NestGroupAsync(target, parent, owners);
         var user = await CreateTestUserAsync(NewName("aba"));
+        var bareUser = await CreateTestUserAsync(NewName("abb"));
+        await InsertBareMappingAsync(target, bareUser.RtId.ToString(), bareUser.UserName!);
         var caller = Admin() with
         {
             SubjectId = user.RtId.ToString(), Roles = _ownerRoles.Append("AiBudgetAdmin").ToArray()
         };
 
         var current = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+        var repair = await DispatchAsync(host, caller with { SubjectId = bareUser.RtId.ToString() },
             SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
             new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
         var admin = await DispatchAsync(host, caller,
@@ -1337,16 +1339,32 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
             new ExternalTenantUserMappingProvisionAdminWithGroupsParameters
             {
                 TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
-                SourceUserName = user.UserName!, GroupIds = [owners.ToString()]
+                SourceUserName = user.UserName!, GroupIds = [parent.ToString()]
             });
 
-        foreach (var refused in new[] { current, admin, withGroups })
+        foreach (var refused in new[] { current, repair, admin, withGroups })
         {
             refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
             refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+            refused.Error.Parameters["roleNames"].Split(',').Should().Equal("AiBudgetAdmin");
         }
 
         (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing is written");
+        var bare = (await MappingAsync(target, bareUser.RtId.ToString()))!;
+        (bare.MappedRoleIds ?? Enumerable.Empty<string>()).Should().BeEmpty("the bare mapping is not repaired");
+        (await GroupNamesAsync(target, bare)).Should().BeEmpty();
+    }
+
+    /// <summary>A bare mapping of <paramref name="sourceUserId" /> from the system tenant: no roles, no group.</summary>
+    private async Task InsertBareMappingAsync(string tenantId, string sourceUserId, string sourceUserName)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        await repo.InsertOneRtEntityAsync(session, new RtExternalTenantUserMapping
+        {
+            RtId = OctoObjectId.GenerateNewId(), SourceTenantId = NormalizedSystemTenantId, SourceUserId = sourceUserId,
+            SourceUserName = sourceUserName
+        });
     }
 
     /// <summary>

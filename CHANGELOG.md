@@ -10,7 +10,9 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   replica after the Bootstrap apply, it added `ClientProvisioning` and `AiBudgetAdmin`, and every `ProvisionCurrentUser`
   was refused (`role-not-held`). The migration now grants only the seed-defined roles (`TenantOwnersSeedRoles`); every
   child tenant setup takes `ClientProvisioning`/`AiBudgetAdmin` off `TenantOwners` (warning log; the system tenant is only
-  reported). The grant rule is unchanged. New read-only check `scripts/identity-tenantowners-excluded-roles-check.sh`.
+  reported); every admin provisioning call runs the same repair on its target first, and a provisioning that would give
+  the mapping one of the two roles through any group is refused (role-not-held), also for a holder. The grant rule is
+  otherwise unchanged. New read-only check `scripts/identity-tenantowners-excluded-roles-check.sh`.
   Docs: `docs/role-guards.md`.
 
 - Fix (security): the only user administrator of a tenant may grant themselves app and custom roles (never a

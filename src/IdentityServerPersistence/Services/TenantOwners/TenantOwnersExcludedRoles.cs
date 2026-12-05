@@ -89,7 +89,7 @@ public static class TenantOwnersExcludedRoles
     ///     Removes the edges in the given session (the caller commits); with <paramref name="reportOnly" /> only finds them.
     ///     Returns the names of the roles found.
     /// </summary>
-    internal static async Task<IReadOnlyList<string>> RemoveExcludedEdgesAsync(ITenantRepository tenantRepository,
+    public static async Task<IReadOnlyList<string>> RemoveExcludedEdgesAsync(ITenantRepository tenantRepository,
         IOctoSession session, bool reportOnly = false)
     {
         var groupQuery = RtEntityQueryOptions.Create()

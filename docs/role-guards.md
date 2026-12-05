@@ -259,13 +259,18 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   every `ProvisionCurrentUser` of a system administrator into that tenant was then refused (`role-not-held [ClientProvisioning]`). The migration now grants only `TenantOwnersSeedRoles` (rtId, or the name for a tenant from before the seed).
 - **Repair:** every setup of a child tenant takes the edges `TenantOwners -> AiBudgetAdmin/ClientProvisioning` off (warning log with the role
   names; nothing else is changed, nothing added; direct role assignments and other groups stay). The system tenant is only reported (warning, no
-  write). While TenantOwners still carries one of them, every provisioning that would make the mapping a member of the group is refused (`role-not-held`
-  with the role names), also for a caller who holds the role: a provisioned administrator never receives them. Before a release to the next stage,
-  `scripts/identity-tenantowners-excluded-roles-check.sh` lists the affected tenants read-only.
+  write). Every admin provisioning call (`ProvisionAdmin`, `ProvisionAdminWithGroups`, `ProvisionCurrentUser`) runs the same repair on its target
+  first, in its own transaction (the setup runs for every tenant at each identity start; this covers a tenant tainted again after it, e.g. by an
+  older replica during a rolling update; the system tenant is never a target). A provisioned administrator never receives `AiBudgetAdmin` or `ClientProvisioning`: when any role the call grants - the direct list,
+  TenantOwners, a chosen group, a first-login group, each with its nested groups - is one of them (e.g. a group an administrator nested under
+  TenantOwners), the call is refused with `role-not-held` and the role names, also for a caller who holds the role; an administrator of the tenant
+  removes the role from that group. Before a release to the next stage, `scripts/identity-tenantowners-excluded-roles-check.sh` lists the affected
+  tenants read-only.
 - **Who loses what:** members of a repaired group lose an inherited `ClientProvisioning`/`AiBudgetAdmin` in that child tenant, which no seed ever
   granted through a group; whoever needs one gets it by an explicit role assignment of a holder.
 - **Tests:** `TenantOwnersExcludedRolesIntegrationTests`, `AdminProvisioningRestMethodFacadeTests.ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_...`,
-  `..._WhileTenantOwnersCarriesClientProvisioning_IsRefused_UntilTheSetupRepairsTheGroup`, `ThreeConsecutiveTenants_...`,
+  `ProvisionCurrentUser_IntoAnUnrepairedTenantOwners_RepairsTheGroupFirst_AndProvisions`,
+  `Provisioning_WithAiBudgetAdminReachedThroughTenantOwners_IsRefused_EvenForAHolder`, `ThreeConsecutiveTenants_...`,
   `scripts/tests/identity-tenantowners-excluded-roles-check.test.mjs`.
 
 ## First administrator is a member of TenantOwners
