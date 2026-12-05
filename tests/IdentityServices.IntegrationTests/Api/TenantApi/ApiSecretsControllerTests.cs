@@ -569,7 +569,7 @@ public class ApiSecretsControllerTests : IntegrationTestBase
 
     [Theory]
     [MemberData(nameof(SecretRoleMatrix))]
-    public async Task SecretRoleMatrix_ReadsNeedUserManagement_WritesNeedSecretManagement_StagedByTheSwitch(
+    public async Task SecretRoleMatrix_ReadsNeedUserOrSecretManagement_WritesNeedSecretManagement_StagedByTheSwitch(
         string roleSet, string operation, string kind, bool enforce)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -592,7 +592,7 @@ public class ApiSecretsControllerTests : IntegrationTestBase
 
         var tenantAdministrator = roles.Contains(TenantManagement) || roles.Contains(UserManagement);
         var expected = operation == "GET"
-            ? roles.Contains(UserManagement)
+            ? roles.Contains(UserManagement) || roles.Contains(SecretManagement)
             : roles.Contains(SecretManagement) || (!enforce && tenantAdministrator);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (expected)
@@ -639,6 +639,32 @@ public class ApiSecretsControllerTests : IntegrationTestBase
     }
 
     // ---------------------------------------------------------------- handles
+
+    [Theory]
+    [InlineData("client")]
+    [InlineData("apiResource")]
+    public async Task SecretManagementOnlyCaller_CreatesListsAndRotatesBySecretHandle(string kind)
+    {
+        // A secret administrator who is not a user administrator: the list gives them the handle they need, never a hash.
+        var ct = TestContext.Current.CancellationToken;
+        var target = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
+        using var mode = SecretManagementMode(IdentityApiRoleEnforcementMode.Enforce);
+        var secretOperator = Caller([SecretManagement]);
+
+        var created = await secretOperator.PostAsJsonAsync(SecretsUrl(kind, target), new { description = "op" }, ct);
+        created.StatusCode.Should().Be(HttpStatusCode.OK, await created.Content.ReadAsStringAsync(ct));
+        var clearText = (await created.Content.ReadFromJsonAsync<JsonObject>(ct))!["valueClearText"]!.GetValue<string>();
+
+        var list = await secretOperator.GetAsync(SecretsUrl(kind, target), ct);
+        var raw = await list.Content.ReadAsStringAsync(ct);
+        list.StatusCode.Should().Be(HttpStatusCode.OK, raw);
+        raw.Should().NotContain(Sha(SHA256.HashData, clearText)).And.NotContain(clearText);
+        var handle = JsonNode.Parse(raw)!.AsArray().Single()!["handle"]!.GetValue<string>();
+
+        (await secretOperator.PostAsJsonAsync(SecretsUrl(kind, target) + "/delete", new { handle }, ct)).StatusCode
+            .Should().Be(HttpStatusCode.OK);
+        (await GetStoredSecretValuesAsync(kind, target)).Should().BeEmpty();
+    }
 
     [Theory]
     [InlineData("client")]

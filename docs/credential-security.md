@@ -87,7 +87,7 @@ in the path. Decided by Gerald 2026-11-01:
   or after them.
 - **Audit actor:** `UsersController.ResetPassword` passes `AuditActor.FromPrincipal(User).Actor` (user name, else `client <id>`),
   not `User.Identity?.Name` (always null under `MapInboundClaims = false`, hence the former `(anonymous reset token)`).
-- **Secrets:** `POST apiSecrets/{client|apiResource}/{id}/delete` and `.../lookup` with body `ApiSecretValueRequestDto { valueEncrypted }`
+- **Secrets:** `POST apiSecrets/{client|apiResource}/{id}/delete` and `.../lookup` with body `ApiSecretValueRequestDto { handle }` (deprecated: `{ valueEncrypted }`)
   (POST sub-resource, not DELETE with a body: no defined DELETE body semantics, proxies/clients may drop it, the API already uses POST
   action sub-resources). The path variants `DELETE`/`GET .../{secretValue}` stay **for one release** (removal is the follow-up of
   the no-credentials-in-URLs rule); they no longer bind the value as an action argument (read from `RouteData` in `TakeLegacySecretValue`, the single place
@@ -251,8 +251,9 @@ introspection is refused to every client (no client holds the introspection endp
 authenticate nothing since OpenIddict); `UnderEnforce_Introspection_AnswersAsWithoutThePolicy` pins that the policy does
 not change its answer. The mesh adapter's caller binding
 (`CkEmailUserLookup`, `CkPhoneUserLookup`, `CkEntraIdUserLookup`) opens its session without a caller context as well;
-octo-mesh-adapter `CallerBindingEnforceIntegrationTests` runs each lookup under an enforcing policy on the verified
-identifiers, users and roles (with a control that a caller session reads no binding).
+the octo-mesh-adapter test `CallerBindingEnforceIntegrationTests` (in review, not yet on main) runs each lookup under an
+enforcing policy on the verified identifiers, users and roles. Do not switch a tenant with a Mesh Adapter to Enforce before
+that test is merged.
 
 **Stored secret values.** With the engine and asset repository releases that carry the read projection (engine
 `WithheldAttributeValues`, the first releases after this change; older engine or asset repository versions still return
@@ -273,7 +274,8 @@ expired, altered, forged or malformed names no secret and never throws (`ApiSecr
 foreign or forged handle is 404 on lookup, update and delete, never 500, and is not echoed (`ApiSecretsControllerTests`
 `Handle_*`, `ForgedHandle_*`). The by-value variants (body `valueEncrypted`, the legacy path) stay for one release and
 accept the stored value or the clear text, compared in fixed time. Reading needs `UserManagement`
-(`IdentitySecretReadPolicy`); `TenantManagement` alone gets 403. Client authentication is unchanged
+or `SecretManagement` (`IdentitySecretReadPolicy`: the answers carry only handles, which the secret writers need to rotate a secret);
+`TenantManagement` alone gets 403. Client authentication is unchanged
 (`IdentityPolicyEnforcePlatformPathsHttpTests.UnderEnforce_ClientCredentials_IssuesAToken`,
 `ApiSecretsControllerTests.Handle_FromTheList_LooksUp_Updates_AndDeletes_ExactlyThatSecret`). Mirrored clients carry a
 verbatim copy of the original's secret hashes (`docs/client-mirroring.md`), so before this change an administrator of a

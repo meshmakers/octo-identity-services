@@ -33,8 +33,9 @@ public static class IdentityServiceConstants
     public const string IdentitySecretAdministrationPolicy = "IdentitySecretAdministrationPolicy";
 
     // Reading the secret metadata of clients and API resources (list, lookup) -> scope octo_api and the tenant role
-    // UserManagement, the same reader set as the identity entities under an enforcing IdentityAdministrationPolicy;
-    // TenantManagement alone is refused.
+    // UserManagement (the reader set of the identity entities under an enforcing IdentityAdministrationPolicy) or
+    // SecretManagement (the answers carry only opaque handles, which the secret writers need); TenantManagement alone is
+    // refused.
     public const string IdentitySecretReadPolicy = "IdentitySecretReadPolicy";
 
     // AB#8345: the source tenant's allow-list for sibling-tenant grants (CrossTenantGrantPermissions) → scope octo_api,

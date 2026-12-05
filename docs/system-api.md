@@ -315,12 +315,12 @@ an older copy; `409` after repeated conflicts.
 
 | Method | Endpoint | Policy | Description |
 |--------|----------|--------|-------------|
-| GET | `/apiSecrets/client/{clientId}` | ReadOnly + `UserManagement` | Get client's secrets (metadata and handle) |
-| POST | `/apiSecrets/client/{clientId}/lookup` | ReadOnly + `UserManagement` | Get specific secret; body `{ "handle": "<handle>" }` |
+| GET | `/apiSecrets/client/{clientId}` | ReadOnly + `UserManagement` or `SecretManagement` | Get client's secrets (metadata and handle) |
+| POST | `/apiSecrets/client/{clientId}/lookup` | ReadOnly + `UserManagement` or `SecretManagement` | Get specific secret; body `{ "handle": "<handle>" }` |
 | POST | `/apiSecrets/client/{clientId}` | ReadWrite + `SecretManagement` | Create client secret |
 | PUT | `/apiSecrets/client/{clientId}` | ReadWrite + `SecretManagement` | Update client secret (handle in the body) |
 | POST | `/apiSecrets/client/{clientId}/delete` | ReadWrite + `SecretManagement` | Delete secret; body `{ "handle": "<handle>" }` |
-| GET | `/apiSecrets/client/{clientId}/{secretValue}` | ReadOnly + `UserManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
+| GET | `/apiSecrets/client/{clientId}/{secretValue}` | ReadOnly + `UserManagement` or `SecretManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
 | DELETE | `/apiSecrets/client/{clientId}/{secretValue}` | ReadWrite + `SecretManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/delete` |
 
 The write endpoints are facades of CK methods on the client entity: `System.Identity/Client.AddSecret-1` (result = the
@@ -333,12 +333,12 @@ REST parity: `docs/identity-rest-facades.md`.
 
 | Method | Endpoint | Policy | Description |
 |--------|----------|--------|-------------|
-| GET | `/apiSecrets/apiResource/{name}` | ReadOnly + `UserManagement` | Get resource's secrets (metadata and handle) |
-| POST | `/apiSecrets/apiResource/{name}/lookup` | ReadOnly + `UserManagement` | Get specific secret; body `{ "handle": "<handle>" }` |
+| GET | `/apiSecrets/apiResource/{name}` | ReadOnly + `UserManagement` or `SecretManagement` | Get resource's secrets (metadata and handle) |
+| POST | `/apiSecrets/apiResource/{name}/lookup` | ReadOnly + `UserManagement` or `SecretManagement` | Get specific secret; body `{ "handle": "<handle>" }` |
 | POST | `/apiSecrets/apiResource/{name}` | ReadWrite + `SecretManagement` | Create resource secret |
 | PUT | `/apiSecrets/apiResource/{name}` | ReadWrite + `SecretManagement` | Update resource secret (handle in the body) |
 | POST | `/apiSecrets/apiResource/{name}/delete` | ReadWrite + `SecretManagement` | Delete secret; body `{ "handle": "<handle>" }` |
-| GET | `/apiSecrets/apiResource/{name}/{secretValue}` | ReadOnly + `UserManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
+| GET | `/apiSecrets/apiResource/{name}/{secretValue}` | ReadOnly + `UserManagement` or `SecretManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
 | DELETE | `/apiSecrets/apiResource/{name}/{secretValue}` | ReadWrite + `SecretManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/delete` |
 
 **Create (POST)** — the server generates the secret; the request carries only the metadata:
@@ -372,8 +372,8 @@ every pod through the system tenant, so a handle one pod issues resolves on ever
 owner (client or API resource) and the secret, and expires after one hour; it is not stable (every listing issues new
 handles), so list again to act on a secret. A handle of another tenant or owner, an expired, altered or forged handle
 names no secret: 404, never 500, and no answer echoes it. The `RemoveSecret` / `UpdateSecret` methods take a handle as
-`secretValue` too. Reading needs `UserManagement` (`IdentitySecretReadPolicy`), the same reader set as the identity
-entities under an enforcing `IdentityAdministrationPolicy`; `TenantManagement` alone gets 403.
+`secretValue` too. Reading needs `UserManagement` or `SecretManagement` (`IdentitySecretReadPolicy`): the answers carry only
+handles, which the secret writers need to rotate a secret; `TenantManagement` alone gets 403.
 
 **Note:** Secrets are 256 bit from the CSPRNG (32 random bytes, URL-safe Base64 without padding, 43
 characters) and stored as Base64(SHA-256); stored SHA-256 and SHA-512 hashes keep validating. The clear text

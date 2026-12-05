@@ -10,7 +10,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   opaque `handle` instead (Data Protection, bound to tenant, owner and secret, valid one hour) and its `type`. Lookup,
   update and delete take `{ "handle": … }`; the `RemoveSecret` / `UpdateSecret` methods accept a handle as
   `secretValue`. The by-value variants (`valueEncrypted`, the legacy path) are deprecated, stay for one release and also
-  accept the clear text. Reading secrets needs `UserManagement`; `TenantManagement` alone is refused (403). Update
+  accept the clear text. Reading secrets needs `UserManagement` or `SecretManagement` (the answers carry only handles); `TenantManagement`
+  alone is refused (403). Update
   octo-cli and the SDK to the versions that use the handle. Client authentication is unchanged.
 - Test: token introspection answers the same with and without an enforcing identity data policy.
 

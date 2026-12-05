@@ -48,10 +48,9 @@ internal sealed class ClientAddSecretHandler(IServiceProvider services)
 ///     client can no longer authenticate with it.
 /// </summary>
 /// <remarks>
-///     <c>secretValue</c> is either the stored value as the list of secrets shows it (REST facade:
-///     <c>POST system/v1/apiSecrets/client/{clientId}/delete</c> and the legacy <c>DELETE .../{secretValue}</c> pass the stored
-///     SHA-256 value, because the clear text is shown only once) or the clear text of the secret (hashed and compared like the
-///     token endpoint does). Every record that matches is removed. No match is <c>SECRET_NOT_FOUND</c> without any parameter:
+///     <c>secretValue</c> is the handle the list of secrets returns (REST facade: <c>POST system/v1/apiSecrets/client/{clientId}/delete</c>
+///     passes it; resolved by <c>ApiSecretHandleProtector</c>, bound to tenant and owner), the clear text of the secret (hashed and
+///     compared like the token endpoint does) or, deprecated, the stored value (the legacy <c>DELETE .../{secretValue}</c>). Every record that matches is removed. No match is <c>SECRET_NOT_FOUND</c> without any parameter:
 ///     the answer never echoes the value.
 /// </remarks>
 internal sealed class ClientRemoveSecretHandler(IServiceProvider services)

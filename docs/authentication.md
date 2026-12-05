@@ -235,8 +235,8 @@ code runs), in traces (`url.path`, `url.query`) and in ingress/proxy access logs
   JSON body. A request with a `password` query parameter is refused with `400` (problem details: *"Credentials
   are no longer accepted as URL query parameters … update octo-cli, the OctoMesh SDK or Refinery Studio"*) before
   model binding, so nothing is changed. The refusal lives in one resource filter, `RefuseCredentialInQueryAttribute`.
-- Client and API resource secrets are named by their stored hash in the body: `POST …/apiSecrets/{client|apiResource}/{id}/delete`
-  and `…/lookup` with `{ "valueEncrypted": "…" }`. The path variants (`DELETE` / `GET …/{base64(hash)}`) stay for one
+- Client and API resource secrets are named in the body by the opaque handle the secret list returns: `POST …/apiSecrets/{client|apiResource}/{id}/delete`
+  and `…/lookup` with `{ "handle": "…" }` (deprecated for one release: `{ "valueEncrypted": "<stored value or clear text>" }`). The path variants (`DELETE` / `GET …/{base64(hash)}`) stay for one
   release for older clients and log a WARN without the value.
 - `CredentialLogRedaction` decorates the `ILoggerFactory` (every provider) and masks, in the structured values of
   every log line, the values of the query parameters `password`, `newPassword`, `secret`, `secretValue`,

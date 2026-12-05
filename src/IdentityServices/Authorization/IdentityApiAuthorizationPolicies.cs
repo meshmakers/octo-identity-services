@@ -28,10 +28,10 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Authorization;
 ///             Studio guards those pages with either role).
 ///         </item>
 ///         <item>
-///             <c>UserManagement</c> (<see cref="IdentityServiceConstants.IdentitySecretReadPolicy" />): reading the
-///             secret metadata of clients and API resources (list, lookup). The answers carry an opaque handle, never the
-///             stored value; <c>TenantManagement</c> alone is refused, as on the identity entities under an enforcing
-///             data policy.
+///             <c>UserManagement</c> or <c>SecretManagement</c> (<see cref="IdentityServiceConstants.IdentitySecretReadPolicy" />):
+///             reading the secret metadata of clients and API resources (list, lookup). The answers carry an opaque handle,
+///             never the stored value, so the secret administrators may read them (they need the handle to update or delete);
+///             <c>TenantManagement</c> alone is refused, as on the identity entities under an enforcing data policy.
 ///         </item>
 ///         <item>
 ///             <c>SecretManagement</c> (AB#5861, <see cref="IdentityServiceConstants.IdentitySecretAdministrationPolicy" />):
@@ -87,6 +87,14 @@ internal static class IdentityApiAuthorizationPolicies
     ///     client secret methods). While <see cref="IdentityApiAuthorizationOptions.SecretManagementRoleEnforcement" /> is
     ///     <c>Warn</c>, the previous rule (<see cref="TenantAdministrationRoles" />) still passes and is logged.
     /// </summary>
+    /// <summary>
+    ///     Roles that may read the secret metadata of clients and API resources (list, lookup). The answers carry only
+    ///     metadata and opaque handles, never a stored value, so the secret administrators read them too (they need the
+    ///     handle to update or delete a secret); <c>TenantManagement</c> alone does not.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> SecretReadRoles =
+        [CommonConstants.UserManagementRole, CommonConstants.SecretManagementRole];
+
     internal static readonly IdentityApiRoleRequirement SecretAdministrationRequirement =
         new(SecretAdministrationRoles, WarnFallbackRoles: TenantAdministrationRoles);
 
@@ -152,7 +160,7 @@ internal static class IdentityApiAuthorizationPolicies
             policyBuilder.RequireClaim(InfrastructureCommon.ClaimScope,
                     CommonConstants.OctoApiFullAccess,
                     CommonConstants.OctoApiReadOnly)
-                .AddRequirements(new IdentityApiRoleRequirement(UserAdministrationRoles)));
+                .AddRequirements(new IdentityApiRoleRequirement(SecretReadRoles)));
 
         options.AddPolicy(IdentityServiceConstants.IdentitySecretAdministrationPolicy, policyBuilder =>
             policyBuilder.RequireClaim(InfrastructureCommon.ClaimScope,

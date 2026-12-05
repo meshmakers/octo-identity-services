@@ -393,10 +393,11 @@ public class IdentityApiAuthorizationPolicyTests
 
     [Theory]
     [InlineData("UserManagement", true)]
+    [InlineData("SecretManagement", true)]
     [InlineData("TenantManagement", false)]
-    [InlineData("SecretManagement", false)]
     [InlineData("AdminPanelManagement", false)]
-    public async Task SecretRead_NeedsUserManagement_TenantManagementAloneIsRefused(string role, bool allowed)
+    public async Task SecretRead_NeedsUserManagementOrSecretManagement_TenantManagementAloneIsRefused(string role,
+        bool allowed)
     {
         var service = CreateAuthorizationService();
 

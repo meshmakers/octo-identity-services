@@ -358,15 +358,17 @@ The secret reads (`GET`, `POST …/lookup`, deprecated `GET …/{secretValue}`) 
   reaches the broker; with the switch on they are bus handlers and REST still calls in-process.
 - **Caller.** The REST policy `IdentitySecretAdministrationPolicy` is unchanged; the handlers repeat it on the principal (`SecretManagementRoleEnforcement`
   staged the same way: `Warn` lets `TenantManagement`/`UserManagement` pass with the WARN inventory line, `Enforce` refuses them on both paths).
-- **Body of an add.** The method returns the clear text once (the sensitive result); the facade answers the earlier `ApiSecretDto`: `valueClearText`,
-  `valueEncrypted` = `OctoSecretHasher.HashSecret(clear text)` (the stored value), and the request's `expirationDate` and `description`. The clear text is read
+- **Body of an add.** The method returns the clear text once (the sensitive result); the facade answers `ApiSecretCreatedDto`: `valueClearText`, the
+  `handle` of the new secret (`ApiSecretHandleProtector`) and the request's `expirationDate` and `description`; never the stored value. The clear text is read
   from the in-process envelope only and is logged nowhere.
+- **Naming a secret.** Update and delete name the secret by its `handle` (from the list); the facade passes it as `secretValue`, which the handlers resolve
+  (bound to tenant, owner kind and owner, one hour). The stored value or the clear text in `valueEncrypted` is the deprecated form, kept for one release.
 
 Parity table (REST before -> facade; the method wins unless the REST contract would change):
 
 | Point | REST before | Now |
 |---|---|---|
-| Routes, request and response bodies, status codes of a success | add `200` + `ApiSecretDto`, update / delete `200` empty | unchanged |
+| Routes, request and response bodies, status codes of a success | add `200` + `ApiSecretDto`, update / delete `200` empty | routes and status codes unchanged; add answers `ApiSecretCreatedDto` (handle instead of the stored value), update and delete take `handle` |
 | Owner not found | `404` (delete client: `NotFoundErrorDto` "Client with id … does not exist.") | unchanged (resolved in the controller; `METHOD_TARGET_NOT_FOUND` of a race maps to the same answer) |
 | Update without `valueEncrypted` | `400` with the model state | unchanged (checked before the call) |
 | Unknown secret value (update, delete) | `404` "The secret does not exist." (no echo) | unchanged (`SECRET_NOT_FOUND`) |

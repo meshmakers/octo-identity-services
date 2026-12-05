@@ -11,6 +11,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using IdentityServerPersistence.Services;
 using IdentityServerPersistence.SystemStores;
+using IdentityServerPersistence.SystemStores.DataProtection;
 using IdentityServices.IntegrationTests.Infrastructure;
 using Meshmakers.Common.Shared;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
@@ -483,6 +484,45 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
         (await http.PostAsJsonAsync(SecretsUrl(kind, owner.Name), new { }, ct)).StatusCode.Should()
             .Be(HttpStatusCode.Forbidden);
         (await StoredAsync(kind, owner.Name)).Should().ContainSingle(s => s.Value == hash);
+    }
+
+    #endregion
+
+    #region Handles on the method path
+
+    [Theory]
+    [InlineData(ClientKind)]
+    [InlineData("apiResource")]
+    public async Task Methods_NameASecretByHandle_AndRefuseAHandleOfAnotherTenantOrOwner(string kind)
+    {
+        var host = Host(enablePasswordMethods: false);
+        var owner = await NewOwnerAsync(kind);
+        var other = await NewOwnerAsync(kind);
+        var (add, update, remove) = MethodIds(kind);
+        var added = await DispatchAsync(host, Admin(), add, kind, owner.RtId, AddParameters(kind, "h", null));
+        added.Success.Should().BeTrue(added.Error?.Code);
+        var hash = OctoSecretHasher.HashSecret(JsonSerializer.Deserialize<string>(added.ResultJson!)!);
+        var ownerKind = kind == ClientKind ? ApiSecretOwnerKind.Client : ApiSecretOwnerKind.ApiResource;
+        var handles = host.Services.GetRequiredService<ApiSecretHandleProtector>();
+        var handle = handles.Protect(NormalizedSystemTenantId, ownerKind, owner.RtId, hash);
+        var foreignTenant = handles.Protect("another-tenant", ownerKind, owner.RtId, hash);
+        var foreignOwner = handles.Protect(NormalizedSystemTenantId, ownerKind, other.RtId, hash);
+
+        foreach (var refused in new[] { foreignTenant, foreignOwner, "osh1.forged" })
+        {
+            (await DispatchAsync(host, Admin(), update, kind, owner.RtId, UpdateParameters(kind, refused, "x", null)))
+                .Error!.Code.Should().Be(ClientSecretMethodErrors.SecretNotFound);
+            (await DispatchAsync(host, Admin(), remove, kind, owner.RtId, RemoveParameters(kind, refused)))
+                .Error!.Code.Should().Be(ClientSecretMethodErrors.SecretNotFound);
+        }
+
+        (await StoredAsync(kind, owner.Name)).Should().ContainSingle(s => s.Value == hash);
+        (await DispatchAsync(host, Admin(), update, kind, owner.RtId, UpdateParameters(kind, handle, "renamed", null)))
+            .Success.Should().BeTrue();
+        (await StoredAsync(kind, owner.Name)).Single().Description.Should().Be("renamed");
+        (await DispatchAsync(host, Admin(), remove, kind, owner.RtId, RemoveParameters(kind, handle)))
+            .Success.Should().BeTrue();
+        (await StoredAsync(kind, owner.Name)).Should().BeEmpty();
     }
 
     #endregion
