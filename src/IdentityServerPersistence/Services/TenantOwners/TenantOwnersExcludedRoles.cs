@@ -12,7 +12,7 @@ using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 namespace IdentityServerPersistence.Services.TenantOwners;
 
 /// <summary>
-///     The roles the group <c>TenantOwners</c> never carries (AB#10572): <c>AiBudgetAdmin</c> (granted once to the system
+///     The roles the group <c>TenantOwners</c> never carries: <c>AiBudgetAdmin</c> (granted once to the system
 ///     tenant's human administrators, then only by a holder) and <c>ClientProvisioning</c> (assigned explicitly to the one
 ///     provisioning service client). Every member of TenantOwners - provisioned parent-tenant administrators and clients
 ///     included - would inherit them, and a parent administrator who does not hold them could no longer be provisioned,
@@ -70,14 +70,14 @@ public static class TenantOwnersExcludedRoles
             {
                 logger.LogWarning(
                     "The {Group} group of tenant '{TenantId}' carries roles [{Roles}] it never carries; left unchanged " +
-                    "in this tenant - an administrator removes them (AB#10572)", CommonConstants.TenantOwnersGroup,
+                    "in this tenant - an administrator removes them", CommonConstants.TenantOwnersGroup,
                     tenantContext.TenantId, string.Join(",", removed));
             }
             else
             {
                 logger.LogWarning(
                     "Removed roles [{Roles}] from the {Group} group of tenant '{TenantId}': the group never carries " +
-                    "them (AB#10572)", string.Join(",", removed), CommonConstants.TenantOwnersGroup,
+                    "them", string.Join(",", removed), CommonConstants.TenantOwnersGroup,
                     tenantContext.TenantId);
             }
         }
@@ -139,11 +139,11 @@ public static class TenantOwnersExcludedRoles
 }
 
 /// <summary>
-///     The roles the migration 9→10 may give the group <c>TenantOwners</c> (AB#10572, Tyr criterion 4): exactly the
+///     The roles the migration 9→10 may give the group <c>TenantOwners</c> : exactly the
 ///     <c>AssignedRole</c> edges the System.Identity.Bootstrap seed gives the group (seed-data/groups.yaml), never "every
 ///     role of the tenant", so a role added later (AiBudgetAdmin, ClientProvisioning, any future role) never lands in
 ///     TenantOwners through it. <c>SecretManagement</c> is deliberately not in the set: only its own one-time step
-///     <c>TenantOwnersSecretManagementGrant</c> (AB#8161) adds it, and that step respects an administrator's later removal
+///     <c>TenantOwnersSecretManagementGrant</c> adds it, and that step respects an administrator's later removal
 ///     (run-once marker), which a late migration run would undo. A unit test keeps this set equal to the seed.
 /// </summary>
 public static class TenantOwnersSeedRoles

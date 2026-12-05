@@ -1232,10 +1232,10 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
     #endregion
 
-    #region TenantOwners never carries AiBudgetAdmin or ClientProvisioning (AB#10572)
+    #region TenantOwners never carries AiBudgetAdmin or ClientProvisioning
 
     /// <summary>
-    ///     AB#10572, the counted-run failure: the tenant is fully set up first (System.Identity.Bootstrap applied, roles,
+    ///     The tenant is fully set up first (System.Identity.Bootstrap applied, roles,
     ///     data and method permissions seeded), then the infrastructure migration 9→10 runs again, as another identity
     ///     replica does for a new tenant without a lock, and only then the system administrator provisions themselves.
     ///     Provisioning succeeds, deterministically, and TenantOwners does not gain AiBudgetAdmin or ClientProvisioning
@@ -1269,7 +1269,7 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     }
 
     /// <summary>
-    ///     AB#10572, abuse case: a TenantOwners group that still carries ClientProvisioning (left by the old migration) is
+    ///     Abuse case: a TenantOwners group that still carries ClientProvisioning (left by the old migration) is
     ///     never narrowed silently by the provisioning: the grant rule judges the whole group, so a system administrator
     ///     who does not hold ClientProvisioning is refused (role-not-held) and nothing is written - no mapping that would
     ///     gain ClientProvisioning. The next tenant setup removes the edge, and the same call then provisions.
@@ -1304,7 +1304,53 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     }
 
     /// <summary>
-    ///     AB#10572, AC 3 at test level: three tenants created one after the other, each with a late migration, are each
+    ///     Abuse case, caller holds the excluded role: TenantOwners carries only AiBudgetAdmin and the system administrator
+    ///     holds AiBudgetAdmin, so the grant rule alone would admit it. Joining the group is still refused - on
+    ///     ProvisionCurrentUser, on ProvisionAdmin with TenantManagement (joins TenantOwners) and on ProvisionAdminWithGroups
+    ///     choosing TenantOwners - and nothing is written: a provisioned administrator never receives AiBudgetAdmin.
+    /// </summary>
+    [Fact]
+    public async Task Provisioning_IntoATenantOwnersGroupWithAiBudgetAdmin_IsRefused_EvenForAHolder()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
+        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "AiBudgetAdmin")));
+        var user = await CreateTestUserAsync(NewName("aba"));
+        var caller = Admin() with
+        {
+            SubjectId = user.RtId.ToString(), Roles = _ownerRoles.Append("AiBudgetAdmin").ToArray()
+        };
+
+        var current = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+        var admin = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,
+            new ExternalTenantUserMappingProvisionAdminParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, RoleIds = [await RoleIdAsync(target, TenantManagement)]
+            });
+        var withGroups = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminWithGroupsMethodId,
+            new ExternalTenantUserMappingProvisionAdminWithGroupsParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, GroupIds = [owners.ToString()]
+            });
+
+        foreach (var refused in new[] { current, admin, withGroups })
+        {
+            refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+            refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+        }
+
+        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing is written");
+    }
+
+    /// <summary>
+    ///     Three tenants created one after the other, each with a late migration, are each
     ///     provisioned for the same system administrator.
     /// </summary>
     [Fact]

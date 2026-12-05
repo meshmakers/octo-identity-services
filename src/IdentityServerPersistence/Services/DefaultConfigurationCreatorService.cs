@@ -399,7 +399,7 @@ internal class DefaultConfigurationCreatorService(
                 "tenant setup", tenantId);
         }
 
-        // AB#10572: TenantOwners never carries AiBudgetAdmin or ClientProvisioning. An older migration 9→10 run by
+        // TenantOwners never carries AiBudgetAdmin or ClientProvisioning. An older migration 9→10 run by
         // another identity replica after the blueprint apply could have added them, which made every provisioning of a
         // parent administrator fail (role-not-held). Every setup of a child tenant removes such edges (no marker: cheap,
         // idempotent, removes only these two roles of this one group). The system tenant, where AiBudgetAdmin is in use,

@@ -1,5 +1,5 @@
 // identity-tenantowners-excluded-roles-check.js -- READ-ONLY list of TenantOwners groups that carry AiBudgetAdmin or
-// ClientProvisioning (AB#10572).
+// ClientProvisioning.
 //
 // Run by identity-tenantowners-excluded-roles-check.sh inside mongosh. Expects the globals `conn` (a connection opened
 // with readPreference=secondaryPreferred) and `PARAMS` ({ systemDb, tenants: string[], maxTimeMs }).

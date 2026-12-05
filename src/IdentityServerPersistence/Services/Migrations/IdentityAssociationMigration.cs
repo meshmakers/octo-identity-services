@@ -225,7 +225,8 @@ internal class IdentityAssociationMigration(
         }
 
         // Collect the role RtIds and ensure associations: only the roles TenantOwners carries by definition
-        // (TenantOwnersSeedRoles, the Bootstrap seed plus SecretManagement), never every role of the tenant (AB#10572).
+        // (TenantOwnersSeedRoles: the Bootstrap seed edges; SecretManagement comes only through
+        // TenantOwnersSecretManagementGrant), never every role of the tenant.
         // Every identity replica runs this migration for a new tenant without a lock, so it can run after another
         // replica applied System.Identity.Bootstrap; it must never widen the seeded group (AiBudgetAdmin,
         // ClientProvisioning or any role added later).

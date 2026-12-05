@@ -1,4 +1,4 @@
-// Tests for identity-tenantowners-excluded-roles-check.js against an in-memory MongoDB mock (AB#10572).
+// Tests for identity-tenantowners-excluded-roles-check.js against an in-memory MongoDB mock.
 // Run: node scripts/tests/identity-tenantowners-excluded-roles-check.test.mjs   (no dependencies)
 //
 // The mock exposes read methods only (find/maxTimeMS/toArray/forEach/getCollectionNames/getDBNames); any other member

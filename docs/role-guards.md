@@ -245,7 +245,7 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   or store path), `ServiceAccountClientProvisioningIntegrationTests.BusPath_StillAssignsABuiltInRole_WithoutTheRoleChangeGuard`,
   `GroupMethodTests.AddMember_AClientIntoAGroupWithABuiltInRoleTheCallerLacks_IsRefused_RoleNotHeld` (method transport).
 
-## TenantOwners never carries AiBudgetAdmin or ClientProvisioning (AB#10572)
+## TenantOwners never carries AiBudgetAdmin or ClientProvisioning
 
 - **Invariant:** the migration 9→10 gives the group `TenantOwners` only the roles of `TenantOwnersSeedRoles`
   (`IdentityServerPersistence/Services/TenantOwners/`): exactly the `AssignedRole` edges of the Bootstrap seed (`seed-data/groups.yaml`).
@@ -256,11 +256,11 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   the group). `TenantOwnersSeedRolesTests` pins the set to the seed files.
 - **Why:** the migration 9→10 used to give the group every role of the tenant. Every identity replica runs the setup of a new tenant
   (migrations without a lock, then the Bootstrap apply), so one replica's migration could run after another replica's apply and add both roles;
-  every `ProvisionCurrentUser` of a system administrator into that tenant was then refused (`role-not-held [ClientProvisioning]`, counted run
-  AB#9575 on test-2). The migration now grants only `TenantOwnersSeedRoles` (rtId, or the name for a tenant from before the seed).
+  every `ProvisionCurrentUser` of a system administrator into that tenant was then refused (`role-not-held [ClientProvisioning]`). The migration now grants only `TenantOwnersSeedRoles` (rtId, or the name for a tenant from before the seed).
 - **Repair:** every setup of a child tenant takes the edges `TenantOwners -> AiBudgetAdmin/ClientProvisioning` off (warning log with the role
   names; nothing else is changed, nothing added; direct role assignments and other groups stay). The system tenant is only reported (warning, no
-  write). While a group still carries one of them, provisioning stays refused - the grant rule is not narrowed. Before a release beyond test-2,
+  write). While TenantOwners still carries one of them, every provisioning that would make the mapping a member of the group is refused (`role-not-held`
+  with the role names), also for a caller who holds the role: a provisioned administrator never receives them. Before a release to the next stage,
   `scripts/identity-tenantowners-excluded-roles-check.sh` lists the affected tenants read-only.
 - **Who loses what:** members of a repaired group lose an inherited `ClientProvisioning`/`AiBudgetAdmin` in that child tenant, which no seed ever
   granted through a group; whoever needs one gets it by an explicit role assignment of a holder.

@@ -7,7 +7,7 @@ using Xunit;
 namespace IdentityServerPersistence.UnitTests.Blueprints;
 
 /// <summary>
-///     AB#10572: <see cref="TenantOwnersSeedRoles" /> - the only roles the migration 9→10 grants TenantOwners - equals the
+///     <see cref="TenantOwnersSeedRoles" /> - the only roles the migration 9→10 grants TenantOwners - equals the
 ///     <c>AssignedRole</c> edges the System.Identity.Bootstrap seed gives the group, with the names the roles seed gives
 ///     those rtIds; SecretManagement (own one-time grant) and the two excluded roles are not in it. Pinned against the seed
 ///     files, so a new seed edge or role fails here.

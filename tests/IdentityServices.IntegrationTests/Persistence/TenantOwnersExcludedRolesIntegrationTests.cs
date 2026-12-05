@@ -19,7 +19,7 @@ using Xunit;
 namespace IdentityServices.IntegrationTests.Persistence;
 
 /// <summary>
-///     AB#10572: the group TenantOwners never carries AiBudgetAdmin or ClientProvisioning - neither through the
+///     The group TenantOwners never carries AiBudgetAdmin or ClientProvisioning - neither through the
 ///     infrastructure migration 9→10 (which runs on every identity replica for a new tenant, possibly after another
 ///     replica applied the Bootstrap blueprint) nor as left-over data, which every tenant setup removes. Real MongoDB
 ///     (Testcontainers); the fixture registers no blueprint catalog, so roles and the group are materialised in-test at
@@ -59,7 +59,7 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
         var roles = await GroupRoleIdsAsync(repo, TenantOwnersRtId);
         roles.Should().Contain(TenantManagementRtId);
         roles.Should().NotContain([AiBudgetAdminRtId, ClientProvisioningRtId, futureRole],
-            "the migration grants only the roles the Bootstrap seed defines for the group (Tyr criterion 4)");
+            "the migration grants only the roles the Bootstrap seed defines for the group ");
     }
 
     [Fact]

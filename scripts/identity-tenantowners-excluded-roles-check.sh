@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # identity-tenantowners-excluded-roles-check.sh -- READ-ONLY list of TenantOwners groups that carry AiBudgetAdmin or
-# ClientProvisioning (AB#10572).
+# ClientProvisioning.
 #
 # The group TenantOwners never carries AiBudgetAdmin or ClientProvisioning (System.Identity.Bootstrap seed). The old
 # infrastructure migration 9→10 gave the group every role of the tenant; on a cluster with several identity replicas it
-# could run after the Bootstrap apply of another replica and add both roles. From the AB#10572 identity release on,
+# could run after the Bootstrap apply of another replica and add both roles. From the identity release with this script on,
 # every child tenant setup takes these two edges off TenantOwners again (the system tenant is only reported). Run this
-# before a release beyond test-2 to see which tenants are affected and how many members each group has (they lose the
+# before a release to the next stage to see which tenants are affected and how many members each group has (they lose the
 # inherited roles in that tenant).
 #
 # Data source: the cluster's MongoDB, read directly with mongosh inside the MongoDB pod (scripts/lib/identity-mongo.sh),
