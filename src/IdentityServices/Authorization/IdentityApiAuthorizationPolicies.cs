@@ -83,11 +83,6 @@ internal static class IdentityApiAuthorizationPolicies
     internal static readonly IReadOnlyList<string> SecretAdministrationRoles = [CommonConstants.SecretManagementRole];
 
     /// <summary>
-    ///     AB#5861: the shared requirement of every API secret write (REST policy, client create/update with a secret,
-    ///     client secret methods). While <see cref="IdentityApiAuthorizationOptions.SecretManagementRoleEnforcement" /> is
-    ///     <c>Warn</c>, the previous rule (<see cref="TenantAdministrationRoles" />) still passes and is logged.
-    /// </summary>
-    /// <summary>
     ///     Roles that may read the secret metadata of clients and API resources (list, lookup). The answers carry only
     ///     metadata and opaque handles, never a stored value, so the secret administrators read them too (they need the
     ///     handle to update or delete a secret); <c>TenantManagement</c> alone does not.
@@ -95,6 +90,11 @@ internal static class IdentityApiAuthorizationPolicies
     internal static readonly IReadOnlyList<string> SecretReadRoles =
         [CommonConstants.UserManagementRole, CommonConstants.SecretManagementRole];
 
+    /// <summary>
+    ///     AB#5861: the shared requirement of every API secret write (REST policy, client create/update with a secret,
+    ///     client secret methods). While <see cref="IdentityApiAuthorizationOptions.SecretManagementRoleEnforcement" /> is
+    ///     <c>Warn</c>, the previous rule (<see cref="TenantAdministrationRoles" />) still passes and is logged.
+    /// </summary>
     internal static readonly IdentityApiRoleRequirement SecretAdministrationRequirement =
         new(SecretAdministrationRoles, WarnFallbackRoles: TenantAdministrationRoles);
 

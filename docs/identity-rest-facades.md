@@ -370,7 +370,7 @@ Parity table (REST before -> facade; the method wins unless the REST contract wo
 |---|---|---|
 | Routes, request and response bodies, status codes of a success | add `200` + `ApiSecretDto`, update / delete `200` empty | routes and status codes unchanged; add answers `ApiSecretCreatedDto` (handle instead of the stored value), update and delete take `handle` |
 | Owner not found | `404` (delete client: `NotFoundErrorDto` "Client with id … does not exist.") | unchanged (resolved in the controller; `METHOD_TARGET_NOT_FOUND` of a race maps to the same answer) |
-| Update without `valueEncrypted` | `400` with the model state | unchanged (checked before the call) |
+| Update without a secret reference (`handle`, deprecated `valueEncrypted`) | `400` with the model state | unchanged (checked before the call) |
 | Unknown secret value (update, delete) | `404` "The secret does not exist." (no echo) | unchanged (`SECRET_NOT_FOUND`) |
 | Secret named by its clear text (update, delete) | not found (`404`) | found (the method hashes it like the token endpoint); the stored value still works |
 | Duplicate records with one value | delete removes all, update the first | unchanged |

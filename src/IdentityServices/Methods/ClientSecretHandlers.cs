@@ -71,7 +71,7 @@ internal sealed class ClientRemoveSecretHandler(IServiceProvider services)
 ///     expiration date of a secret of the client. REST facade: <c>PUT system/v1/apiSecrets/client/{clientId}</c>.
 /// </summary>
 /// <remarks>
-///     The secret is named like on <c>RemoveSecret</c> (stored value or clear text); the first match is updated, its value and
+///     The secret is named like on <c>RemoveSecret</c> (handle, clear text or, deprecated, stored value); the first match is updated, its value and
 ///     type stay. An omitted description or expiration date is cleared, as the REST <c>PUT</c> replaced both. An expiration in
 ///     the past is accepted (it retires the secret). No match is <c>SECRET_NOT_FOUND</c>; a write that keeps losing against
 ///     concurrent writers is <c>CONCURRENT_CHANGE</c>.

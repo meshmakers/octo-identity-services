@@ -30,7 +30,7 @@ namespace Meshmakers.Octo.Backend.IdentityServices.TenantApi.v1.Controllers;
 [Route(IdentityServiceConstants.ApiPathPrefix + "/[controller]")]
 [ApiController]
 [ApiVersion(IdentityServiceConstants.ApiVersion1)]
-// Reads (list, lookup) need IdentitySecretReadPolicy (UserManagement) and return metadata and an opaque handle
+// Reads (list, lookup) need IdentitySecretReadPolicy (UserManagement or SecretManagement) and return metadata and an opaque handle
 // (ApiSecretHandleProtector), never the stored value or anything computed from it alone. Every write (create, rotate,
 // delete) needs IdentitySecretAdministrationPolicy (role SecretManagement, staged by
 // IdentityApiAuthorization:SecretManagementRoleEnforcement).
@@ -390,9 +390,9 @@ public class ApiSecretsController : ControllerBase
     }
 
 
-    // POST {tenant}/v1/apiSecrets/client/xyz/delete   body: { "valueEncrypted": "<stored hash>" }
+    // POST {tenant}/v1/apiSecrets/client/xyz/delete   body: { "handle": "<handle from the list>" }
     /// <summary>
-    ///     Deletes one secret of a client, named by its stored value in the body (AB#8008). A POST sub-resource, not a
+    ///     Deletes one secret of a client, named in the body by its handle (deprecated: its stored value or clear text). A POST sub-resource, not a
     ///     DELETE with a body: a DELETE body has no defined semantics (RFC 9110) and proxies and client libraries may drop
     ///     it; the API already uses POST sub-resources for actions (<c>users/{userName}/revokeSessions</c>). Facade of the CK
     ///     method <c>Client.RemoveSecret-1</c>.
@@ -462,9 +462,9 @@ public class ApiSecretsController : ControllerBase
     }
 
 
-    // POST {tenant}/v1/apiSecrets/apiResource/xyz/delete   body: { "valueEncrypted": "<stored hash>" }
+    // POST {tenant}/v1/apiSecrets/apiResource/xyz/delete   body: { "handle": "<handle from the list>" }
     /// <summary>
-    ///     Deletes one secret of an API resource, named by its stored value in the body (AB#8008), see
+    ///     Deletes one secret of an API resource, named in the body by its handle (deprecated: its stored value or clear text), see
     ///     <see cref="DeleteClientSecret" />. Facade of the CK method <c>ApiResource.RemoveSecret-1</c>.
     /// </summary>
     [HttpPost("apiResource/{apiResourceName}/" + DeleteAction)]
