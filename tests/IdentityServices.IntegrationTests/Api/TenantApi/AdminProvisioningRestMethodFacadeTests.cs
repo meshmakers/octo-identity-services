@@ -286,6 +286,8 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         var user = await CreateTestUserAsync(NewName("aps"));
         var existing = await SeedMappingAsync(sibling, user);
         // A TenantOwners edge to an excluded role in the foreign tenant: a refused call must not repair it there either.
+        // The host is started first: its start runs the setup (with the repair) for every tenant.
+        StartHost(host);
         var siblingOwners = new OctoObjectId(await TenantOwnersGroupIdAsync(sibling));
         await LinkGroupRoleAsync(sibling, siblingOwners, new OctoObjectId(await RoleIdAsync(sibling, "ClientProvisioning")));
         var caller = Admin() with { SubjectId = user.RtId.ToString(), TokenTenantId = callerTenant };
@@ -1284,6 +1286,7 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     {
         var host = Host();
         var target = await CreateChildTenantAsync();
+        StartHost(host);
         var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
         await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
         await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "AiBudgetAdmin")));
@@ -1373,6 +1376,7 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     {
         var host = Host();
         var target = await CreateChildTenantAsync();
+        StartHost(host);
         var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
         await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
         var user = await CreateTestUserAsync(NewName("dex"));
@@ -1612,6 +1616,13 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         _hosts.Add(host);
         return host;
     }
+
+    /// <summary>
+    ///     Starts <paramref name="host" /> now. Its start runs the setup of every tenant, which takes the TenantOwners edges
+    ///     to AiBudgetAdmin/ClientProvisioning off; a test that seeds such an edge starts the host first, so the edge is
+    ///     still there when the call under test runs.
+    /// </summary>
+    private static void StartHost(WebApplicationFactory<Program> host) => _ = host.Services;
 
     private async Task<CkMethodResponse> DispatchAsync(WebApplicationFactory<Program> host, CkMethodPrincipal caller,
         string methodId, object parameters, string? tenantId = null)
