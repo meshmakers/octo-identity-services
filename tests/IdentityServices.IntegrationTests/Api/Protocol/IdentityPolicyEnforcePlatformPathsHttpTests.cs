@@ -24,8 +24,8 @@ namespace IdentityServices.IntegrationTests.Api.Protocol;
 ///     adds to <c>IdentityAdministrationPolicy</c> (<c>OAuthToken</c>, <c>OAuthAuthorization</c>,
 ///     <c>VerifiedExternalIdentifier</c>, next to <c>Client</c> and <c>User</c>), a caller without the permission is refused
 ///     those types, while the identity service's own paths keep working: client credentials (the stored client secret hash
-///     is read by the identity service itself), authorization code with refresh, device code, and the verified identifier
-///     lookup of the caller binding. These paths read and write without a caller context (system session), so no data
+///     is read by the identity service itself), authorization code with refresh, device code, token introspection (same
+///     answer as without the policy), and the verified identifier lookup of the caller binding. These paths read and write without a caller context (system session), so no data
 ///     policy filters them. A dedicated policy stands in for 660…51 in Enforce, so the test does not depend on the
 ///     blueprint seed of the test tenant, and is removed afterwards.
 /// </summary>
@@ -230,6 +230,53 @@ public class IdentityPolicyEnforcePlatformPathsHttpTests : IntegrationTestBase
         }
     }
 
+    /// <summary>
+    ///     Token introspection authenticates clients, and no client holds the introspection endpoint permission (the
+    ///     API resource secrets of the former resource introspection authenticate nothing). The endpoint therefore refuses
+    ///     every caller; what this pins is that the enforcing policy does not change its answer.
+    /// </summary>
+    [Fact]
+    public async Task UnderEnforce_Introspection_AnswersAsWithoutThePolicy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await EnsureApiResourcesAsync();
+        await CreateClientAsync("enforcetest-introspect", builder => builder
+            .WithGrantTypes("client_credentials")
+            .WithScopes(ApiScope)
+            .WithSecret("SharedSecret",
+                Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(MachineSecret))))
+            .RequireClientSecret()
+            .RequirePkce(false));
+
+        var token = await PostTokenAsync(CreateAnonymousClient(), new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = "enforcetest-introspect",
+            ["client_secret"] = MachineSecret,
+            ["scope"] = ApiScope,
+            ["acr_values"] = $"tenant:{NormalizedSystemTenantId}"
+        }, ct);
+        token.StatusCode.Should().Be(HttpStatusCode.OK);
+        var accessToken = token.Body!["access_token"]!.GetValue<string>();
+
+        var before = await IntrospectAsync(accessToken, ct);
+        var permissionId = await EnforceAsync();
+        try
+        {
+            var under = await IntrospectAsync(accessToken, ct);
+
+            under.StatusCode.Should().Be(before.StatusCode, "the enforcing policy must not change the introspection answer");
+            var underError = under.Body?["error"]?.ToJsonString();
+            var underActive = under.Body?["active"]?.ToJsonString();
+            underError.Should().Be(before.Body?["error"]?.ToJsonString());
+            underActive.Should().Be(before.Body?["active"]?.ToJsonString());
+        }
+        finally
+        {
+            await RemoveAsync(permissionId);
+        }
+    }
+
     [Fact]
     public async Task UnderEnforce_TheVerifiedIdentifierLookup_OfTheCallerBinding_Works()
     {
@@ -320,6 +367,29 @@ public class IdentityPolicyEnforcePlatformPathsHttpTests : IntegrationTestBase
         catch (JsonException)
         {
             // not JSON - the assertions report the status
+        }
+
+        return new TokenResult(response.StatusCode, body);
+    }
+
+    private async Task<TokenResult> IntrospectAsync(string accessToken, CancellationToken ct)
+    {
+        var response = await CreateAnonymousClient().PostAsync("/connect/introspect", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["client_id"] = "enforcetest-introspect",
+                ["client_secret"] = MachineSecret,
+                ["token"] = accessToken
+            }), ct);
+        var raw = await response.Content.ReadAsStringAsync(ct);
+        JsonObject? body = null;
+        try
+        {
+            body = JsonNode.Parse(raw) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            // not JSON - the assertions compare the status
         }
 
         return new TokenResult(response.StatusCode, body);

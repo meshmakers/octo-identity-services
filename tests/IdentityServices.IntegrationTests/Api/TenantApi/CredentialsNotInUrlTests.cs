@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
+using Meshmakers.Octo.Backend.IdentityServices.OpenIddict;
 using Microsoft.AspNetCore.Hosting;
 using Meshmakers.Common.Shared;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -182,7 +183,9 @@ public class CredentialsNotInUrlTests : IntegrationTestBase
         var lookup = await _client.PostAsJsonAsync(TenantApiUrl($"apiSecrets/{kind}/{owner}/lookup"),
             new { valueEncrypted = hash }, ct);
         lookup.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await lookup.Content.ReadFromJsonAsync<JsonObject>(ct))!["valueEncrypted"]!.GetValue<string>().Should().Be(hash);
+        var lookupRaw = await lookup.Content.ReadAsStringAsync(ct);
+        lookupRaw.Should().NotContain(hash, "the answer names the secret by a handle, never by its stored value");
+        JsonNode.Parse(lookupRaw)!["handle"]!.GetValue<string>().Should().StartWith("osh1.");
 
         var delete = await _client.PostAsJsonAsync(TenantApiUrl($"apiSecrets/{kind}/{owner}/delete"),
             new { valueEncrypted = hash }, ct);
@@ -274,7 +277,8 @@ public class CredentialsNotInUrlTests : IntegrationTestBase
         var response = await _client.PostAsJsonAsync(TenantApiUrl($"apiSecrets/{kind}/{owner}"), new { }, ct);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var dto = (await response.Content.ReadFromJsonAsync<JsonObject>(ct))!;
-        return (dto["valueClearText"]!.GetValue<string>(), dto["valueEncrypted"]!.GetValue<string>());
+        var clearText = dto["valueClearText"]!.GetValue<string>();
+        return (clearText, OctoSecretHasher.HashSecret(clearText));
     }
 
     private async Task<List<string>> GetStoredSecretValuesAsync(string kind, string owner)

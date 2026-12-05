@@ -5,6 +5,15 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (security): the REST secret endpoints (`apiSecrets/client/{clientId}` and `apiSecrets/apiResource/{name}`: list,
+  lookup, create) no longer return the stored secret value (an unsalted SHA-256 of the secret). Each secret carries an
+  opaque `handle` instead (Data Protection, bound to tenant, owner and secret, valid one hour) and its `type`. Lookup,
+  update and delete take `{ "handle": … }`; the `RemoveSecret` / `UpdateSecret` methods accept a handle as
+  `secretValue`. The by-value variants (`valueEncrypted`, the legacy path) are deprecated, stay for one release and also
+  accept the clear text. Reading secrets needs `UserManagement`; `TenantManagement` alone is refused (403). Update
+  octo-cli and the SDK to the versions that use the handle. Client authentication is unchanged.
+- Test: token introspection answers the same with and without an enforcing identity data policy.
+
 - Fix (security): the only user administrator of a tenant may grant themselves app and custom roles (never a
   platform role or a role named like one), directly or through a group, while they are the only effective holder of
   `UserManagement`, sign in as a local user (no `act`, no client, no `xt_`) and no administrator was removed in the last

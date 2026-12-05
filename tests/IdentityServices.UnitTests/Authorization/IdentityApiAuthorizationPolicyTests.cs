@@ -391,6 +391,19 @@ public class IdentityApiAuthorizationPolicyTests
                                                     m.Contains("user-1") && m.Contains(CustomerTenantId));
     }
 
+    [Theory]
+    [InlineData("UserManagement", true)]
+    [InlineData("TenantManagement", false)]
+    [InlineData("SecretManagement", false)]
+    [InlineData("AdminPanelManagement", false)]
+    public async Task SecretRead_NeedsUserManagement_TenantManagementAloneIsRefused(string role, bool allowed)
+    {
+        var service = CreateAuthorizationService();
+
+        (await AuthorizeAsync(service, Principal([role]), IdentityServiceConstants.IdentitySecretReadPolicy))
+            .Should().Be(allowed);
+    }
+
     [Fact]
     public void ClientMirrorRotateSecret_UsesTheSecretPolicy()
     {
@@ -399,7 +412,7 @@ public class IdentityApiAuthorizationPolicyTests
     }
 
     [Fact]
-    public void ApiSecretsController_EveryWrite_UsesTheSecretPolicy_AndEveryReadTheTenantAdministrationReadPolicy()
+    public void ApiSecretsController_EveryWrite_UsesTheSecretPolicy_AndEveryReadTheSecretReadPolicy()
     {
         var actions = EnumerateActions().Where(a => a.Name.StartsWith(nameof(ApiSecretsController) + ".")).ToList();
         actions.Should().HaveCountGreaterThan(10);
@@ -409,7 +422,7 @@ public class IdentityApiAuthorizationPolicyTests
             var verbs = method.GetCustomAttributes<HttpMethodAttribute>().SelectMany(a => a.HttpMethods).ToList();
             var isRead = verbs.All(v => v == "GET") || ReadOnlyPostAllowList.ContainsKey(name);
             policy.Should().Be(isRead
-                    ? IdentityServiceConstants.IdentityTenantAdministrationReadPolicy
+                    ? IdentityServiceConstants.IdentitySecretReadPolicy
                     : IdentityServiceConstants.IdentitySecretAdministrationPolicy,
                 $"{name} ({string.Join(",", verbs)})");
         }
@@ -439,9 +452,9 @@ public class IdentityApiAuthorizationPolicyTests
     private static readonly Dictionary<string, string> ReadOnlyPostAllowList = new()
     {
         [$"{nameof(ApiSecretsController)}.{nameof(ApiSecretsController.LookupClientSecret)}"] =
-            IdentityServiceConstants.IdentityTenantAdministrationReadPolicy,
+            IdentityServiceConstants.IdentitySecretReadPolicy,
         [$"{nameof(ApiSecretsController)}.{nameof(ApiSecretsController.LookupApiResourceSecret)}"] =
-            IdentityServiceConstants.IdentityTenantAdministrationReadPolicy
+            IdentityServiceConstants.IdentitySecretReadPolicy
     };
 
     private static readonly string[] RoleBasedPolicies =
@@ -453,6 +466,7 @@ public class IdentityApiAuthorizationPolicyTests
         IdentityServiceConstants.IdentityDirectoryReadPolicy,
         IdentityServiceConstants.IdentityServiceAdministrationPolicy,
         IdentityServiceConstants.IdentitySecretAdministrationPolicy,
+        IdentityServiceConstants.IdentitySecretReadPolicy,
         IdentityServiceConstants.IdentityCrossTenantGrantPermissionsPolicy
     ];
 
@@ -462,6 +476,7 @@ public class IdentityApiAuthorizationPolicyTests
         IdentityServiceConstants.IdentityTenantAdministrationReadPolicy,
         IdentityServiceConstants.IdentityDirectoryReadPolicy,
         IdentityServiceConstants.IdentityUserDirectoryReadPolicy,
+        IdentityServiceConstants.IdentitySecretReadPolicy,
         IdentityServiceConstants.IdentityApiReadOnlyPolicy
     ];
 

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace IdentityServerPersistence.SystemStores.DataProtection;
 
@@ -17,7 +18,8 @@ public static class OctoDataProtectionServiceCollectionExtensions
     ///     Registers Data Protection with the key ring persisted in MongoDB (system tenant, shared by all pods,
     ///     <see cref="DataProtectionKeyStore" />), encrypted at rest with the platform key ring (AB#5530), and the
     ///     startup check <see cref="DataProtectionKeyRingStartupService" />. Needs <c>ISecretAttributeProtector</c>
-    ///     (<c>AddRuntimeEngine()</c>).
+    ///     (<c>AddRuntimeEngine()</c>). Also registers <see cref="ApiSecretHandleProtector" />, whose handles are protected
+    ///     with this key ring, so a handle one pod issues resolves on every pod.
     /// </summary>
     public static IServiceCollection AddOctoDataProtectionKeyRing(this IServiceCollection services)
     {
@@ -28,6 +30,8 @@ public static class OctoDataProtectionServiceCollectionExtensions
         services.AddDataProtection()
             .SetApplicationName(ApplicationName);
         services.AddHostedService<DataProtectionKeyRingStartupService>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ApiSecretHandleProtector>();
         return services;
     }
 }

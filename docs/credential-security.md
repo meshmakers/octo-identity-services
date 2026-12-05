@@ -113,12 +113,12 @@ in the path. Decided by Gerald 2026-11-01:
 
 `tests/IdentityServices.IntegrationTests/Api/TenantApi/IdentityCredentialGuardRestTests` pins the credential guarantees of the tenant API v1:
 no stored user credential is returned and no caller-supplied hash, security stamp or token is accepted, and no client secret is returned
-in clear text (a `clientSecret` is accepted on create and update and stored hashed; the secret endpoints return the stored hash as the handle). In detail: a user whose `PasswordHash`, `SecurityStamp`, authenticator key and recovery codes hold fixed dummy values
+in clear text (a `clientSecret` is accepted on create and update and stored hashed; the secret endpoints return an opaque handle, never the stored hash). In detail: a user whose `PasswordHash`, `SecurityStamp`, authenticator key and recovery codes hold fixed dummy values
 (written through `UserManager` and the user store, as the service does) is read through `users`, `users/GetPaged`, `users/{name|email|rtId}`,
 `users/directory`, `users/{name}/roles|directRoles`, `groups` (all reads, the user as a member); `PUT users/{name}` and `POST users` with
 `passwordHash` / `securityStamp` / `userTokens` / `password` in the body change no credential; `GET clients` (all reads) carries neither
 the clear text nor the stored hash of a client secret, a secret record in a client body is not bound and `clientSecret` is stored hashed;
-`apiSecrets/client/{id}` and its `lookup` return the stored hash (the handle, by design) but never the clear text. A capturing log provider
+`apiSecrets/client/{id}` and its `lookup` return an opaque handle, never the stored hash or the clear text. A capturing log provider
 at Debug (the MongoDB command log of every store write included) must carry no dummy value, and must contain the rendered command of the
 seed write (non-vacuous). There is no export endpoint in this service. Path table of all repositories: `octo-documentation/src/octo-mesh-documentation/docs/technologyGuide/constructionKits/ckLanguage2/accessModifiers.md` § Regression tests.
 
@@ -247,10 +247,12 @@ platform, so a `TenantManagement` holder still gets those answers. The identity 
 open their sessions without a caller context, so no data policy filters them
 (`IdentityPolicyEnforcePlatformPathsHttpTests`: client credentials with the stored hash and a wrong secret, authorization
 code with refresh, device flow, verified identifier lookup, each under an enforcing policy on these types). Token
-introspection has no such test (API resource secrets authenticate nothing since OpenIddict). **Not yet proven by a
-test:** the mesh adapter's caller binding (`CkEmailUserLookup`, `CkPhoneUserLookup`, `CkEntraIdUserLookup`) opens its
-session without a caller context in the code as well, but no integration test runs it under an enforcing policy. Do not
-switch a tenant with a Mesh Adapter to Enforce before that test exists.
+introspection is refused to every client (no client holds the introspection endpoint permission; API resource secrets
+authenticate nothing since OpenIddict); `UnderEnforce_Introspection_AnswersAsWithoutThePolicy` pins that the policy does
+not change its answer. The mesh adapter's caller binding
+(`CkEmailUserLookup`, `CkPhoneUserLookup`, `CkEntraIdUserLookup`) opens its session without a caller context as well;
+octo-mesh-adapter `CallerBindingEnforceIntegrationTests` runs each lookup under an enforcing policy on the verified
+identifiers, users and roles (with a control that a caller session reads no binding).
 
 **Stored secret values.** With the engine and asset repository releases that carry the read projection (engine
 `WithheldAttributeValues`, the first releases after this change; older engine or asset repository versions still return
@@ -261,8 +263,18 @@ description and expiration stay readable. The RT export never contained them (ow
 is unchanged (the identity service reads the hash from its own store). This is a read projection without a CK change; the
 next System.Identity major makes the assignments `access: Hidden`.
 
-**Open:** the REST list `GET {tenant}/v1/apiSecrets/client/{clientId}` and `.../apiResource/{name}` (and the legacy
-`GET .../{value}` lookups, `ApiSecretsController`, policy `IdentityTenantAdministrationReadPolicy`: scope `octo_api` or
-`octo_api.read_only` plus `TenantManagement` or `UserManagement`) still return the stored value, because octo-cli and MCP
-(`get_client_secrets`, `get_api_resource_secrets`) use it as the reference for update and delete. These endpoints read
-through the identity store (system session), so a data policy in Enforce does not narrow them.
+**REST secret endpoints.** The REST list `GET {tenant}/v1/apiSecrets/client/{clientId}` and `.../apiResource/{name}`,
+the lookups and the create answer return type, description, expiration and an opaque handle
+(`ApiSecretHandleProtector`), never the stored value. Invariant: no stored secret value, and nothing a caller could
+compute from a guessed clear text, leaves the service. The handle is authenticated encryption under the shared Data
+Protection key ring, binds tenant, owner kind, owner and a fingerprint of the secret (inside the ciphertext only), and
+expires after one hour. Abuse cases, each with a test: a handle of tenant A in tenant B, of another owner or owner kind,
+expired, altered, forged or malformed names no secret and never throws (`ApiSecretHandleProtectorTests`); over REST a
+foreign or forged handle is 404 on lookup, update and delete, never 500, and is not echoed (`ApiSecretsControllerTests`
+`Handle_*`, `ForgedHandle_*`). The by-value variants (body `valueEncrypted`, the legacy path) stay for one release and
+accept the stored value or the clear text, compared in fixed time. Reading needs `UserManagement`
+(`IdentitySecretReadPolicy`); `TenantManagement` alone gets 403. Client authentication is unchanged
+(`IdentityPolicyEnforcePlatformPathsHttpTests.UnderEnforce_ClientCredentials_IssuesAToken`,
+`ApiSecretsControllerTests.Handle_FromTheList_LooksUp_Updates_AndDeletes_ExactlyThatSecret`). Mirrored clients carry a
+verbatim copy of the original's secret hashes (`docs/client-mirroring.md`), so before this change an administrator of a
+child tenant could read the hash of a parent client's secret here; no REST answer carries a hash now.

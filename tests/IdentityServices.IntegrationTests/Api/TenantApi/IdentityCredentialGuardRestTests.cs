@@ -234,7 +234,8 @@ public class IdentityCredentialGuardRestTests : IntegrationTestBase, IDisposable
         foreach (var body in new[] { list, lookupBody })
         {
             body.Should().NotContain(DummyClientSecret);
-            body.Should().Contain(storedHash, "the stored hash is the handle of the secret (by design)");
+            body.Should().NotContain(storedHash, "secrets are named by an opaque handle, never by their stored hash");
+            body.Should().Contain("\"handle\":\"osh1.");
         }
 
         _logs.Messages.Should().Contain(m => IsMongoCommandNaming(m, clientId),

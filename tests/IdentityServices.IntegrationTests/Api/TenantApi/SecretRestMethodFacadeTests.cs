@@ -160,8 +160,9 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
         added.StatusCode.Should().Be(HttpStatusCode.OK, await added.Content.ReadAsStringAsync(ct));
         var body = (await added.Content.ReadFromJsonAsync<JsonObject>(ct))!;
         var clearText = body["valueClearText"]!.GetValue<string>();
-        var hash = body["valueEncrypted"]!.GetValue<string>();
-        hash.Should().Be(OctoSecretHasher.HashSecret(clearText), "the REST body keeps the stored hash next to the clear text");
+        var hash = OctoSecretHasher.HashSecret(clearText);
+        body["valueEncrypted"].Should().BeNull("the REST body carries the clear text once and a handle, never the stored hash");
+        body["handle"]!.GetValue<string>().Should().StartWith("osh1.");
         body["description"]!.GetValue<string>().Should().Be("facade");
         (await StoredAsync(kind, owner.Name)).Should().ContainSingle(s => s.Value == hash);
 
@@ -173,8 +174,8 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
         // remove (body variant), then add + remove through the legacy path variant
         (await http.PostAsJsonAsync(SecretsUrl(kind, owner.Name) + "/delete", new { valueEncrypted = hash }, ct))
             .StatusCode.Should().Be(HttpStatusCode.OK);
-        var second = (await (await http.PostAsJsonAsync(SecretsUrl(kind, owner.Name), new { }, ct))
-            .Content.ReadFromJsonAsync<JsonObject>(ct))!["valueEncrypted"]!.GetValue<string>();
+        var second = OctoSecretHasher.HashSecret((await (await http.PostAsJsonAsync(SecretsUrl(kind, owner.Name), new { }, ct))
+            .Content.ReadFromJsonAsync<JsonObject>(ct))!["valueClearText"]!.GetValue<string>());
         (await http.DeleteAsync(SecretsUrl(kind, owner.Name) + "/" + Uri.EscapeDataString(second.EncodeBase64()), ct))
             .StatusCode.Should().Be(HttpStatusCode.OK);
         (await StoredAsync(kind, owner.Name)).Should().BeEmpty();
@@ -228,9 +229,9 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
         var expires = DateTime.UtcNow.AddDays(30);
 
         // add
-        var restHash = (await (await http.PostAsJsonAsync(SecretsUrl(kind, restOwner.Name),
+        var restHash = OctoSecretHasher.HashSecret((await (await http.PostAsJsonAsync(SecretsUrl(kind, restOwner.Name),
             new { description = "p", expirationDate = expires }, ct)).Content.ReadFromJsonAsync<JsonObject>(ct))!
-            ["valueEncrypted"]!.GetValue<string>();
+            ["valueClearText"]!.GetValue<string>());
         var added = await DispatchAsync(host, Admin(), add, kind, methodOwner.RtId,
             AddParameters(kind, "p", expires));
         added.Success.Should().BeTrue(added.Error?.Code);
@@ -293,7 +294,7 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
         (await RequestTokenAsync(host, owner.Name, clearText)).Should().Be(HttpStatusCode.OK);
 
         (await http.PostAsJsonAsync(SecretsUrl(ClientKind, owner.Name) + "/delete",
-            new { valueEncrypted = body["valueEncrypted"]!.GetValue<string>() }, ct)).StatusCode.Should()
+            new { handle = body["handle"]!.GetValue<string>() }, ct)).StatusCode.Should()
             .Be(HttpStatusCode.OK);
         (await RequestTokenAsync(host, owner.Name, clearText)).Should().Be(HttpStatusCode.Unauthorized);
     }

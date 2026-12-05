@@ -224,7 +224,10 @@ generate / update / remove, version-checked write, cache event and audit; `Clien
 `Methods:Identity:EnablePasswordMethods`** (off = `METHOD_HANDLER_NOT_AVAILABLE` for the gateway) and registered **local only** while it is off, because the REST
 secret write endpoints of `ApiSecretsController` are their facades (`docs/identity-rest-facades.md`).
 
-- **Update** (`UpdateSecret`): names the secret like `RemoveSecret` (stored value or clear text), replaces description and expiration date of the first match
+- **Naming a secret** (`secretValue` of `RemoveSecret` / `UpdateSecret`): a handle the REST secret list issued (`ApiSecretHandleProtector`: bound to tenant,
+  owner kind and owner, one hour; an invalid, expired or foreign handle matches nothing, `SECRET_NOT_FOUND`), else the stored value or the clear text (fixed-time
+  compare). The REST answers no longer return the stored value, so callers use the handle or the clear text.
+- **Update** (`UpdateSecret`): names the secret like `RemoveSecret`, replaces description and expiration date of the first match
   (an omitted value is cleared, as the REST `PUT` did), keeps value and `Type`; an expiration in the past is accepted (it retires the secret); the reserved mirror
   description is refused as on `AddSecret`, and so is any update of a mirror's own secret (the record that carries it). Errors `SECRET_NOT_FOUND`, `CONCURRENT_CHANGE`.
 - **API resource** (introspection secrets): the same generator, format, rules and audit as the client methods (the owner has no public variant, so no
@@ -242,7 +245,7 @@ secret write endpoints of `ApiSecretsController` are their facades (`docs/identi
 | Generate | 32 bytes CSPRNG, URL-safe Base64, stored as Base64 SHA-256 | the same (`ClientMirrorSecrets.GenerateSecret`, `OctoSecretHasher.HashSecret`), record `Type = SharedSecret`; the clear text is the result, returned once |
 | Public client | accepted | `CLIENT_SECRET_NOT_REQUIRED` (it never authenticates with a secret) |
 | Expiration in the past | accepted | `METHOD_VALIDATION_FAILED` (`field=expirationDate`) |
-| Remove | by the stored value (Base64 in the route); 404 without the value (since the predicate delete; before it, the delete removed nothing, see below) | by the stored value **or** the clear text (hashed, fixed-time compare); every match removed with `RemoveAll`; no match = `SECRET_NOT_FOUND` without parameters |
+| Remove | by the stored value (Base64 in the route); 404 without the value (since the predicate delete; before it, the delete removed nothing, see below) | by a handle, the stored value **or** the clear text (fixed-time compare); every match removed with `RemoveAll`; no match = `SECRET_NOT_FOUND` without parameters |
 | Write | `IOctoClientStore.MutateAsync` (version-checked, mirror sync) + `CorsClientsUpdate` | version-checked read-modify-write of the client (`MutateClientAsync`: read, change, replace with the read `rtVersion`, re-read and re-apply on `RtVersionConflictException`, 20 attempts), so concurrent adds keep every secret and an add never brings a removed secret back; then mirror sync and `CorsClientsUpdate`, both best effort (5 s bound for the publish: a committed change is never reported as failed) |
 | Description | free text | `octo:mirror-own-secret` (the marker of a mirror's own secret) = `METHOD_VALIDATION_FAILED` (`field=description`) |
 

@@ -57,21 +57,23 @@ public class ApiSecretsControllerTests : IntegrationTestBase
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(ct));
         var dto = (await response.Content.ReadFromJsonAsync<JsonObject>(ct))!;
         var clearText = dto["valueClearText"]!.GetValue<string>();
-        var stored = dto["valueEncrypted"]!.GetValue<string>();
         dto["description"]!.GetValue<string>().Should().Be("cli");
+        dto["valueEncrypted"].Should().BeNull("the answer never carries the stored value");
+        dto["handle"]!.GetValue<string>().Should().StartWith("osh1.");
+        var stored = Sha(SHA256.HashData, clearText);
 
         // At least 256 bit from the CSPRNG, stored as Base64(SHA-256) in the existing format.
         Base64Url.DecodeFromChars(clearText).Length.Should().BeGreaterThanOrEqualTo(32);
-        stored.Should().Be(Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(clearText))));
+        (await GetStoredClientSecretsAsync(clientId)).Should().Equal(stored);
 
         (await RequestTokenAsync(clientId, clearText)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await RequestTokenAsync(clientId, clearText + "x")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        // A later GET exposes only the stored hash, never the clear text.
+        // A later GET exposes a handle, never the stored hash or the clear text.
         var list = await Client.GetAsync(SecretsUrl("client", clientId), ct);
         var raw = await list.Content.ReadAsStringAsync(ct);
         list.StatusCode.Should().Be(HttpStatusCode.OK);
-        raw.Should().Contain(stored).And.NotContain(clearText);
+        raw.Should().NotContain(stored).And.NotContain(clearText).And.Contain("\"handle\":\"osh1.");
         raw.Should().Contain("\"cli\"", "the description of the request is persisted");
     }
 
@@ -100,7 +102,7 @@ public class ApiSecretsControllerTests : IntegrationTestBase
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var dto = (await response.Content.ReadFromJsonAsync<JsonObject>(ct))!;
         dto["valueClearText"]!.GetValue<string>().Should().NotBe(evilClear);
-        dto["valueEncrypted"]!.GetValue<string>().Should().NotBe(evilHash);
+        dto["valueEncrypted"].Should().BeNull();
 
         var stored = await GetStoredClientSecretsAsync(clientId);
         stored.Should().NotContain(evilHash);
@@ -175,13 +177,14 @@ public class ApiSecretsControllerTests : IntegrationTestBase
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(ct));
         var dto = (await response.Content.ReadFromJsonAsync<JsonObject>(ct))!;
         var clearText = dto["valueClearText"]!.GetValue<string>();
-        var stored = dto["valueEncrypted"]!.GetValue<string>();
+        dto["valueEncrypted"].Should().BeNull("the answer never carries the stored value");
+        var stored = (await GetStoredApiResourceSecretsAsync(name)).Single().Value!;
         Base64Url.DecodeFromChars(clearText).Length.Should().BeGreaterThanOrEqualTo(32);
         OctoSecretHasher.Matches(clearText, stored).Should().BeTrue();
 
         var list = await Client.GetAsync(SecretsUrl("apiResource", name), ct);
         var raw = await list.Content.ReadAsStringAsync(ct);
-        raw.Should().Contain(stored).And.NotContain(clearText);
+        raw.Should().NotContain(stored).And.NotContain(clearText).And.Contain("\"handle\":\"osh1.");
     }
 
     [Fact]
@@ -396,7 +399,8 @@ public class ApiSecretsControllerTests : IntegrationTestBase
         var created = new List<string>();
         foreach (var response in responses.Skip(deletes.Count))
         {
-            created.Add((await response.Content.ReadFromJsonAsync<JsonObject>(ct))!["valueEncrypted"]!.GetValue<string>());
+            created.Add(Sha(SHA256.HashData,
+                (await response.Content.ReadFromJsonAsync<JsonObject>(ct))!["valueClearText"]!.GetValue<string>()));
         }
 
         (await GetStoredSecretValuesAsync(kind, target)).Should().BeEquivalentTo(created);
@@ -479,7 +483,7 @@ public class ApiSecretsControllerTests : IntegrationTestBase
         {
             var dto = (await response.Content.ReadFromJsonAsync<JsonObject>(ct))!;
             secrets.Add(dto["valueClearText"]!.GetValue<string>());
-            secrets.Add(dto["valueEncrypted"]!.GetValue<string>());
+            secrets.Add(dto["handle"]!.GetValue<string>());
         }
 
         // A rejected create (unknown client) must not leak anything either.
@@ -565,7 +569,7 @@ public class ApiSecretsControllerTests : IntegrationTestBase
 
     [Theory]
     [MemberData(nameof(SecretRoleMatrix))]
-    public async Task SecretRoleMatrix_ReadsNeedTenantAdministration_WritesNeedSecretManagement_StagedByTheSwitch(
+    public async Task SecretRoleMatrix_ReadsNeedUserManagement_WritesNeedSecretManagement_StagedByTheSwitch(
         string roleSet, string operation, string kind, bool enforce)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -588,7 +592,7 @@ public class ApiSecretsControllerTests : IntegrationTestBase
 
         var tenantAdministrator = roles.Contains(TenantManagement) || roles.Contains(UserManagement);
         var expected = operation == "GET"
-            ? tenantAdministrator
+            ? roles.Contains(UserManagement)
             : roles.Contains(SecretManagement) || (!enforce && tenantAdministrator);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (expected)
@@ -600,7 +604,7 @@ public class ApiSecretsControllerTests : IntegrationTestBase
             response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
             // AB#5227 shape: the reason names the missing role.
             var message = JsonNode.Parse(body)!["message"]!.GetValue<string>();
-            message.Should().Contain(operation == "GET" ? $"'{TenantManagement}'" : $"'{SecretManagement}'");
+            message.Should().Contain(operation == "GET" ? $"'{UserManagement}'" : $"'{SecretManagement}'");
         }
 
         // A refused write changed nothing.
@@ -613,22 +617,141 @@ public class ApiSecretsControllerTests : IntegrationTestBase
     [Theory]
     [InlineData("client")]
     [InlineData("apiResource")]
-    public async Task SecretList_NeverContainsAClearText_ForAnyCaller(string kind)
+    public async Task SecretList_NeverContainsAClearTextOrTheStoredValue_ForAnyCaller(string kind)
     {
         var ct = TestContext.Current.CancellationToken;
         var target = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
         var (clearText, hash) = await CreateSecretAsync(kind, target);
 
         using var mode = SecretManagementMode(IdentityApiRoleEnforcementMode.Enforce);
-        foreach (var roles in new[] { new[] { TenantManagement }, [SecretManagement, TenantManagement] })
+        foreach (var roles in new[] { new[] { UserManagement }, [SecretManagement, UserManagement] })
         {
             var response = await Caller(roles).GetAsync(SecretsUrl(kind, target), ct);
             var raw = await response.Content.ReadAsStringAsync(ct);
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            raw.Should().Contain(hash).And.NotContain(clearText);
+            raw.Should().NotContain(hash).And.NotContain(clearText).And.NotContain(hash.EncodeBase64());
             var entry = JsonNode.Parse(raw)!.AsArray().Should().ContainSingle().Subject!.AsObject();
             (entry["valueClearText"]?.GetValue<string?>()).Should().BeNull("the clear text is shown once, at creation");
+            entry.ContainsKey("valueEncrypted").Should().BeFalse("the stored value is never returned");
+            entry["handle"]!.GetValue<string>().Should().StartWith("osh1.");
+            entry["type"]!.GetValue<string>().Should().NotBeNullOrEmpty();
         }
+    }
+
+    // ---------------------------------------------------------------- handles
+
+    [Theory]
+    [InlineData("client")]
+    [InlineData("apiResource")]
+    public async Task Handle_FromTheList_LooksUp_Updates_AndDeletes_ExactlyThatSecret(string kind)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var target = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
+        var (revokedClearText, revokedHash) = await CreateSecretAsync(kind, target);
+        var (keptClearText, keptHash) = await CreateSecretAsync(kind, target);
+        await Client.PutAsJsonAsync(SecretsUrl(kind, target), new { valueEncrypted = revokedHash, description = "to-revoke" }, ct);
+        var handle = await HandleOfAsync(kind, target, "to-revoke");
+
+        var lookup = await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/lookup", new { handle }, ct);
+        lookup.StatusCode.Should().Be(HttpStatusCode.OK, await lookup.Content.ReadAsStringAsync(ct));
+        (await lookup.Content.ReadFromJsonAsync<JsonObject>(ct))!["description"]!.GetValue<string>().Should().Be("to-revoke");
+
+        var update = await Client.PutAsJsonAsync(SecretsUrl(kind, target), new { handle, description = "renamed" }, ct);
+        update.StatusCode.Should().Be(HttpStatusCode.OK, await update.Content.ReadAsStringAsync(ct));
+        (await HandleOfAsync(kind, target, "renamed")).Should().NotBeNull();
+
+        var delete = await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/delete", new { handle }, ct);
+        delete.StatusCode.Should().Be(HttpStatusCode.OK, await delete.Content.ReadAsStringAsync(ct));
+        (await GetStoredSecretValuesAsync(kind, target)).Should().Equal(keptHash);
+        if (kind == "client")
+        {
+            (await RequestTokenAsync(target, revokedClearText)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await RequestTokenAsync(target, keptClearText)).StatusCode.Should().Be(HttpStatusCode.OK,
+                "client credentials authentication is unchanged");
+        }
+    }
+
+    [Theory]
+    [InlineData("client")]
+    [InlineData("apiResource")]
+    public async Task Handle_OfAnotherOwner_IsNotFound_AndChangesNothing(string kind)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var owner = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
+        var other = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
+        await CreateSecretAsync(kind, owner);
+        var (_, otherHash) = await CreateSecretAsync(kind, other);
+        var foreignHandle = await HandleOfAsync(kind, owner, null);
+
+        var lookup = await Client.PostAsJsonAsync(SecretsUrl(kind, other) + "/lookup", new { handle = foreignHandle }, ct);
+        var delete = await Client.PostAsJsonAsync(SecretsUrl(kind, other) + "/delete", new { handle = foreignHandle }, ct);
+        var update = await Client.PutAsJsonAsync(SecretsUrl(kind, other), new { handle = foreignHandle, description = "x" }, ct);
+
+        lookup.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        delete.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        update.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await GetStoredSecretValuesAsync(kind, other)).Should().Equal(otherHash);
+    }
+
+    [Theory]
+    [InlineData("client", "osh1.")]
+    [InlineData("client", "osh1.Zm9yZ2VkLWhhbmRsZQ")]
+    [InlineData("client", "osh1.!!not-base64!!")]
+    [InlineData("apiResource", "osh1.CfDJ8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    public async Task ForgedHandle_Is4xx_Never500_AndEchoesNothing(string kind, string forged)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var target = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
+        var (_, hash) = await CreateSecretAsync(kind, target);
+
+        var responses = new[]
+        {
+            await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/lookup", new { handle = forged }, ct),
+            await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/delete", new { handle = forged }, ct),
+            await Client.PutAsJsonAsync(SecretsUrl(kind, target), new { handle = forged, description = "x" }, ct)
+        };
+
+        foreach (var response in responses)
+        {
+            ((int)response.StatusCode).Should().BeInRange(400, 499);
+            (await response.Content.ReadAsStringAsync(ct)).Should().NotContain(forged);
+        }
+
+        (await GetStoredSecretValuesAsync(kind, target)).Should().Equal(hash);
+    }
+
+    [Theory]
+    [InlineData("client")]
+    [InlineData("apiResource")]
+    public async Task DeprecatedLookup_AcceptsTheClearText_AndAnswersWithAHandle(string kind)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var target = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
+        var (clearText, hash) = await CreateSecretAsync(kind, target);
+
+        var byClearText = await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/lookup", new { valueEncrypted = clearText }, ct);
+        var wrong = await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/lookup",
+            new { valueEncrypted = clearText + "x" }, ct);
+
+        byClearText.StatusCode.Should().Be(HttpStatusCode.OK);
+        var raw = await byClearText.Content.ReadAsStringAsync(ct);
+        raw.Should().NotContain(clearText).And.NotContain(hash).And.Contain("\"handle\":\"osh1.");
+        wrong.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await wrong.Content.ReadAsStringAsync(ct)).Should().NotContain(clearText);
+    }
+
+    [Theory]
+    [InlineData("client")]
+    [InlineData("apiResource")]
+    public async Task Lookup_WithNeitherHandleNorValue_Is400(string kind)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var target = kind == "client" ? await CreateMachineClientAsync() : await CreateApiResourceAsync();
+
+        (await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/lookup", new { }, ct)).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest);
+        (await Client.PostAsJsonAsync(SecretsUrl(kind, target) + "/delete", new { handle = "  " }, ct)).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -816,7 +939,19 @@ public class ApiSecretsControllerTests : IntegrationTestBase
         var response = await Client.PostAsJsonAsync(SecretsUrl(kind, id), new { }, ct);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var dto = (await response.Content.ReadFromJsonAsync<JsonObject>(ct))!;
-        return (dto["valueClearText"]!.GetValue<string>(), dto["valueEncrypted"]!.GetValue<string>());
+        var clearText = dto["valueClearText"]!.GetValue<string>();
+        return (clearText, Sha(SHA256.HashData, clearText));
+    }
+
+    /// <summary>The handle the list returns for the secret with the description (any secret when it is null).</summary>
+    private async Task<string?> HandleOfAsync(string kind, string id, string? description)
+    {
+        var raw = await Client.GetStringAsync(SecretsUrl(kind, id), TestContext.Current.CancellationToken);
+        return JsonNode.Parse(raw)!.AsArray()
+            .Select(e => e!.AsObject())
+            .Where(e => description == null || e["description"]?.GetValue<string>() == description)
+            .Select(e => e["handle"]!.GetValue<string>())
+            .FirstOrDefault();
     }
 
     private async Task<List<RtSecretRecord>> GetStoredApiResourceSecretsAsync(string name)

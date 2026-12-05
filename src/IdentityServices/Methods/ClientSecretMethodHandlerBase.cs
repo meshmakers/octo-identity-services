@@ -1,5 +1,6 @@
 using IdentityServerPersistence.Services;
 using IdentityServerPersistence.SystemStores;
+using IdentityServerPersistence.SystemStores.DataProtection;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -101,6 +102,9 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
 
     /// <summary>The stored secret list of the owner, created when it has none.</summary>
     protected abstract IAttributeValueList<RtSecretRecord> EnsureSecrets(TOwner owner);
+
+    /// <summary>The owner kind bound into a secret handle (<see cref="ApiSecretHandleProtector" />).</summary>
+    protected abstract ApiSecretOwnerKind OwnerKind { get; }
 
     /// <summary>
     ///     Decides whether the validated principal may administer secrets: scope <c>octo_api</c> and the shared requirement of
@@ -401,12 +405,13 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
             return CkMethodOutcome.ValidationFailed("secretValue", "required").Failure;
         }
 
+        var matches = SecretMatcher(tenantId, owner!, secretValue);
         var removed = 0;
         var refused = await MutateOwnerAsync(owner!.RtId, current =>
         {
             // RemoveAll with a predicate: the list hands out wrapper instances of the stored records, so a Remove by
             // instance does not find a record that was read from the database.
-            removed = Secrets(current)?.RemoveAll(s => Matches(s, secretValue)) ?? 0;
+            removed = Secrets(current)?.RemoveAll(matches) ?? 0;
             return removed == 0 ? new CkMethodFailure(ClientSecretMethodErrors.SecretNotFound) : null;
         }, details, concurrentChangeCode, cancellationToken).ConfigureAwait(false);
         details[RemovedCountDetail] = removed.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -441,12 +446,13 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
         }
 
         var expiration = expirationDate?.ToUniversalTime();
+        var matches = SecretMatcher(tenantId, owner!, secretValue);
         return await MutateOwnerAsync(owner!.RtId, current =>
         {
             var secrets = Secrets(current);
             for (var i = 0; i < (secrets?.Count ?? 0); i++)
             {
-                if (!Matches(secrets![i], secretValue))
+                if (!matches(secrets![i]))
                 {
                     continue;
                 }
@@ -474,12 +480,30 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
     }
 
     /// <summary>
-    ///     The stored value as listed, or the clear text hashed as the token endpoint does (fixed-time compare). The empty
-    ///     value never matches.
+    ///     How <c>secretValue</c> names a secret: a handle the secret list issued (<see cref="ApiSecretHandleProtector" />,
+    ///     bound to this tenant and owner; an invalid, expired or foreign handle matches nothing), else
+    ///     <see cref="Matches" />.
+    /// </summary>
+    private Predicate<RtSecretRecord> SecretMatcher(string tenantId, TOwner owner, string secretValue)
+    {
+        if (!ApiSecretHandleProtector.IsHandle(secretValue))
+        {
+            return s => Matches(s, secretValue);
+        }
+
+        var handles = Services.GetRequiredService<ApiSecretHandleProtector>();
+        var ownerRtId = owner.RtId.ToString();
+        return s => handles.Matches(secretValue, tenantId, OwnerKind, ownerRtId, s.Value);
+    }
+
+    /// <summary>
+    ///     The stored value, or the clear text hashed as the token endpoint does (fixed-time compare). The empty value never
+    ///     matches.
     /// </summary>
     internal static bool Matches(RtSecretRecord secret, string secretValue) =>
         !string.IsNullOrEmpty(secret.Value) && !string.IsNullOrEmpty(secretValue) &&
-        (string.Equals(secret.Value, secretValue, StringComparison.Ordinal) ||
+        (System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+             System.Text.Encoding.UTF8.GetBytes(secret.Value), System.Text.Encoding.UTF8.GetBytes(secretValue)) ||
          OpenIddict.OctoSecretHasher.Matches(secretValue, secret.Value));
 
     /// <summary>Writes the one <c>Identity.Method</c> event of the call (also for refusals and exceptions).</summary>
@@ -532,6 +556,8 @@ internal abstract class ClientSecretMethodHandlerBase(IServiceProvider services)
     protected override IAttributeValueList<RtSecretRecord> EnsureSecrets(RtClient owner) =>
         owner.ClientSecrets ??= new AttributeRecordValueList<RtSecretRecord>();
 
+    protected override ApiSecretOwnerKind OwnerKind => ApiSecretOwnerKind.Client;
+
     /// <summary>See <see cref="SecretOwnerMethodHandlerBase{TOwner}.DecideSecretCaller" />.</summary>
     internal static IdentityApiRoleDecision DecideClientSecretCaller(CkMethodPrincipal? principal,
         IdentityApiAuthorizationOptions options) => DecideSecretCaller(principal, options);
@@ -575,4 +601,6 @@ internal abstract class ApiResourceSecretMethodHandlerBase(IServiceProvider serv
 
     protected override IAttributeValueList<RtSecretRecord> EnsureSecrets(RtApiResource owner) =>
         owner.ApiSecrets ??= new AttributeRecordValueList<RtSecretRecord>();
+
+    protected override ApiSecretOwnerKind OwnerKind => ApiSecretOwnerKind.ApiResource;
 }

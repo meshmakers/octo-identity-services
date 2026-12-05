@@ -315,17 +315,17 @@ an older copy; `409` after repeated conflicts.
 
 | Method | Endpoint | Policy | Description |
 |--------|----------|--------|-------------|
-| GET | `/apiSecrets/client/{clientId}` | ReadOnly | Get client's secrets |
-| POST | `/apiSecrets/client/{clientId}/lookup` | ReadOnly | Get specific secret; body `{ "valueEncrypted": "<stored hash>" }` |
+| GET | `/apiSecrets/client/{clientId}` | ReadOnly + `UserManagement` | Get client's secrets (metadata and handle) |
+| POST | `/apiSecrets/client/{clientId}/lookup` | ReadOnly + `UserManagement` | Get specific secret; body `{ "handle": "<handle>" }` |
 | POST | `/apiSecrets/client/{clientId}` | ReadWrite + `SecretManagement` | Create client secret |
-| PUT | `/apiSecrets/client/{clientId}` | ReadWrite + `SecretManagement` | Update client secret (stored hash in the body) |
-| POST | `/apiSecrets/client/{clientId}/delete` | ReadWrite + `SecretManagement` | Delete secret; body `{ "valueEncrypted": "<stored hash>" }` |
-| GET | `/apiSecrets/client/{clientId}/{secretValue}` | ReadOnly | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
+| PUT | `/apiSecrets/client/{clientId}` | ReadWrite + `SecretManagement` | Update client secret (handle in the body) |
+| POST | `/apiSecrets/client/{clientId}/delete` | ReadWrite + `SecretManagement` | Delete secret; body `{ "handle": "<handle>" }` |
+| GET | `/apiSecrets/client/{clientId}/{secretValue}` | ReadOnly + `UserManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
 | DELETE | `/apiSecrets/client/{clientId}/{secretValue}` | ReadWrite + `SecretManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/delete` |
 
 The write endpoints are facades of CK methods on the client entity: `System.Identity/Client.AddSecret-1` (result = the
-generated secret, shown once, `sensitive`), `Client.UpdateSecret-1` and `Client.RemoveSecret-1` (`secretValue` = stored value or clear
-text); the API resource endpoints below of `ApiResource.AddSecret-1` / `UpdateSecret-1` / `RemoveSecret-1`. GraphQL reaches them only with
+generated secret, shown once, `sensitive`), `Client.UpdateSecret-1` and `Client.RemoveSecret-1` (`secretValue` = a handle from the list, or the clear text; the
+stored value is still accepted for one release); the API resource endpoints below of `ApiResource.AddSecret-1` / `UpdateSecret-1` / `RemoveSecret-1`. GraphQL reaches them only with
 `Methods:Identity:EnablePasswordMethods=true`; REST works in either state. Rules: `docs/identity-methods.md`, section "Secret methods";
 REST parity: `docs/identity-rest-facades.md`.
 
@@ -333,12 +333,12 @@ REST parity: `docs/identity-rest-facades.md`.
 
 | Method | Endpoint | Policy | Description |
 |--------|----------|--------|-------------|
-| GET | `/apiSecrets/apiResource/{name}` | ReadOnly | Get resource's secrets |
-| POST | `/apiSecrets/apiResource/{name}/lookup` | ReadOnly | Get specific secret; body `{ "valueEncrypted": "<stored hash>" }` |
+| GET | `/apiSecrets/apiResource/{name}` | ReadOnly + `UserManagement` | Get resource's secrets (metadata and handle) |
+| POST | `/apiSecrets/apiResource/{name}/lookup` | ReadOnly + `UserManagement` | Get specific secret; body `{ "handle": "<handle>" }` |
 | POST | `/apiSecrets/apiResource/{name}` | ReadWrite + `SecretManagement` | Create resource secret |
-| PUT | `/apiSecrets/apiResource/{name}` | ReadWrite + `SecretManagement` | Update resource secret (stored hash in the body) |
-| POST | `/apiSecrets/apiResource/{name}/delete` | ReadWrite + `SecretManagement` | Delete secret; body `{ "valueEncrypted": "<stored hash>" }` |
-| GET | `/apiSecrets/apiResource/{name}/{secretValue}` | ReadOnly | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
+| PUT | `/apiSecrets/apiResource/{name}` | ReadWrite + `SecretManagement` | Update resource secret (handle in the body) |
+| POST | `/apiSecrets/apiResource/{name}/delete` | ReadWrite + `SecretManagement` | Delete secret; body `{ "handle": "<handle>" }` |
+| GET | `/apiSecrets/apiResource/{name}/{secretValue}` | ReadOnly + `UserManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/lookup` |
 | DELETE | `/apiSecrets/apiResource/{name}/{secretValue}` | ReadWrite + `SecretManagement` | **Deprecated** (stored hash in the path), kept for one release; use `…/delete` |
 
 **Create (POST)** — the server generates the secret; the request carries only the metadata:
@@ -354,24 +354,36 @@ REST parity: `docs/identity-rest-facades.md`.
 Any other field in the body (for example the `valueEncrypted` / `valueClearText` the shipped octo-cli
 serialises from `ApiSecretDto`) is ignored: it is never stored and never echoed.
 
-**Response / list / update (`ApiSecretDto`):**
+**List / lookup (`ApiSecretInfoDto`) and create (`ApiSecretCreatedDto`):**
 
 ```typescript
 {
-  "valueEncrypted": "string",   // Base64(SHA-256) of the secret; identifies the secret for PUT/DELETE
-  "valueClearText": "string",   // Only in the creation response
+  "handle": "osh1.…",            // opaque handle that names the secret in lookup, PUT and delete
+  "type": "SharedSecret",        // list and lookup only
+  "valueClearText": "string",    // only in the creation response
   "expirationDate": "2025-12-31T00:00:00Z",
   "description": "string"
 }
 ```
 
+No answer carries the stored value: it is an unsalted SHA-256 of the secret, and a caller holding it could test
+guesses offline. The **handle** is authenticated encryption under the service's Data Protection key ring (shared by
+every pod through the system tenant, so a handle one pod issues resolves on every pod). It binds the tenant, the
+owner (client or API resource) and the secret, and expires after one hour; it is not stable (every listing issues new
+handles), so list again to act on a secret. A handle of another tenant or owner, an expired, altered or forged handle
+names no secret: 404, never 500, and no answer echoes it. The `RemoveSecret` / `UpdateSecret` methods take a handle as
+`secretValue` too. Reading needs `UserManagement` (`IdentitySecretReadPolicy`), the same reader set as the identity
+entities under an enforcing `IdentityAdministrationPolicy`; `TenantManagement` alone gets 403.
+
 **Note:** Secrets are 256 bit from the CSPRNG (32 random bytes, URL-safe Base64 without padding, 43
 characters) and stored as Base64(SHA-256); stored SHA-256 and SHA-512 hashes keep validating. The clear text
-is returned only once, in the creation response; neither it nor a hash is logged. PUT requires
-`valueEncrypted` of an existing secret (400 when missing, 404 when no such secret exists).
+is returned only once, in the creation response; neither it, a hash nor a handle is logged. PUT requires a
+`handle` (deprecated: `valueEncrypted` with the stored value or the clear text) of an existing secret (400 when
+missing, 404 when no such secret exists).
 
-**Delete (`POST …/delete`)** — the body names the stored hash: `{ "valueEncrypted": "<stored hash>" }` (what
-octo-cli `DeleteApiSecretClient` / `DeleteApiSecretApiResource` send). A POST sub-resource and not a
+**Delete (`POST …/delete`)** — the body names the secret: `{ "handle": "<handle>" }` (what octo-cli
+`DeleteApiSecretClient` / `DeleteApiSecretApiResource --handle` send). Deprecated for one release:
+`{ "valueEncrypted": "<stored value or clear text>" }`, compared in fixed time. A POST sub-resource and not a
 DELETE with a body, because a DELETE body has no defined semantics (RFC 9110) and proxies and HTTP client
 libraries may drop it; the API uses POST sub-resources for actions already (`users/{userName}/revokeSessions`).
 The stored hash is a credential-equivalent value: in a URL path it would reach request logs, traces (`url.path`)

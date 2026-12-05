@@ -24,8 +24,14 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Authorization;
 ///         </item>
 ///         <item>
 ///             <c>TenantManagement</c> or <c>UserManagement</c>: clients, client mirrors, API resources,
-///             API scopes, reading API secret metadata, identity providers, e-mail domain group rules and
-///             cross-tenant admin provisioning (the Studio guards those pages with either role).
+///             API scopes, identity providers, e-mail domain group rules and cross-tenant admin provisioning (the
+///             Studio guards those pages with either role).
+///         </item>
+///         <item>
+///             <c>UserManagement</c> (<see cref="IdentityServiceConstants.IdentitySecretReadPolicy" />): reading the
+///             secret metadata of clients and API resources (list, lookup). The answers carry an opaque handle, never the
+///             stored value; <c>TenantManagement</c> alone is refused, as on the identity entities under an enforcing
+///             data policy.
 ///         </item>
 ///         <item>
 ///             <c>SecretManagement</c> (AB#5861, <see cref="IdentityServiceConstants.IdentitySecretAdministrationPolicy" />):
@@ -141,6 +147,12 @@ internal static class IdentityApiAuthorizationPolicies
             policyBuilder.RequireClaim(InfrastructureCommon.ClaimScope,
                     CommonConstants.OctoApiFullAccess)
                 .AddRequirements(new IdentityApiRoleRequirement(TenantAdministrationRoles)));
+
+        options.AddPolicy(IdentityServiceConstants.IdentitySecretReadPolicy, policyBuilder =>
+            policyBuilder.RequireClaim(InfrastructureCommon.ClaimScope,
+                    CommonConstants.OctoApiFullAccess,
+                    CommonConstants.OctoApiReadOnly)
+                .AddRequirements(new IdentityApiRoleRequirement(UserAdministrationRoles)));
 
         options.AddPolicy(IdentityServiceConstants.IdentitySecretAdministrationPolicy, policyBuilder =>
             policyBuilder.RequireClaim(InfrastructureCommon.ClaimScope,
