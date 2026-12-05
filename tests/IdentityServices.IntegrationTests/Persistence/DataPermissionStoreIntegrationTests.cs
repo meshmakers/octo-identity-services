@@ -106,6 +106,8 @@ public class DataPermissionStoreIntegrationTests : IClassFixture<IdentityService
 
             await remove.Should().NotThrowAsync();
             (await store.FindByPermissionIdAsync(permissionId)).Should().BeNull();
+            (await store.GetPoliciesAsync(permissionRtId)).Should().BeEmpty();
+            (await store.GetGrantedRoleNamesAsync(permissionRtId)).Should().NotContain(roleName);
         }
     }
 
@@ -130,12 +132,17 @@ public class DataPermissionStoreIntegrationTests : IClassFixture<IdentityService
         await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
     }
 
-    // The full index update of the tenant, as the services run it: it builds the unique association index.
+    // The full index update of the tenant, as the services run it. It builds the unique association index only in a
+    // tenant without duplicate active associations, so the dry-run deduplication (it removes nothing) proves the index
+    // is there; without it the removal could not fail and the test would prove nothing.
     private async Task UpdateIndexesAsync()
     {
         var systemContext = _fixture.GetSystemContext();
         using var adminSession = await systemContext.GetAdminSessionAsync();
         await systemContext.UpdateIndexesAsync(adminSession);
+        var check = await systemContext.DeduplicateRtAssociationsAsync(adminSession, dryRun: true,
+            TestContext.Current.CancellationToken);
+        check.IndexState.Should().Be(RtAssociationUniqueIndexState.Present);
     }
 
     private (DataPermissionStore store, ITenantRepository repo) CreateStore()
