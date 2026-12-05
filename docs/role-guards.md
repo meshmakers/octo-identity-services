@@ -191,13 +191,14 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   apply the **grant rule**: the caller may grant there only the built-in roles it holds (app roles free for a holder of `UserManagement`). Before
   any write, `AdminProvisioningService` resolves every granted role **in the target tenant** - the mapped role ids, every role of `TenantOwners` when they
   contain `TenantManagement`, the effective roles (own and nested groups, depth 10) of every chosen group, every role `ProvisionCurrentUser` gives on create
-  or repair (all but `AiBudgetAdmin`) - and judges the role entities with `IRoleChangeGuard.EvaluateGrantOfRolesAsync`, which reads `rtWellKnownName` and
+  or repair (all but `AiBudgetAdmin` and `ClientProvisioning`, which no provisioning grants, see "TenantOwners never carries" below) - and judges the role entities with `IRoleChangeGuard.EvaluateGrantOfRolesAsync`, which reads `rtWellKnownName` and
   the platform role catalog from the entity and looks nothing up again in the call's tenant (a role only the target knows is still judged). It passes
   every role of the target, read in the same session, so a granted role whose name another role of the target carries (a custom role `Reports` beside
   an app role `Reports`) is refused with its name: the token carries only the name. A refusal is
   `METHOD_FORBIDDEN` with `reason=role-not-held` and `roleNames` (REST 403); a role id that names no role of the target is `METHOD_VALIDATION_FAILED` on
-  `roleIds` (REST 400, fail closed: seeded role ids are fixed, so an id unknown today could grant later). Nothing is written then: no mapping, no
-  membership, no identity provider. The self-grant and last-administrator rules do not apply: `ProvisionCurrentUser` provisions the caller by purpose,
+  `roleIds` (REST 400, fail closed: seeded role ids are fixed, so an id unknown today could grant later). No mapping, no
+  membership and no identity provider is written then (only the TenantOwners repair described below, which runs first in the
+  call's transaction, is committed). The self-grant and last-administrator rules do not apply: `ProvisionCurrentUser` provisions the caller by purpose,
   and the grant rule already limits every call to the roles the caller holds. Before this rule these paths were unguarded, so a caller with only
   `UserManagement` could give a mapping `TenantOwners`. The groups the mapped person's first login joins in the target are granted too and judged the same
   way: the default group of every enabled Octo tenant provider of the target for the source tenant and the target group of every e-mail domain rule of the
@@ -260,7 +261,8 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
 - **Repair:** every setup of a child tenant takes the edges `TenantOwners -> AiBudgetAdmin/ClientProvisioning` off (warning log with the role
   names; nothing else is changed, nothing added; direct role assignments and other groups stay). The system tenant is only reported (warning, no
   write). Every admin provisioning call (`ProvisionAdmin`, `ProvisionAdminWithGroups`, `ProvisionCurrentUser`) runs the same repair on its target
-  first, in its own transaction (the setup runs for every tenant at each identity start; this covers a tenant tainted again after it, e.g. by an
+  first, in the call's transaction, after the caller's target-scope check and before the grant is judged; the repair is committed
+  also when the call is then refused (the setup runs for every tenant at each identity start; this covers a tenant tainted again after it, e.g. by an
   older replica during a rolling update; the system tenant is never a target). A provisioned administrator never receives `AiBudgetAdmin` or `ClientProvisioning`: when any role the call grants - the direct list,
   TenantOwners, a chosen group, a first-login group, each with its nested groups - is one of them (e.g. a group an administrator nested under
   TenantOwners), the call is refused with `role-not-held` and the role names, also for a caller who holds the role; an administrator of the tenant

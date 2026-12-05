@@ -285,6 +285,9 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         var sibling = await CreateChildTenantAsync();
         var user = await CreateTestUserAsync(NewName("aps"));
         var existing = await SeedMappingAsync(sibling, user);
+        // A TenantOwners edge to an excluded role in the foreign tenant: a refused call must not repair it there either.
+        var siblingOwners = new OctoObjectId(await TenantOwnersGroupIdAsync(sibling));
+        await LinkGroupRoleAsync(sibling, siblingOwners, new OctoObjectId(await RoleIdAsync(sibling, "ClientProvisioning")));
         var caller = Admin() with { SubjectId = user.RtId.ToString(), TokenTenantId = callerTenant };
 
         foreach (var (methodId, parameters) in new (string, object)[]
@@ -326,6 +329,8 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
         (await MappingCountAsync(sibling)).Should().Be(1, "only the seeded mapping; nothing written, nothing removed");
         (await MappingAsync(sibling, user.RtId.ToString())).Should().NotBeNull();
+        (await TenantOwnersRoleNamesAsync(sibling)).Should().Contain("ClientProvisioning",
+            "the TenantOwners repair runs only after the target-scope check; a foreign tenant is not written");
     }
 
     [Fact]
@@ -1353,6 +1358,73 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         var bare = (await MappingAsync(target, bareUser.RtId.ToString()))!;
         (bare.MappedRoleIds ?? Enumerable.Empty<string>()).Should().BeEmpty("the bare mapping is not repaired");
         (await GroupNamesAsync(target, bare)).Should().BeEmpty();
+    }
+
+    /// <summary>
+    ///     Abuse case, the direct role list: a caller who holds the excluded role names it in ProvisionAdmin's role ids
+    ///     (without TenantManagement, so the mapping does not join TenantOwners). Refused with role-not-held and the role
+    ///     name; no mapping is written. The TenantOwners repair that runs first in the call's transaction (a left-over
+    ///     ClientProvisioning edge) is committed even though the call is refused.
+    /// </summary>
+    [Theory]
+    [InlineData("AiBudgetAdmin")]
+    [InlineData("ClientProvisioning")]
+    public async Task ProvisionAdmin_WithAnExcludedRoleInTheDirectList_IsRefused_EvenForAHolder(string excluded)
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
+        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
+        var user = await CreateTestUserAsync(NewName("dex"));
+        var caller = Admin() with
+        {
+            SubjectId = user.RtId.ToString(), Roles = _ownerRoles.Append(excluded).ToArray()
+        };
+
+        var refused = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,
+            new ExternalTenantUserMappingProvisionAdminParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, RoleIds = [await RoleIdAsync(target, excluded)]
+            });
+
+        refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+        refused.Error.Parameters["roleNames"].Split(',').Should().Equal(excluded);
+        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing but the repair is written");
+        (await TenantOwnersRoleNamesAsync(target)).Should().NotContain("ClientProvisioning",
+            "the repair runs in the call's transaction and is committed also on a refusal");
+    }
+
+    /// <summary>
+    ///     Abuse case, a chosen group: ProvisionAdminWithGroups choosing a group that carries ClientProvisioning is refused
+    ///     with role-not-held [ClientProvisioning], also for a caller who holds it; no mapping is written.
+    /// </summary>
+    [Fact]
+    public async Task ProvisionAdminWithGroups_WithClientProvisioningThroughTheChosenGroup_IsRefused_EvenForAHolder()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var group = await GroupWithRoleIdAsync(target, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
+        var user = await CreateTestUserAsync(NewName("gcp"));
+        var caller = Admin() with
+        {
+            SubjectId = user.RtId.ToString(), Roles = _ownerRoles.Append("ClientProvisioning").ToArray()
+        };
+
+        var refused = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminWithGroupsMethodId,
+            new ExternalTenantUserMappingProvisionAdminWithGroupsParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, GroupIds = [group.ToString()]
+            });
+
+        refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+        refused.Error.Parameters["roleNames"].Split(',').Should().Equal("ClientProvisioning");
+        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing is written");
     }
 
     /// <summary>A bare mapping of <paramref name="sourceUserId" /> from the system tenant: no roles, no group.</summary>

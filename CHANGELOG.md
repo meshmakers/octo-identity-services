@@ -5,8 +5,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
-- Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again
-  (AB#10572). The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity
+- Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
+  The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity
   replica after the Bootstrap apply, it added `ClientProvisioning` and `AiBudgetAdmin`, and every `ProvisionCurrentUser`
   was refused (`role-not-held`). The migration now grants only the seed-defined roles (`TenantOwnersSeedRoles`); every
   child tenant setup takes `ClientProvisioning`/`AiBudgetAdmin` off `TenantOwners` (warning log; the system tenant is only

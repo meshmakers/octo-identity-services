@@ -112,6 +112,43 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
             "the system tenant is only reported, an administrator decides");
     }
 
+    /// <summary>
+    ///     The setup of the system tenant only reports a TenantOwners edge to an excluded role and keeps it: removing it
+    ///     there is an administrator's decision. The edge is taken off again at the end (shared fixture).
+    /// </summary>
+    [Fact]
+    public async Task SystemTenantSetup_ReportsTenantOwnersEdges_AndKeepsThem()
+    {
+        await _fixture.InitializeAsync();
+        var systemContext = _fixture.GetSystemContext();
+        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
+        await setup.SetupAsync(systemContext.TenantId);
+        var repo = systemContext.GetTenantRepositoryAsAdmin();
+        var owners = await EnsureGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
+        var clientProvisioning = await EnsureRoleAsync(repo, ClientProvisioningRtId,
+            IdentityServiceConstants.ClientProvisioningRole);
+        var alreadyLinked = (await GroupRoleIdsAsync(repo, owners)).Contains(clientProvisioning);
+        if (!alreadyLinked)
+        {
+            await LinkAsync(repo, owners, clientProvisioning);
+        }
+
+        try
+        {
+            await setup.SetupAsync(systemContext.TenantId);
+
+            (await GroupRoleIdsAsync(repo, owners)).Should().Contain(clientProvisioning,
+                "the system tenant is report-only; the setup never removes the edge there");
+        }
+        finally
+        {
+            if (!alreadyLinked)
+            {
+                await UnlinkAsync(repo, owners, clientProvisioning);
+            }
+        }
+    }
+
     [Fact]
     public async Task Repair_WithoutTheGroup_RemovesNothing()
     {
@@ -190,6 +227,54 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
             ],
             new OperationResult());
         await session.CommitTransactionAsync();
+    }
+
+    private static async Task UnlinkAsync(ITenantRepository repo, OctoObjectId groupId, OctoObjectId roleId)
+    {
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        await repo.ApplyChangesAsync(session,
+            [
+                AssociationUpdateInfo.CreateDelete(new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), groupId),
+                    new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtRole>(), roleId),
+                    IdentityAssociationConstants.AssignedRoleId)
+            ],
+            new OperationResult());
+        await session.CommitTransactionAsync();
+    }
+
+    /// <summary>The group named <paramref name="name" /> of the tenant, inserted at <paramref name="rtId" /> when missing.</summary>
+    private static async Task<OctoObjectId> EnsureGroupAsync(ITenantRepository repo, OctoObjectId rtId, string name)
+    {
+        using (var session = await repo.GetSessionAsync())
+        {
+            var existing = (await repo.GetRtEntitiesByTypeAsync<RtGroup>(session, RtEntityQueryOptions.Create()
+                .FieldEquals(nameof(RtGroup.NormalizedGroupName), name.ToUpperInvariant()))).Items.FirstOrDefault();
+            if (existing != null)
+            {
+                return existing.RtId;
+            }
+        }
+
+        await InsertGroupAsync(repo, rtId, name);
+        return rtId;
+    }
+
+    /// <summary>The role named <paramref name="name" /> of the tenant, inserted at <paramref name="rtId" /> when missing.</summary>
+    private static async Task<OctoObjectId> EnsureRoleAsync(ITenantRepository repo, OctoObjectId rtId, string name)
+    {
+        using (var session = await repo.GetSessionAsync())
+        {
+            var existing = (await repo.GetRtEntitiesByTypeAsync<RtRole>(session, RtEntityQueryOptions.Create()
+                .FieldEquals(nameof(RtRole.NormalizedName), name.ToUpperInvariant()))).Items.FirstOrDefault();
+            if (existing != null)
+            {
+                return existing.RtId;
+            }
+        }
+
+        await InsertRoleAsync(repo, rtId, name);
+        return rtId;
     }
 
     private static async Task<List<OctoObjectId>> GroupRoleIdsAsync(ITenantRepository repo, OctoObjectId groupId)
