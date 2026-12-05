@@ -23,7 +23,7 @@ Key components:
 - **`IGroupRoleResolver`** / **`GroupRoleResolver`**: Resolves effective roles for a user by traversing group memberships recursively (max depth 10, cycle-safe)
 - **`OctoUserStore`**: `GetRolesAsync` and `IsInRoleAsync` merge direct roles (via `AssignedRole` associations) with group-inherited roles — this is the critical path for JWT token role claims
 - **`GroupsController`**: REST API at `{tenantId}/v1/groups` with full CRUD, role assignment, member management, and circular group prevention
-- **`TenantOwners`** group: Default group provisioned in every tenant with all 10 default roles. Created by `DefaultConfigurationCreatorService` and `IdentityAssociationMigration` (migration 9→10)
+- **`TenantOwners`** group: Default group provisioned in every tenant with the roles the Bootstrap seed assigns it plus `SecretManagement` (its own one-time grant), never `AiBudgetAdmin` or `ClientProvisioning` (see "TenantOwners never carries AiBudgetAdmin or ClientProvisioning" below). Created by `DefaultConfigurationCreatorService` and `IdentityAssociationMigration` (migration 9→10)
 
 Current identity schema (migration) version: `23` (migration 21→22 added the `RtOAuthAuthorization`/`RtOAuthToken` OpenIddict store types; 22→23 re-runs the full index update so abstract collection roots get their indexes). Current CK model version: `System.Identity-2.30.0` (2.30.0 = `User.DisableTwoFactor-1`, see below; 2.29.0 = the identity method declarations, see below; 2.28.0 = first ckLanguage 2 release with access modifiers, see below; 2.19.0–2.23.0 were ownership/runtime-state classifications, 2.24.0 added `DataPolicy.ProtectBlueprintLocked`, 2.25.0 the `Secret` identity-provider `ClientSecret`, 2.27.0 the `Secret` credential material of a user, see the sections below) — the 2.12.0→2.17.0 changes (verified-identifier directory) are additive schema needing no numeric migration; 2.17.0→2.18.0 REPLACED `RtUser.PreferredChannel` with `RtUser.PreferredChannelBindingId` (revision, binding-specific preference). The feature shipped the day before the replacement with no external consumers, so the old attribute was dropped without a migration — any stored kind-level values are simply ignored (users re-select).
 
@@ -191,13 +191,14 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   apply the **grant rule**: the caller may grant there only the built-in roles it holds (app roles free for a holder of `UserManagement`). Before
   any write, `AdminProvisioningService` resolves every granted role **in the target tenant** - the mapped role ids, every role of `TenantOwners` when they
   contain `TenantManagement`, the effective roles (own and nested groups, depth 10) of every chosen group, every role `ProvisionCurrentUser` gives on create
-  or repair (all but `AiBudgetAdmin`) - and judges the role entities with `IRoleChangeGuard.EvaluateGrantOfRolesAsync`, which reads `rtWellKnownName` and
+  or repair (all but `AiBudgetAdmin` and `ClientProvisioning`, which no provisioning grants, see "TenantOwners never carries" below) - and judges the role entities with `IRoleChangeGuard.EvaluateGrantOfRolesAsync`, which reads `rtWellKnownName` and
   the platform role catalog from the entity and looks nothing up again in the call's tenant (a role only the target knows is still judged). It passes
   every role of the target, read in the same session, so a granted role whose name another role of the target carries (a custom role `Reports` beside
   an app role `Reports`) is refused with its name: the token carries only the name. A refusal is
   `METHOD_FORBIDDEN` with `reason=role-not-held` and `roleNames` (REST 403); a role id that names no role of the target is `METHOD_VALIDATION_FAILED` on
-  `roleIds` (REST 400, fail closed: seeded role ids are fixed, so an id unknown today could grant later). Nothing is written then: no mapping, no
-  membership, no identity provider. The self-grant and last-administrator rules do not apply: `ProvisionCurrentUser` provisions the caller by purpose,
+  `roleIds` (REST 400, fail closed: seeded role ids are fixed, so an id unknown today could grant later). No mapping, no
+  membership and no identity provider is written then (only the TenantOwners repair described below, which runs first in the
+  call's transaction, is committed). The self-grant and last-administrator rules do not apply: `ProvisionCurrentUser` provisions the caller by purpose,
   and the grant rule already limits every call to the roles the caller holds. Before this rule these paths were unguarded, so a caller with only
   `UserManagement` could give a mapping `TenantOwners`. The groups the mapped person's first login joins in the target are granted too and judged the same
   way: the default group of every enabled Octo tenant provider of the target for the source tenant and the target group of every e-mail domain rule of the
@@ -244,6 +245,35 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   `UserManagement` cannot grant `UserManagement`, difference only, client-credentials caller, unknown / malformed id, audit record, guard not on the bus
   or store path), `ServiceAccountClientProvisioningIntegrationTests.BusPath_StillAssignsABuiltInRole_WithoutTheRoleChangeGuard`,
   `GroupMethodTests.AddMember_AClientIntoAGroupWithABuiltInRoleTheCallerLacks_IsRefused_RoleNotHeld` (method transport).
+
+## TenantOwners never carries AiBudgetAdmin or ClientProvisioning
+
+- **Invariant:** the migration 9→10 gives the group `TenantOwners` only the roles of `TenantOwnersSeedRoles`
+  (`IdentityServerPersistence/Services/TenantOwners/`): exactly the `AssignedRole` edges of the Bootstrap seed (`seed-data/groups.yaml`).
+  `SecretManagement` comes only from its own one-time step `TenantOwnersSecretManagementGrant`, which respects an administrator's later
+  removal; a late migration run must not undo that, so it is not in the set. The group never carries
+  `AiBudgetAdmin` or `ClientProvisioning` (`TenantOwnersExcludedRoles`), so no member - provisioned parent administrator, local owner or client -
+  inherits them, and `ProvisionCurrentUser` stays possible for a parent administrator who does not hold them (the grant rule judges every role of
+  the group). `TenantOwnersSeedRolesTests` pins the set to the seed files.
+- **Why:** the migration 9→10 used to give the group every role of the tenant. Every identity replica runs the setup of a new tenant
+  (migrations without a lock, then the Bootstrap apply), so one replica's migration could run after another replica's apply and add both roles;
+  every `ProvisionCurrentUser` of a system administrator into that tenant was then refused (`role-not-held [ClientProvisioning]`). The migration now grants only `TenantOwnersSeedRoles` (rtId, or the name for a tenant from before the seed).
+- **Repair:** every setup of a child tenant takes the edges `TenantOwners -> AiBudgetAdmin/ClientProvisioning` off (warning log with the role
+  names; nothing else is changed, nothing added; direct role assignments and other groups stay). The system tenant is only reported (warning, no
+  write). Every admin provisioning call (`ProvisionAdmin`, `ProvisionAdminWithGroups`, `ProvisionCurrentUser`) runs the same repair on its target
+  first, in the call's transaction, after the caller's target-scope check and before the grant is judged; the repair is committed
+  also when the call is then refused (the setup runs for every tenant at each identity start; this covers a tenant tainted again after it, e.g. by an
+  older replica during a rolling update; the system tenant is never a target). A provisioned administrator never receives `AiBudgetAdmin` or `ClientProvisioning`: when any role the call grants - the direct list,
+  TenantOwners, a chosen group, a first-login group, each with its nested groups - is one of them (e.g. a group an administrator nested under
+  TenantOwners), the call is refused with `role-not-held` and the role names, also for a caller who holds the role; an administrator of the tenant
+  removes the role from that group. Before a release to the next stage, `scripts/identity-tenantowners-excluded-roles-check.sh` lists the affected
+  tenants read-only.
+- **Who loses what:** members of a repaired group lose an inherited `ClientProvisioning`/`AiBudgetAdmin` in that child tenant, which no seed ever
+  granted through a group; whoever needs one gets it by an explicit role assignment of a holder.
+- **Tests:** `TenantOwnersExcludedRolesIntegrationTests`, `AdminProvisioningRestMethodFacadeTests.ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_...`,
+  `ProvisionCurrentUser_IntoAnUnrepairedTenantOwners_RepairsTheGroupFirst_AndProvisions`,
+  `Provisioning_WithAiBudgetAdminReachedThroughTenantOwners_IsRefused_EvenForAHolder`, `ThreeConsecutiveTenants_...`,
+  `scripts/tests/identity-tenantowners-excluded-roles-check.test.mjs`.
 
 ## First administrator is a member of TenantOwners
 

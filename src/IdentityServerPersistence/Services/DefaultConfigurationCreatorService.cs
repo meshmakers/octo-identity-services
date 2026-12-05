@@ -8,6 +8,7 @@ using IdentityServerPersistence.Services.ScratchTenants;
 using IdentityServerPersistence.Services.AdminRoleMigration;
 using IdentityServerPersistence.Services.RoleGrants;
 using IdentityServerPersistence.Services.SecretManagement;
+using IdentityServerPersistence.Services.TenantOwners;
 using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Backend.IdentityServices.Resources;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -395,6 +396,23 @@ internal class DefaultConfigurationCreatorService(
         {
             logger.LogError(ex,
                 "SecretManagement grant to TenantOwners failed for tenant '{TenantId}'; retried on the next " +
+                "tenant setup", tenantId);
+        }
+
+        // TenantOwners never carries AiBudgetAdmin or ClientProvisioning. An older migration 9→10 run by
+        // another identity replica after the blueprint apply could have added them, which made every provisioning of a
+        // parent administrator fail (role-not-held). Every setup of a child tenant removes such edges (no marker: cheap,
+        // idempotent, removes only these two roles of this one group). The system tenant, where AiBudgetAdmin is in use,
+        // is only reported. Not fatal: retried on the next setup.
+        try
+        {
+            await TenantOwnersExcludedRoles.RepairAsync(tenantContext, logger,
+                reportOnly: string.Equals(tenantId, systemContext.TenantId, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "Removing the excluded roles from TenantOwners failed for tenant '{TenantId}'; retried on the next " +
                 "tenant setup", tenantId);
         }
 
