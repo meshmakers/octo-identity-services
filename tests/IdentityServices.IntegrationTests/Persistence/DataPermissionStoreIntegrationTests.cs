@@ -77,6 +77,39 @@ public class DataPermissionStoreIntegrationTests : IClassFixture<IdentityService
     }
 
     [Fact]
+    public async Task RemovePermission_WithSeveralPoliciesAndAGrant_Succeeds_AlsoTheNextOne()
+    {
+        // The removal archives the permission and its policies; the archive marks their edges (policy -> permission,
+        // role -> permission) archived before they are removed. With the unique association index that step must
+        // keep the keys of the edges: edges without ends collide and the removal fails. A second round shows that the
+        // first left nothing behind that blocks the next removal.
+        await _fixture.InitializeAsync();
+        await EnsureSystemSetupAsync();
+        await UpdateIndexesAsync();
+        var (store, repo) = CreateStore();
+        var roleName = NewId("role");
+        await CreateRoleAsync(repo, roleName);
+
+        foreach (var round in new[] { "first", "second" })
+        {
+            var permissionId = NewId(round);
+            var permissionRtId = await store.CreateAsync(permissionId, null);
+            await store.CreatePolicyAsync(permissionId, ["Test/Continent"], ["Read"],
+                RtDataPolicyScopeEnum.OwnedOnly, RtDataPolicyEnforcementModeEnum.AuditOnly);
+            await store.CreatePolicyAsync(permissionId, ["Test/Continent"], ["Write"],
+                RtDataPolicyScopeEnum.OwnedOnly, RtDataPolicyEnforcementModeEnum.AuditOnly);
+            await store.GrantToRoleAsync(permissionId, roleName);
+            (await store.GetPoliciesAsync(permissionRtId)).Should().HaveCount(2);
+            (await store.GetGrantedRoleNamesAsync(permissionRtId)).Should().Contain(roleName);
+
+            var remove = () => store.RemoveAsync(permissionId);
+
+            await remove.Should().NotThrowAsync();
+            (await store.FindByPermissionIdAsync(permissionId)).Should().BeNull();
+        }
+    }
+
+    [Fact]
     public async Task CreateDuplicatePermission_Throws()
     {
         await _fixture.InitializeAsync();
@@ -95,6 +128,14 @@ public class DataPermissionStoreIntegrationTests : IClassFixture<IdentityService
     {
         var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
         await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
+    }
+
+    // The full index update of the tenant, as the services run it: it builds the unique association index.
+    private async Task UpdateIndexesAsync()
+    {
+        var systemContext = _fixture.GetSystemContext();
+        using var adminSession = await systemContext.GetAdminSessionAsync();
+        await systemContext.UpdateIndexesAsync(adminSession);
     }
 
     private (DataPermissionStore store, ITenantRepository repo) CreateStore()
