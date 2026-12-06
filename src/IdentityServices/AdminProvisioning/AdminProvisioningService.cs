@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using IdentityServerPersistence;
 using IdentityServerPersistence.Services;
+using IdentityServerPersistence.Services.TenantOwners;
 using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Backend.Authentication.DynamicAuth;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
@@ -225,6 +226,7 @@ internal sealed class AdminProvisioningService(
 
         using var session = await tenantRepository.GetSessionAsync();
         session.StartTransaction();
+        await RepairOwnersAsync(tenantRepository, session);
 
         // Resolve every granted role in the target and judge the grant before the first write.
         var mappedRoles = await ResolveRoleIdsAsync(tenantRepository, session, roleIds ?? []);
@@ -317,6 +319,7 @@ internal sealed class AdminProvisioningService(
 
         using var session = await tenantRepository.GetSessionAsync();
         session.StartTransaction();
+        await RepairOwnersAsync(tenantRepository, session);
 
         var groups = new List<RtGroup>();
         foreach (var groupId in groupIds ?? [])
@@ -570,6 +573,7 @@ internal sealed class AdminProvisioningService(
     {
         using var session = await tenantRepository.GetSessionAsync();
         session.StartTransaction();
+        await RepairOwnersAsync(tenantRepository, session);
 
         // Check if mapping already exists
         var existingQuery = RtEntityQueryOptions.Create()
@@ -889,6 +893,11 @@ internal sealed class AdminProvisioningService(
         RoleChangeCaller caller, IEnumerable<RtRole> granted, string targetTenantId, CancellationToken cancellationToken)
     {
         var grantedRoles = granted.DistinctBy(r => r.RtId).ToList();
+        if (RefuseExcludedRoles(grantedRoles, targetTenantId) is { } excluded)
+        {
+            return excluded;
+        }
+
         IReadOnlyCollection<RtRole> targetRoles = grantedRoles.Count == 0
             ? []
             : (await tenantRepository.GetRtEntitiesByTypeAsync<RtRole>(session, RtEntityQueryOptions.Create())).Items
@@ -907,14 +916,65 @@ internal sealed class AdminProvisioningService(
     }
 
     /// <summary>
-    /// Roles a provisioned administrator never receives, neither through TenantOwners nor in a mapping's role list:
-    /// <c>AiBudgetAdmin</c> (System.Identity.Bootstrap 1.11.0) goes once to the system tenant's human administrators and
-    /// afterwards only from a holder.
+    ///     A provisioned administrator never receives AiBudgetAdmin or ClientProvisioning, not even from a caller who holds
+    ///     them: when any role the call grants - the direct list, TenantOwners, a chosen group, a first-login group, each
+    ///     with its nested groups - is one of them, the call is refused with <c>role-not-held</c> and the role names, before
+    ///     any write. The provisioning first removes the direct TenantOwners edges to them (<see cref="RepairOwnersAsync" />),
+    ///     so only a role an administrator gave another group (or nested under TenantOwners) is left to refuse.
+    ///     <c>null</c> when none is granted.
     /// </summary>
-    private static bool IsNeverProvisionedRole(RtRole role) =>
-        string.Equals(role.Name, IdentityServiceConstants.AiBudgetAdminRole, StringComparison.OrdinalIgnoreCase) ||
-        // Assigned explicitly to the one provisioning service client, never to a provisioned administrator.
-        string.Equals(role.Name, IdentityServiceConstants.ClientProvisioningRole, StringComparison.OrdinalIgnoreCase);
+    private AdminProvisioningOutcome? RefuseExcludedRoles(IEnumerable<RtRole> grantedRoles, string targetTenantId)
+    {
+        var excluded = grantedRoles.Where(TenantOwnersExcludedRoles.IsExcluded)
+            .Select(r => r.Name ?? r.NormalizedName ?? r.RtId.ToString())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (excluded.Count == 0)
+        {
+            return null;
+        }
+
+        logger.LogWarning(
+            "Admin provisioning into tenant '{TargetTenantId}' refused: the mapping would receive [{Roles}], which a " +
+            "provisioned administrator never receives; an administrator of the tenant removes them from the groups the " +
+            "mapping would join", targetTenantId, string.Join(",", excluded));
+        return new AdminProvisioningOutcome(AdminProvisioningStatus.GrantRefused,
+            Decision: new RoleChangeDecision(RoleChangeReasons.RoleNotHeld, excluded));
+    }
+
+    /// <summary>
+    ///     Removes the direct edges TenantOwners -> AiBudgetAdmin/ClientProvisioning of the target in the call's session,
+    ///     the same repair as the tenant setup (which every identity start runs for every tenant), so a tenant tainted again
+    ///     after its setup - a late migration of an older replica during a rolling update - is provisioned at once. Never for
+    ///     the system tenant (report-only there; it is never a provisioning target, because it has no ancestor). Only
+    ///     removes; logged.
+    /// </summary>
+    private async Task RepairOwnersAsync(ITenantRepository tenantRepository, IOctoSession session)
+    {
+        if (string.Equals(tenantRepository.TenantId, systemContext.TenantId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var removed = await TenantOwnersExcludedRoles.RemoveExcludedEdgesAsync(tenantRepository, session);
+        if (removed.Count > 0)
+        {
+            logger.LogWarning(
+                "Removed roles [{Roles}] from the {Group} group of tenant '{TenantId}' before admin provisioning: the group " +
+                "never carries them", string.Join(",", removed), CommonConstants.TenantOwnersGroup, tenantRepository.TenantId);
+        }
+    }
+
+    /// <summary>
+    /// Roles a provisioned administrator never receives, neither through TenantOwners nor in a mapping's role list: the
+    /// roles TenantOwners never carries (<see cref="TenantOwnersExcludedRoles" />): <c>AiBudgetAdmin</c> goes once to the
+    /// system tenant's human administrators and afterwards only from a holder, <c>ClientProvisioning</c> is assigned
+    /// explicitly to the one provisioning service client. A TenantOwners group that still carries one of them is not
+    /// silently narrowed: the provisioning repairs its direct edges first and refuses what is left
+    ///     (<see cref="RefuseExcludedRoles" />).
+    /// </summary>
+    private static bool IsNeverProvisionedRole(RtRole role) => TenantOwnersExcludedRoles.IsExcluded(role);
 
     /// <summary>
     /// True when the group has an <c>AssignedRole</c> edge to every one of <paramref name="roleIds"/>: only then the

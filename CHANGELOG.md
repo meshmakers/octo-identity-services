@@ -5,6 +5,16 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
+  The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity
+  replica after the Bootstrap apply, it added `ClientProvisioning` and `AiBudgetAdmin`, and every `ProvisionCurrentUser`
+  was refused (`role-not-held`). The migration now grants only the seed-defined roles (`TenantOwnersSeedRoles`); every
+  child tenant setup takes `ClientProvisioning`/`AiBudgetAdmin` off `TenantOwners` (warning log; the system tenant is only
+  reported); every admin provisioning call runs the same repair on its target first, and a provisioning that would give
+  the mapping one of the two roles through any group is refused (role-not-held), also for a holder. The grant rule is
+  otherwise unchanged. New read-only check `scripts/identity-tenantowners-excluded-roles-check.sh`.
+  Docs: `docs/role-guards.md`.
+
 - Fix (security): the only user administrator of a tenant may grant themselves app and custom roles (never a
   platform role or a role named like one), directly or through a group, while they are the only effective holder of
   `UserManagement`, sign in as a local user (no `act`, no client, no `xt_`) and no administrator was removed in the last

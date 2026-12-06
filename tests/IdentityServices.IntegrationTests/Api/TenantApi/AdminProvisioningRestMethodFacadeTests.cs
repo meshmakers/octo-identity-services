@@ -285,6 +285,11 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         var sibling = await CreateChildTenantAsync();
         var user = await CreateTestUserAsync(NewName("aps"));
         var existing = await SeedMappingAsync(sibling, user);
+        // A TenantOwners edge to an excluded role in the foreign tenant: a refused call must not repair it there either.
+        // The host is started first: its start runs the setup (with the repair) for every tenant.
+        StartHost(host);
+        var siblingOwners = new OctoObjectId(await TenantOwnersGroupIdAsync(sibling));
+        await LinkGroupRoleAsync(sibling, siblingOwners, new OctoObjectId(await RoleIdAsync(sibling, "ClientProvisioning")));
         var caller = Admin() with { SubjectId = user.RtId.ToString(), TokenTenantId = callerTenant };
 
         foreach (var (methodId, parameters) in new (string, object)[]
@@ -326,6 +331,8 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
         (await MappingCountAsync(sibling)).Should().Be(1, "only the seeded mapping; nothing written, nothing removed");
         (await MappingAsync(sibling, user.RtId.ToString())).Should().NotBeNull();
+        (await TenantOwnersRoleNamesAsync(sibling)).Should().Contain("ClientProvisioning",
+            "the TenantOwners repair runs only after the target-scope check; a foreign tenant is not written");
     }
 
     [Fact]
@@ -1232,6 +1239,288 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
     #endregion
 
+    #region TenantOwners never carries AiBudgetAdmin or ClientProvisioning
+
+    /// <summary>
+    ///     The tenant is fully set up first (System.Identity.Bootstrap applied, roles,
+    ///     data and method permissions seeded), then the infrastructure migration 9→10 runs again, as another identity
+    ///     replica does for a new tenant without a lock, and only then the system administrator provisions themselves.
+    ///     Provisioning succeeds, deterministically, and TenantOwners does not gain AiBudgetAdmin or ClientProvisioning
+    ///     (before the fix the migration gave the group every role and the provisioning was refused with role-not-held
+    ///     [ClientProvisioning]).
+    /// </summary>
+    [Fact]
+    public async Task ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_ProvisionsTheSystemAdministrator()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        (await RoleNamesAsync(target)).Should().Contain(CommonConstants.TenantManagementRole,
+            "the roles are seeded before the provisioning");
+
+        await RunAssociationMigrationAsync(target);
+
+        (await TenantOwnersRoleNamesAsync(target)).Should()
+            .NotContain(["ClientProvisioning", "AiBudgetAdmin"], "the migration never widens TenantOwners");
+        var user = await CreateTestUserAsync(NewName("lmr"));
+        var caller = Admin() with { SubjectId = user.RtId.ToString() };
+
+        var provisioned = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+
+        provisioned.Success.Should().BeTrue($"{provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        var mapping = (await MappingAsync(target, user.RtId.ToString()))!;
+        (await GroupNamesAsync(target, mapping)).Should().Contain(CommonConstants.TenantOwnersGroup);
+        (mapping.MappedRoleIds ?? Enumerable.Empty<string>()).Should().NotContain(
+            [await RoleIdAsync(target, "ClientProvisioning"), await RoleIdAsync(target, "AiBudgetAdmin")]);
+    }
+
+    /// <summary>
+    ///     An existing tenant whose TenantOwners still carries ClientProvisioning and AiBudgetAdmin (left by the old
+    ///     migration; its setup has not run the repair yet): the provisioning takes the two direct edges off first, so the
+    ///     system administrator is provisioned at once and the mapping receives neither role. No silent narrowing: the
+    ///     group itself is clean afterwards.
+    /// </summary>
+    [Fact]
+    public async Task ProvisionCurrentUser_IntoAnUnrepairedTenantOwners_RepairsTheGroupFirst_AndProvisions()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        StartHost(host);
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
+        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
+        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "AiBudgetAdmin")));
+        var user = await CreateTestUserAsync(NewName("tcp"));
+        var caller = Admin() with { SubjectId = user.RtId.ToString() };
+
+        var provisioned = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+
+        provisioned.Success.Should().BeTrue($"{provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        (await TenantOwnersRoleNamesAsync(target)).Should().NotContain(["ClientProvisioning", "AiBudgetAdmin"]);
+        var mapping = (await MappingAsync(target, user.RtId.ToString()))!;
+        (await GroupNamesAsync(target, mapping)).Should().Contain(CommonConstants.TenantOwnersGroup);
+    }
+
+    /// <summary>
+    ///     Abuse case, caller holds the excluded role: a group an administrator nested under TenantOwners carries
+    ///     AiBudgetAdmin (the repair only takes direct TenantOwners edges off) and the system administrator holds
+    ///     AiBudgetAdmin, so the grant rule alone would admit it. Every provisioning that would give the mapping the role is
+    ///     refused with role-not-held [AiBudgetAdmin] - ProvisionCurrentUser (create, and the repair of an existing bare
+    ///     mapping), ProvisionAdmin with TenantManagement (joins TenantOwners) and ProvisionAdminWithGroups choosing a group
+    ///     that nests TenantOwners - and nothing is written: a provisioned administrator never receives AiBudgetAdmin.
+    /// </summary>
+    [Fact]
+    public async Task Provisioning_WithAiBudgetAdminReachedThroughTenantOwners_IsRefused_EvenForAHolder()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
+        var nested = await GroupWithRoleIdAsync(target, new OctoObjectId(await RoleIdAsync(target, "AiBudgetAdmin")));
+        await NestGroupAsync(target, owners, nested);
+        var parent = new OctoObjectId(await GroupIdAsync(target));
+        await NestGroupAsync(target, parent, owners);
+        var user = await CreateTestUserAsync(NewName("aba"));
+        var bareUser = await CreateTestUserAsync(NewName("abb"));
+        await InsertBareMappingAsync(target, bareUser.RtId.ToString(), bareUser.UserName!);
+        var caller = Admin() with
+        {
+            SubjectId = user.RtId.ToString(), Roles = _ownerRoles.Append("AiBudgetAdmin").ToArray()
+        };
+
+        var current = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+        var repair = await DispatchAsync(host, caller with { SubjectId = bareUser.RtId.ToString() },
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+            new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+        var admin = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,
+            new ExternalTenantUserMappingProvisionAdminParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, RoleIds = [await RoleIdAsync(target, TenantManagement)]
+            });
+        var withGroups = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminWithGroupsMethodId,
+            new ExternalTenantUserMappingProvisionAdminWithGroupsParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, GroupIds = [parent.ToString()]
+            });
+
+        foreach (var refused in new[] { current, repair, admin, withGroups })
+        {
+            refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+            refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+            refused.Error.Parameters["roleNames"].Split(',').Should().Equal("AiBudgetAdmin");
+        }
+
+        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing is written");
+        var bare = (await MappingAsync(target, bareUser.RtId.ToString()))!;
+        (bare.MappedRoleIds ?? Enumerable.Empty<string>()).Should().BeEmpty("the bare mapping is not repaired");
+        (await GroupNamesAsync(target, bare)).Should().BeEmpty();
+    }
+
+    /// <summary>
+    ///     Abuse case, the direct role list: a caller who holds the excluded role names it in ProvisionAdmin's role ids
+    ///     (without TenantManagement, so the mapping does not join TenantOwners). Refused with role-not-held and the role
+    ///     name; no mapping is written. The TenantOwners repair that runs first in the call's transaction (a left-over
+    ///     ClientProvisioning edge) is committed even though the call is refused.
+    /// </summary>
+    [Theory]
+    [InlineData("AiBudgetAdmin")]
+    [InlineData("ClientProvisioning")]
+    public async Task ProvisionAdmin_WithAnExcludedRoleInTheDirectList_IsRefused_EvenForAHolder(string excluded)
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        StartHost(host);
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(target));
+        await LinkGroupRoleAsync(target, owners, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
+        var user = await CreateTestUserAsync(NewName("dex"));
+        var caller = Admin() with
+        {
+            SubjectId = user.RtId.ToString(), Roles = _ownerRoles.Append(excluded).ToArray()
+        };
+
+        var refused = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,
+            new ExternalTenantUserMappingProvisionAdminParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, RoleIds = [await RoleIdAsync(target, excluded)]
+            });
+
+        refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+        refused.Error.Parameters["roleNames"].Split(',').Should().Equal(excluded);
+        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing but the repair is written");
+        (await TenantOwnersRoleNamesAsync(target)).Should().NotContain("ClientProvisioning",
+            "the repair runs in the call's transaction and is committed also on a refusal");
+    }
+
+    /// <summary>
+    ///     Abuse case, a chosen group: ProvisionAdminWithGroups choosing a group that carries ClientProvisioning is refused
+    ///     with role-not-held [ClientProvisioning], also for a caller who holds it; no mapping is written.
+    /// </summary>
+    [Fact]
+    public async Task ProvisionAdminWithGroups_WithClientProvisioningThroughTheChosenGroup_IsRefused_EvenForAHolder()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var group = await GroupWithRoleIdAsync(target, new OctoObjectId(await RoleIdAsync(target, "ClientProvisioning")));
+        var user = await CreateTestUserAsync(NewName("gcp"));
+        var caller = Admin() with
+        {
+            SubjectId = user.RtId.ToString(), Roles = _ownerRoles.Append("ClientProvisioning").ToArray()
+        };
+
+        var refused = await DispatchAsync(host, caller,
+            SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminWithGroupsMethodId,
+            new ExternalTenantUserMappingProvisionAdminWithGroupsParameters
+            {
+                TargetTenantId = target, SourceTenantId = NormalizedSystemTenantId, SourceUserId = user.RtId.ToString(),
+                SourceUserName = user.UserName!, GroupIds = [group.ToString()]
+            });
+
+        refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refused.Error.Parameters.Should().Contain("reason", "role-not-held");
+        refused.Error.Parameters["roleNames"].Split(',').Should().Equal("ClientProvisioning");
+        (await MappingAsync(target, user.RtId.ToString())).Should().BeNull("nothing is written");
+    }
+
+    /// <summary>A bare mapping of <paramref name="sourceUserId" /> from the system tenant: no roles, no group.</summary>
+    private async Task InsertBareMappingAsync(string tenantId, string sourceUserId, string sourceUserName)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        await repo.InsertOneRtEntityAsync(session, new RtExternalTenantUserMapping
+        {
+            RtId = OctoObjectId.GenerateNewId(), SourceTenantId = NormalizedSystemTenantId, SourceUserId = sourceUserId,
+            SourceUserName = sourceUserName
+        });
+    }
+
+    /// <summary>
+    ///     Three tenants created one after the other, each with a late migration, are each
+    ///     provisioned for the same system administrator.
+    /// </summary>
+    [Fact]
+    public async Task ThreeConsecutiveTenants_AreEachProvisionedForTheSystemAdministrator()
+    {
+        var host = Host();
+        var user = await CreateTestUserAsync(NewName("c3t"));
+        var caller = Admin() with { SubjectId = user.RtId.ToString() };
+        for (var i = 0; i < 3; i++)
+        {
+            var target = await CreateChildTenantAsync();
+            await RunAssociationMigrationAsync(target);
+
+            var provisioned = await DispatchAsync(host, caller,
+                SystemIdentityCkIds.ExternalTenantUserMappingProvisionCurrentUserMethodId,
+                new ExternalTenantUserMappingProvisionCurrentUserParameters { TargetTenantId = target });
+
+            provisioned.Success.Should().BeTrue($"tenant {i + 1}: {provisioned.Error?.Code}: {string.Join(" | ", _errors)}");
+        }
+    }
+
+    /// <summary>Runs the infrastructure migration 9→10 on <paramref name="tenantId" /> again (a second replica's late run).</summary>
+    private async Task RunAssociationMigrationAsync(string tenantId)
+    {
+        var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
+        var tenantContext = await systemContext.GetChildTenantContextAsync(tenantId);
+        using var adminSession = await tenantContext.GetAdminSessionAsync();
+        var result = await new IdentityServerPersistence.Services.Migrations.IdentityAssociationMigration(
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<
+                    IdentityServerPersistence.Services.Migrations.IdentityAssociationMigration>.Instance)
+            .MigrateAsync(adminSession, tenantContext);
+        result.HasError.Should().BeFalse(result.ErrorText);
+    }
+
+    /// <summary>The names of the roles the TenantOwners group of <paramref name="tenantId" /> carries directly.</summary>
+    private async Task<List<string>> TenantOwnersRoleNamesAsync(string tenantId)
+    {
+        var owners = new OctoObjectId(await TenantOwnersGroupIdAsync(tenantId));
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        var edges = await repo.GetRtAssociationsAsync(session,
+            new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), owners),
+            RtAssociationExtendedQueryOptions.Create(GraphDirections.Outbound,
+                roleId: IdentityServerPersistence.IdentityAssociationConstants.AssignedRoleId));
+        var names = new List<string>();
+        foreach (var edge in edges.Items)
+        {
+            if (await repo.GetRtEntityByRtIdAsync<RtRole>(session, edge.TargetRtId) is { Name: { } name })
+            {
+                names.Add(name);
+            }
+        }
+
+        await session.CommitTransactionAsync();
+        return names;
+    }
+
+    /// <summary>Adds an <c>AssignedRole</c> edge from the group to the role.</summary>
+    private async Task LinkGroupRoleAsync(string tenantId, OctoObjectId groupId, OctoObjectId roleId)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        session.StartTransaction();
+        await repo.ApplyChangesAsync(session,
+            [
+                AssociationUpdateInfo.CreateInsert(new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtGroup>(), groupId),
+                    new RtEntityId(RtEntityExtensions.GetRtCkTypeId<RtRole>(), roleId),
+                    IdentityServerPersistence.IdentityAssociationConstants.AssignedRoleId)
+            ],
+            new OperationResult());
+        await session.CommitTransactionAsync();
+    }
+
+    #endregion
+
     #region Helpers
 
     private CkMethodPrincipal Admin() =>
@@ -1327,6 +1616,13 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         _hosts.Add(host);
         return host;
     }
+
+    /// <summary>
+    ///     Starts <paramref name="host" /> now. Its start runs the setup of every tenant, which takes the TenantOwners edges
+    ///     to AiBudgetAdmin/ClientProvisioning off; a test that seeds such an edge starts the host first, so the edge is
+    ///     still there when the call under test runs.
+    /// </summary>
+    private static void StartHost(WebApplicationFactory<Program> host) => _ = host.Services;
 
     private async Task<CkMethodResponse> DispatchAsync(WebApplicationFactory<Program> host, CkMethodPrincipal caller,
         string methodId, object parameters, string? tenantId = null)
