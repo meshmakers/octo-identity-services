@@ -48,8 +48,14 @@ public class AuditActorTests
     }
 
     [Fact]
-    public void AuthorizedParty_IsUsedWhenClientIdIsMissing()
-        => AuditActor.FromPrincipal(Principal(("sub", "s1"), ("azp", "spa"))).ClientId.Should().Be("spa");
+    public void AuthorizedParty_IsNotAClientId_TheSharedRuleReadsOnlyClientId()
+    {
+        // The shared log rule (RtLoggableCaller.ClientIdFrom) reads only client_id; azp alone names no client.
+        var actor = AuditActor.FromPrincipal(Principal(("sub", "s1"), ("azp", "spa")));
+
+        actor.ClientId.Should().BeNull();
+        actor.ClientIdOrNone.Should().Be("none");
+    }
 
     [Fact]
     public void SubjectOnly_IsNeverTheActor_TheLineSaysUnknown()
@@ -59,9 +65,22 @@ public class AuditActorTests
 
         var empty = AuditActor.FromPrincipal(new ClaimsPrincipal(new ClaimsIdentity()));
         empty.Actor.Should().Be("(unknown)");
-        empty.ClientIdOrNone.Should().Be("-");
-        empty.TenantIdOrNone.Should().Be("-");
+        empty.ClientIdOrNone.Should().Be("none", "a missing client logs as 'none', the shared rule");
+        empty.TenantIdOrNone.Should().Be("none");
         AuditActor.FromPrincipal(null).Should().Be(AuditActor.Anonymous);
+    }
+
+    [Fact]
+    public void LogForms_FollowTheSharedRule_SanitizedAndNeverTheSubject()
+    {
+        var actor = AuditActor.FromPrincipal(Principal(("sub", "6a1f0c2b9d4e8f7a6b5c4d3e"),
+            ("client_id", "evil\nclient"), ("tenant_id", "t\r1")));
+
+        actor.ClientIdOrNone.Should().Be("none", "a client id outside the allow-list is not logged");
+        actor.TenantIdOrNone.Should().Be("t_1");
+        actor.Actor.Should().Be("(unknown)");
+        new[] { actor.Actor, actor.ClientIdOrNone, actor.TenantIdOrNone }.Should()
+            .NotContain(v => v.Contains("6a1f0c2b9d4e8f7a6b5c4d3e"));
     }
 
     [Fact]

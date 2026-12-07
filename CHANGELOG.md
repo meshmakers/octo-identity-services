@@ -11,7 +11,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   cross-tenant sign-in and second factor, mapping admission and repair, password change, second-factor switch-off and
   session revocation name the event, the tenant and the client (through the engine's `RtLoggableCaller` where the
   client comes from a token), never the subject; external login lines no longer name the external provider's user id.
-  `AuditActor.Actor` and the acting user of the credential-change lines fall back to `(unknown)` instead of the
+  `AuditActor` reads the client by the shared rule (`client_id` only, no `azp` fallback) and logs a missing client or
+  tenant as `none` (was `-`). `AuditActor.Actor` and the acting user of the credential-change lines fall back to `(unknown)` instead of the
   subject. Forensic records of these events belong in an audit store, not in the log. A user's rtId is its subject, so
   no log line names one either: the role-change lines (`RoleChangeLogText`) name the caller's client and `a user`, the
   sole-administrator reduction line counts the removed holders, the administrator and file-role grant lines count users

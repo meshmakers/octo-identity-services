@@ -192,7 +192,8 @@ rollout to end sessions created before the second-factor rule.
 
 Every call writes one `Information` audit log line (tenant, subject or counts, and the caller — never a token value). The
 caller is read from the access token claims by `AuditActor`: subject (`sub`), user name (`preferred_username`,
-else `name`, else the identity name), client id (`client_id`, else `azp`) and the caller's `tenant_id`; a
+else `name`, else the identity name), client id (`client_id` only, by the shared rule `RtLoggableCaller`; `none` when
+absent or not loggable, never `azp`) and the caller's `tenant_id` (`none` when absent); a
 client-credentials caller is recorded as `client <id>`. No other claim value is logged. Limit:
 issued JWT access tokens are not stored and stay valid until they expire (resource servers do not introspect); refresh
 tokens, browser sessions and remembered consents stop working at once. Logic: `IUserSessionRevocationService`; tests:

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Meshmakers.Octo.Runtime.Contracts;
 using OpenIddictAbstractions = global::OpenIddict.Abstractions;
 
 namespace Meshmakers.Octo.Backend.IdentityServices.Services;
@@ -14,14 +15,16 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Services;
 /// </remarks>
 /// <param name="Subject">The <c>sub</c> claim (for a client-credentials token: the client id).</param>
 /// <param name="UserName"><c>preferred_username</c>, else <c>name</c>, else the identity name; <c>null</c> for a client.</param>
-/// <param name="ClientId">The <c>client_id</c> (else <c>azp</c>) claim.</param>
+/// <param name="ClientId">
+///     The token's client by the shared rule of every service log line
+///     (<see cref="RtLoggableCaller.ClientIdFrom" />: only <c>client_id</c>, never <c>azp</c> or <c>sub</c>; a value
+///     outside the allow-list counts as absent).
+/// </param>
 /// <param name="TenantId">The caller's <c>tenant_id</c> claim.</param>
 public sealed record AuditActor(string? Subject, string? UserName, string? ClientId, string? TenantId)
 {
     private const string TenantIdClaimType = "tenant_id";
-    private const string AuthorizedPartyClaimType = "azp";
     private const string Unknown = "(unknown)";
-    private const string None = "-";
 
     /// <summary>No caller information (e.g. an internal call).</summary>
     public static AuditActor Anonymous { get; } = new(null, null, null, null);
@@ -39,8 +42,7 @@ public sealed record AuditActor(string? Subject, string? UserName, string? Clien
             Value(principal, OpenIddictAbstractions.OpenIddictConstants.Claims.PreferredUsername)
             ?? Value(principal, OpenIddictAbstractions.OpenIddictConstants.Claims.Name)
             ?? Blank(principal.Identity?.Name),
-            Value(principal, OpenIddictAbstractions.OpenIddictConstants.Claims.ClientId)
-            ?? Value(principal, AuthorizedPartyClaimType),
+            RtLoggableCaller.ClientIdFrom(principal),
             Value(principal, TenantIdClaimType));
     }
 
@@ -50,14 +52,17 @@ public sealed record AuditActor(string? Subject, string? UserName, string? Clien
     ///     does not name it.
     /// </summary>
     public string Actor => UserName
-                           ?? (ClientId != null ? $"client {ClientId}" : null)
+                           ?? (RtLoggableCaller.ClientIdOrNull(ClientId) is { } client ? $"client {client}" : null)
                            ?? Unknown;
 
-    /// <summary>The client id for the audit line (<c>-</c> when absent).</summary>
-    public string ClientIdOrNone => ClientId ?? None;
+    /// <summary>
+    ///     The client id for the audit line, with the shared rule of every service log line
+    ///     (<see cref="RtLoggableCaller.ClientName" />): <c>none</c> when absent or not loggable.
+    /// </summary>
+    public string ClientIdOrNone => RtLoggableCaller.ClientName(ClientId);
 
-    /// <summary>The caller's tenant for the audit line (<c>-</c> when absent).</summary>
-    public string TenantIdOrNone => TenantId ?? None;
+    /// <summary>The caller's tenant for the audit line (sanitized, <c>none</c> when absent).</summary>
+    public string TenantIdOrNone => RtLoggableCaller.Name(TenantId);
 
     private static string? Value(ClaimsPrincipal principal, string type) => Blank(principal.FindFirst(type)?.Value);
 
