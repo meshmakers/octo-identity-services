@@ -21,7 +21,7 @@ namespace IdentityServerPersistence.Services.SelfService;
 ///     message) rather than rendered from a <c>NotificationTemplate</c>: the OTP is an ad-hoc,
 ///     single-use message and the template store is seeded by a different service's blueprint
 ///     (<c>System.Notification.Bootstrap</c>). Publishing straight onto the hub is the documented
-///     "proper wiring" (see <see cref="LoggingOtpDeliveryChannel" />) and keeps this channel
+///     "proper wiring" (see <see cref="SignalRestOtpDeliveryChannel" />) and keeps this channel
 ///     self-contained, migration-safe, and free of a cross-service template dependency. The only
 ///     secret that leaves identity-services is the one-time code itself; it is never logged.
 /// </remarks>
