@@ -141,6 +141,8 @@ internal sealed class UserMergeHandler(IServiceProvider services)
             userName = caller?.UserName;
         }
 
-        return new AuditActor(principal.SubjectId, userName, principal.ClientId, principal.TenantId);
+        // A user token carries its client only as TokenClientId; the log line names it (shared rule in AuditActor).
+        return new AuditActor(principal.SubjectId, userName, principal.ClientId ?? principal.TokenClientId,
+            principal.TenantId);
     }
 }
