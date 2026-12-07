@@ -6,12 +6,16 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace Meshmakers.Octo.Backend.IdentityServices.Configuration;
 
 // ReSharper disable once ClassNeverInstantiated.Global
 internal class ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBearerOptions>
 {
+    private static readonly string[] KnownAuthorizationSchemes =
+        ["Bearer", "Basic", "DPoP", "Digest", "Negotiate", "NTLM"];
+
     private readonly IOptions<OctoIdentityServicesOptions> _octoIdentityOptions;
     private readonly IWebHostEnvironment _environment;
 
@@ -73,14 +77,11 @@ internal class ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBearerOptio
             {
                 var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
                     .CreateLogger<ConfigureJwtBearerOptions>();
-                var hasAuthHeader = context.Request.Headers.ContainsKey("Authorization");
-                logger.LogDebug("JWT OnMessageReceived - Has Authorization header: {HasAuth}", hasAuthHeader);
-                if (hasAuthHeader)
-                {
-                    var authHeader = context.Request.Headers["Authorization"].ToString();
-                    logger.LogDebug("JWT OnMessageReceived - Auth header prefix: {Prefix}",
-                        authHeader.Length > 20 ? authHeader[..20] + "..." : authHeader);
-                }
+                var hasAuthorizationHeader = context.Request.Headers.ContainsKey(HeaderNames.Authorization);
+                var authorizationScheme = AuthorizationSchemeName(context.Request.Headers.Authorization.ToString());
+                logger.LogDebug(
+                    "JWT OnMessageReceived - Authorization header present: {HasAuthorizationHeader}, scheme: {AuthorizationScheme}",
+                    hasAuthorizationHeader, authorizationScheme);
                 return Task.CompletedTask;
             },
             OnTokenValidated = context =>
@@ -92,5 +93,28 @@ internal class ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBearerOptio
                 return Task.CompletedTask;
             }
         };
+    }
+
+    /// <summary>
+    ///     The scheme name of an Authorization header value, taken only from a fixed list, so no part of the credential
+    ///     can reach a log line: <c>none</c> without a value, <c>unrecognized</c> for any other value.
+    /// </summary>
+    internal static string AuthorizationSchemeName(string authorizationHeaderValue)
+    {
+        if (string.IsNullOrWhiteSpace(authorizationHeaderValue))
+        {
+            return "none";
+        }
+
+        var schemeEnd = authorizationHeaderValue.IndexOf(' ');
+        if (schemeEnd <= 0)
+        {
+            return "unrecognized";
+        }
+
+        var schemeCandidate = authorizationHeaderValue[..schemeEnd];
+        var knownScheme = KnownAuthorizationSchemes.FirstOrDefault(scheme =>
+            string.Equals(scheme, schemeCandidate, StringComparison.OrdinalIgnoreCase));
+        return knownScheme ?? "unrecognized";
     }
 }
