@@ -61,7 +61,7 @@ public class ExternalTenantUserMappingLookupTests
     }
 
     /// <summary>
-    ///     AB#10636: the duplicate warning names the source tenant and the mapping ids, never the source user's id (the
+    ///     The duplicate warning names the source tenant and the mapping ids, never the source user's id (the
     ///     subject of the source tenant).
     /// </summary>
     [Fact]

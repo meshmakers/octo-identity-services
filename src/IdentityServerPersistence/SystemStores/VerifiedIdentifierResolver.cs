@@ -75,7 +75,7 @@ public class VerifiedIdentifierResolver(
         if (user == null)
         {
             await session.CommitTransactionAsync();
-            // No user id in the message (AB#10636): a user's RtId is its subject, and the message may be logged.
+            // No user id in the message: a user's RtId is its subject, and the message may be logged.
             throw new NotExistingException("The user of the binding does not exist.");
         }
 

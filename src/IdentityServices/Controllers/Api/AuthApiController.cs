@@ -620,7 +620,7 @@ public class AuthApiController(
 
         logger.LogInformation("Processing external login callback for provider {Provider}", provider);
 
-        // Log the claim types for debugging - never their values (AB#10636: they carry the external user's id and
+        // Log the claim types for debugging - never their values (they carry the external user's id and
         // personal data).
         if (logger.IsEnabled(LogLevel.Debug))
         {
@@ -805,7 +805,7 @@ public class AuthApiController(
     }
 
     /// <summary>
-    ///     The external provider's claims for the Debug line: their distinct types only, never a value (AB#10636: the
+    ///     The external provider's claims for the Debug line: their distinct types only, never a value (the
     ///     values carry the external user's id, e-mail and name).
     /// </summary>
     internal static string ExternalClaimTypesForLog(IEnumerable<Claim> claims)

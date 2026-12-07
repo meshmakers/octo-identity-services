@@ -230,7 +230,7 @@ public class UserSessionRevocationTests : IntegrationTestBase
             line.Should().Contain($"acting user '{callerName}'")
                 .And.Contain($"(client '{TestAuthHandler.CliClientId}', tenant '{callerTenant}')")
                 .And.NotContain("(unknown)");
-            // AB#10636: no log line names a subject, neither the caller's nor the target's.
+            // No log line names a subject, neither the caller's nor the target's.
             line.Should().NotContain(callerSubject).And.NotContain("subject");
             line.Should().NotContain(callerEmail, "only user name, client id and tenant are recorded")
                 .And.NotContain("Bearer").And.NotContain("octo_api", "no scope values");

@@ -998,7 +998,7 @@ the exchange was refused. Those left-overs have no right and cannot act. `Identi
 | Mode | Effect |
 |------|--------|
 | `Off` (default) | Nothing is read or written. |
-| `DryRun` | Per tenant: one log line per candidate (`candidate userName=… created=… emptyMappings=… oauthTokens=… oauthAuthorizations=…`), one per kept `xt_` user with its reasons (`kept userName=… reasons=…`), and a summary line; writes nothing. The log lines name users by name, never by rtId (a user's rtId is its subject, AB#10636); the event log entries of `Apply` keep the rtId. |
+| `DryRun` | Per tenant: one log line per candidate (`candidate userName=… created=… emptyMappings=… oauthTokens=… oauthAuthorizations=…`), one per kept `xt_` user with its reasons (`kept userName=… reasons=…`), and a summary line; writes nothing. The log lines name users by name, never by rtId (a user's rtId is its subject); the event log entries of `Apply` keep the rtId. |
 | `Apply` | The same plan, then each candidate is re-checked and, in this order, (1) its OAuth tokens and authorizations are revoked through the OpenIddict stores, (2) its empty mappings are deleted, (3) the user is deleted through the identity user store (`IUserStore.DeleteAsync`, no raw user delete); one information event `[Identity.ShadowUserDeleted]` per deleted user in the tenant's event log, naming the deleted mapping ids and the number of revoked tokens and authorizations. |
 
 The run starts once per process, two minutes after the application has started (`ShadowUserCleanupHostService`), in the

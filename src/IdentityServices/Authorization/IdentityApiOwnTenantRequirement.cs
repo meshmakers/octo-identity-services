@@ -51,7 +51,7 @@ internal sealed class IdentityApiOwnTenantAuthorizationHandler(
         }
 
         logger.LogWarning(
-            "Identity API call denied, token tenant {TokenTenantId} does not match route tenant {RouteTenantId}: {Method} {Path} by client {ClientId} (AB#5859)",
+            "Identity API call denied, token tenant {TokenTenantId} does not match route tenant {RouteTenantId}: {Method} {Path} by client {ClientId}",
             string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId, routeTenantId,
             httpContext?.Request.Method, httpContext?.Request.Path.Value,
             RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(context.User)));

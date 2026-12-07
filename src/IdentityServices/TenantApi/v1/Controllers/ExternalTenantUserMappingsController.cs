@@ -40,7 +40,7 @@ public class ExternalTenantUserMappingsController(
     IMultiTenancyResolverService multiTenancyResolverService,
     IIdentityMethodFacade methodFacade) : ControllerBase
 {
-    /// <summary>User name (or client id) of the caller, for logs and audit events — never a token, never the subject (AB#10636).</summary>
+    /// <summary>User name (or client id) of the caller, for logs and audit events — never a token, never the subject.</summary>
     private string CallerName() => CallerNameText.From(User);
 
     /// <summary>

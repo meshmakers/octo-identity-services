@@ -46,7 +46,7 @@ public sealed record AuditActor(string? Subject, string? UserName, string? Clien
 
     /// <summary>
     ///     Who acted, for the audit line: the user name, for a client-credentials caller (no user) the client;
-    ///     <c>(unknown)</c> when the token carries neither. Never the subject (<c>sub</c>, AB#10636): a service log line
+    ///     <c>(unknown)</c> when the token carries neither. Never the subject (<c>sub</c>): a service log line
     ///     does not name it.
     /// </summary>
     public string Actor => UserName

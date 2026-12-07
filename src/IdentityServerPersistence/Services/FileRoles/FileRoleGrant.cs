@@ -245,7 +245,7 @@ internal static class FileRoleGrant
 
     /// <summary>
     ///     One granted edge for the log line: <c>Kind:SubjectId:Role</c> for a group or client, <c>User:Role</c> for a user
-    ///     (AB#10636: a user's rtId is its subject, and no log line carries a subject). The marker keeps the full edges.
+    ///     (a user's rtId is its subject, and no log line carries a subject). The marker keeps the full edges.
     /// </summary>
     internal static string LoggableAssignment(FileRoleGrantEdge edge, string roleName)
     {

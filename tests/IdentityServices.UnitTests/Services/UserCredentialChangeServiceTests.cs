@@ -63,7 +63,7 @@ public class UserCredentialChangeServiceTests
         _logger.Messages.Should().ContainSingle();
         var text = _logger.AllText;
         text.Should().Contain(TenantId).And.Contain("admin").And.Contain(nameof(PasswordChangePath.AdminResetPassword));
-        // AB#10636: the line never names the subject (the user's RtId).
+        // The line never names the subject (the user's RtId).
         text.Should().NotContain(_user.RtId.ToString());
         text.Should().NotContain(_user.PasswordHash ?? "no-hash-set");
     }
@@ -84,7 +84,9 @@ public class UserCredentialChangeServiceTests
 
         var act = () => _sut.OnPasswordChangedAsync(_user, PasswordChangePath.SetPassword, "alice", TestContext.Current.CancellationToken);
 
-        await act.Should().ThrowAsync<InvalidOperationException>();
+        // Hosts log the exception message; a user's rtId is its subject, so the message carries none.
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .NotContain(_user.RtId.ToString());
     }
 
     [Fact]

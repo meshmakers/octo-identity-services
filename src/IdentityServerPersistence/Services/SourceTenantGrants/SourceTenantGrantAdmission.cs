@@ -85,7 +85,7 @@ public sealed class SourceTenantGrantAdmission(
 
         var (admitted, outcome) = Decide(source, userId, registered, isAncestor, isPermitted, user);
         logger.LogInformation(
-            "Mapping create in {TargetTenantId} for a user of source tenant {SourceTenantId}: {Outcome} (AB#8343)",
+            "Mapping create in {TargetTenantId} for a user of source tenant {SourceTenantId}: {Outcome}",
             targetTenantId, source, outcome);
         return admitted;
     }

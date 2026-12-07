@@ -143,9 +143,12 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   but never blocks a reducing change: the append replaces it with a record of the new reduction and logs a WARN. Order: the graph is loaded before the record is read, so a
   removal and a self-grant in parallel cannot both pass (test `T6_Race_…`).
 - **Audit**: a grant through the exception writes `Identity.RoleSelfGrantSoleAdministrator` (tenant, caller rtId, roles, path,
-  group or mapping id) and a WARN line. The log lines of the guard (`RoleChangeLogText`, AB#10636) name the caller's client
-  (`client <clientId> (user session)` for a user token), never its subject, a target user without its rtId (`a user`) and the
-  number of removed holders instead of their ids; the audit records keep caller rtId, target and holders. A refusal carries `detail` in the REST problem (the standard `detail` member), in the
+  group or mapping id) and a WARN line. The log lines of the guard (`RoleChangeLogText`) name the caller's client
+  (`client <clientId> (user session)` for a user token), never its subject, a target user without its rtId (`a user`), a user
+  member of a group without its rtId (`group <id>, a user member [removed]`) and the number of removed holders instead of their
+  ids. Role names go through the engine's `RtLoggableCaller.Roles` and target and path texts keep only loggable characters
+  (`RtLoggableCaller.IsLoggable`, blank and comma; anything else becomes `_`), so a caller-supplied role, group, client or
+  mapping name cannot break or forge a line. The audit records keep caller rtId, target and holders. A refusal carries `detail` in the REST problem (the standard `detail` member), in the
   method failure parameters (next to `reason`) and in `Identity.RoleChangeRefused` / `Identity.Method`. Never a token or claim value.
   The refused role names of a self-grant are in the `Identity.Method` record of the call (`roleNames`, with `targetRtId`, the
   user or group); the REST record of a facade refusal names roles only for `role-not-held` and `built-in-role`, because the method
@@ -231,7 +234,7 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   administrators, role change guard decision 2). The self-grant rule applies to a client-credentials caller changing its own client
   (`EvaluateClientGrantAsync`, section below). The caller is the token (`RoleChangeCaller.FromPrincipal`): user or client-credentials token, judged with its own
   role claims. Hard switch, no warn mode.
-- **Audit:** `IRoleChangeRefusals` writes the WARN line and the `Identity.RoleChangeRefused` event (caller, `client <clientId>`, reason, role names), as for groups. The WARN line names the caller's client only, never a subject or a user's rtId (AB#10636); the event keeps them.
+- **Audit:** `IRoleChangeRefusals` writes the WARN line and the `Identity.RoleChangeRefused` event (caller, `client <clientId>`, reason, role names), as for groups. The WARN line names the caller's client only, never a subject or a user's rtId, with sanitized role and target names; the event keeps them.
 - 🔴 **Write only what was judged.** `SetRoleIdsAsync` (replace-all) re-reads the assignments in its own transaction and inserts every missing
   wanted role. Used after the check, a role that a concurrent request removed between the check and the write would be restored by a caller who does
   not hold it (review finding on #224). The controller therefore writes only the judged additions and the removals; kept roles are never written.

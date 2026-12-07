@@ -233,7 +233,7 @@ public class ScratchTenantGrantService(
             gate.Release();
         }
 
-        // The stored audit events name the revoker; the service log line names only the caller's client (AB#10636: the
+        // The stored audit events name the revoker; the service log line names only the caller's client (the
         // revoker of a user token is its subject, and no log line carries a subject).
         await AuditAsync(childTenantId,
             $"Scratch tenant creator access revoked: client '{marker.CreatorClientId}' was removed from " +

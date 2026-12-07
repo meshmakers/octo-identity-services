@@ -54,7 +54,7 @@ public class AuditActorTests
     [Fact]
     public void SubjectOnly_IsNeverTheActor_TheLineSaysUnknown()
     {
-        // AB#10636: a log line never names the subject, so a token with nothing but a sub is an unknown actor.
+        // A log line never names the subject, so a token with nothing but a sub is an unknown actor.
         AuditActor.FromPrincipal(Principal(("sub", "s1"))).Actor.Should().Be("(unknown)");
 
         var empty = AuditActor.FromPrincipal(new ClaimsPrincipal(new ClaimsIdentity()));

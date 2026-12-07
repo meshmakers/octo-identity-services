@@ -20,9 +20,15 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   name the source tenant only, the scratch-tenant revoke line names the caller's client (the marker and the stored events
   keep the revoker), the caller name of the cross-tenant grant permission and mapping endpoints falls back to the client,
   never to `sub` (`CallerNameText`), the external-login Debug line lists claim types without values, and the exception
-  messages of a missing binding user and a failed security-stamp rotation carry no user id. Audit records keep the
-  subject. Tests: `AuditActorTests`, `UserSessionRevocationTests`, `NoSubjectInLogTests`, `RoleChangeGuardAppRoleTests`,
-  `PreferredChannelServiceTests`, `ExternalTenantUserMappingLookupTests`, `ShadowUserCleanupIntegrationTests`,
+  messages of a missing binding user, a missing user or user token of the user store and a failed security-stamp
+  rotation carry no user id. The role-change lines never carry a user member's rtId (a group membership change of a user
+  says `a user member`), and role names, targets and paths in them are sanitized with the engine's rule
+  (`RtLoggableCaller.Roles` / `IsLoggable`), so a role name with line breaks or quotes cannot forge a line. An
+  administrator's `User.ResetPassword` / `User.DisableTwoFactor` whose user cannot be resolved is logged as
+  `client <id>` (or `(unknown)`), no longer as an anonymous reset token. Audit records keep the subject. Tests:
+  `AuditActorTests`, `UserSessionRevocationTests`, `NoSubjectInLogTests`, `RoleChangeGuardAppRoleTests`,
+  `RoleChangeGuardSoleAdministratorTests`, `UserResetPasswordActingUserTests`, `PreferredChannelServiceTests`,
+  `ExternalTenantUserMappingLookupTests`, `ShadowUserCleanupIntegrationTests`,
   `TenantAdministratorFileRoleGrantIntegrationTests`, `ScratchTenantCreatorGrantIntegrationTests`.
 - Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
   The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity

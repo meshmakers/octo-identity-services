@@ -81,7 +81,7 @@ public class TenantAdministratorFileRoleGrantIntegrationTests : IClassFixture<Id
         var result = await TenantAdministratorFileRoleGrant.EnsureAsync(tenantContext, log);
 
         result.Status.Should().Be(TenantAdministratorFileRoleGrantStatus.Completed);
-        // AB#10636: the log line counts the users; it names no user rtId (a user's rtId is its subject).
+        // The log line counts the users; it names no user rtId (a user's rtId is its subject).
         log.AllText.Should().Contain("2 users").And.NotContain(direct.ToString()).And.NotContain(viaGroup.ToString());
         using (new FluentAssertions.Execution.AssertionScope())
         {

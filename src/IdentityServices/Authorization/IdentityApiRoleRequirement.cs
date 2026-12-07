@@ -135,7 +135,7 @@ internal sealed class IdentityApiRoleAuthorizationHandler(
             return Task.CompletedTask;
         }
 
-        // AB#10636: the lines name the client through the engine's shared rule, never the subject.
+        // The lines name the client through the engine's shared rule, never the subject.
         var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(context.User));
         var requiredRoles = string.Join(",", requirement.Roles);
 
@@ -163,7 +163,7 @@ internal sealed class IdentityApiRoleAuthorizationHandler(
         }
 
         logger.LogWarning(
-            "Identity API call denied, required role missing: {Method} {Path} in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}] (AB#5859)",
+            "Identity API call denied, required role missing: {Method} {Path} in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}]",
             httpContext?.Request.Method, httpContext?.Request.Path.Value, tenantId, loggedClientId,
             requiredRoles);
         // AB#5861: the reason goes into the 403 body (IdentityApiForbiddenReasonResultHandler, AB#5227 shape).

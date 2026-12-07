@@ -4,7 +4,7 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Services;
 
 /// <summary>
 ///     The caller's name of a REST request for log lines and audit events: the user name, else the client id, else
-///     <c>unknown</c>. Never the subject (<c>sub</c>, AB#10636) and never a token.
+///     <c>unknown</c>. Never the subject (<c>sub</c>) and never a token.
 /// </summary>
 public static class CallerNameText
 {

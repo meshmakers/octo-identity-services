@@ -157,26 +157,28 @@ internal sealed class UserResetPasswordHandler(
     }
 
     /// <summary>
-    ///     The acting user of the credential-change log line, in the form of <c>AuditActor.Actor</c> (AB#8008, kept for the
-    ///     REST facade since AB#8413): the user name, for a client-credentials caller <c>client &lt;id&gt;</c>; otherwise
-    ///     <c>null</c> (the line says unknown). Never the subject (AB#10636).
+    ///     The acting user of the credential-change log line, in the form of <c>AuditActor.Actor</c>: the user name; for a
+    ///     client-credentials caller, and for a user caller whose user cannot be resolved, <c>client &lt;id&gt;</c> (the
+    ///     token's client through <see cref="RtLoggableCaller.ClientName" />); <c>(unknown)</c> when the token names no
+    ///     client either. Never the subject, and never <c>null</c>: the method always has an authenticated caller, so the
+    ///     line never says "anonymous reset token".
     /// </summary>
-    private static async Task<string?> ActingUserAsync(UserManager<RtUser> userManager, CkMethodPrincipal principal)
+    internal static async Task<string> ActingUserAsync(UserManager<RtUser> userManager, CkMethodPrincipal principal)
     {
-        if (principal.IsServiceToken)
+        if (!principal.IsServiceToken &&
+            // A subject that is not an object id names no local user (the store would throw on it; same rule as User.Merge).
+            principal.SubjectId != null && OctoObjectId.TryParse(principal.SubjectId, out _) &&
+            await userManager.FindByIdAsync(principal.SubjectId).ConfigureAwait(false) is { UserName: { Length: > 0 } name })
         {
-            return $"client {principal.ClientId}";
+            return name;
         }
 
-        // A subject that is not an object id names no local user (the store would throw on it; same rule as User.Merge).
-        if (principal.SubjectId == null || !OctoObjectId.TryParse(principal.SubjectId, out _))
-        {
-            return null;
-        }
-
-        var caller = await userManager.FindByIdAsync(principal.SubjectId).ConfigureAwait(false);
-        return caller?.UserName;
+        var clientId = principal.ClientId ?? principal.TokenClientId;
+        return clientId == null ? UnknownActor : $"client {RtLoggableCaller.ClientName(clientId)}";
     }
+
+    /// <summary>The acting user of the log line when the token names neither a resolvable user nor a client.</summary>
+    internal const string UnknownActor = "(unknown)";
 
     private CkMethodOutcome Failure(IdentityResult result)
     {

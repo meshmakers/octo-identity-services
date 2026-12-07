@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using FluentAssertions;
 using IdentityServerPersistence.Services.FileRoles;
+using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.Controllers.Api;
 using Meshmakers.Octo.Backend.IdentityServices.OpenIddict;
@@ -15,7 +16,7 @@ using Xunit;
 namespace IdentityServices.UnitTests.Logging;
 
 /// <summary>
-///     AB#10636: no log line carries a user's subject (<c>sub</c>). In this service a user's rtId is its subject, so a
+///     No log line carries a user's subject (<c>sub</c>). In this service a user's rtId is its subject, so a
 ///     log line names the caller's client and the event, a user at most by name, and counts instead of user id lists.
 ///     The audit records keep the subject.
 /// </summary>
@@ -46,6 +47,56 @@ public class NoSubjectInLogTests
             .Should().NotContain(TargetUserRtId).And.Contain("a user").And.Contain("UserManagement");
         RoleChangeLogText.Target("group 0123456789abcdef01234567").Should().Be("group 0123456789abcdef01234567");
         RoleChangeLogText.Target("client my-client").Should().Be("client my-client");
+    }
+
+    [Fact]
+    public void UserStoreExceptions_CarryNoUserId()
+    {
+        var rtId = OctoObjectId.Parse(TargetUserRtId);
+
+        NotExistingException.UserWithIdDoesNotExist(rtId).Message.Should().NotContain(TargetUserRtId);
+        NotExistingException.UserTokenDoesNotExist(rtId, "[AspNetUserStore]", "AuthenticatorKey").Message.Should()
+            .NotContain(TargetUserRtId).And.Contain("AuthenticatorKey");
+    }
+
+    [Fact]
+    public void TargetText_DropsTheRtIdOfAUserMember_KeepsAGroupMember()
+    {
+        var groupId = OctoObjectId.GenerateNewId().ToString();
+        var childGroupId = OctoObjectId.GenerateNewId().ToString();
+
+        RoleChangeLogText.Target($"group {groupId}, user member {TargetUserRtId}")
+            .Should().Be($"group {groupId}, a user member");
+        RoleChangeLogText.Target($"group {groupId}, user member {TargetUserRtId} removed")
+            .Should().Be($"group {groupId}, a user member removed");
+        RoleChangeLogText.Target($"group {groupId}, group member {childGroupId}")
+            .Should().Be($"group {groupId}, group member {childGroupId}");
+    }
+
+    [Fact]
+    public void TargetAndPathText_KeepOnlyLoggableCharacters()
+    {
+        RoleChangeLogText.Target("mapping other/\"carol\"\r\nFAKE [x]").Should().Be("mapping other/_carol___FAKE _x_");
+        RoleChangeLogText.Path($"/tenant/v1/Users/{TargetUserRtId}/roles\nFAKE")
+            .Should().Be("/tenant/v1/Users/{id}/roles_FAKE");
+        RoleChangeLogText.Target(new string('a', 1000)).Should().HaveLength(RoleChangeLogText.MaxLength);
+    }
+
+    [Fact]
+    public async Task RoleChangeRefusal_LogLine_SanitizesHostileRoleNames()
+    {
+        var logger = new CapturingLogger<RoleChangeRefusals>();
+        var sut = new RoleChangeRefusals(Substitute.For<IIdentityAuditService>(), logger);
+        var http = new DefaultHttpContext();
+        http.Request.Method = "POST";
+        http.Request.Path = "/tenant/v1/Roles";
+
+        await sut.RefuseAsync(http, new RoleChangeCaller(null, "ops", []),
+            new RoleChangeDecision(RoleChangeReasons.RoleNotHeld, ["Evil\r\n[WARN] forged \"x\""]), "role Evil\nx");
+
+        var line = logger.Messages.Should().ContainSingle().Subject;
+        line.Should().Contain("Evil___WARN__forged__x_").And.Contain("target role Evil_x")
+            .And.NotContain("\r").And.NotContain("\n").And.NotContain("\"");
     }
 
     [Fact]

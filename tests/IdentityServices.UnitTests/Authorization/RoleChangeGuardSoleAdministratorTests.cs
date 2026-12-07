@@ -9,6 +9,7 @@ using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Shared.TestUtilities.Builders;
+using Shared.TestUtilities.Fakes;
 using Xunit;
 
 namespace IdentityServices.UnitTests.Authorization;
@@ -49,6 +50,7 @@ public class RoleChangeGuardSoleAdministratorTests
     private readonly List<RtUser> _directHolders = [];
     private readonly List<RtExternalTenantUserMapping> _mappings = [];
     private readonly List<string> _calls = [];
+    private readonly CapturingLogger<RoleChangeGuard> _log = new();
     private readonly RoleChangeGuard _sut;
 
     private readonly RtRole _userManagement;
@@ -113,8 +115,7 @@ public class RoleChangeGuardSoleAdministratorTests
         });
 
         _sut = new RoleChangeGuard(_userManager, _roleManager, _groupStore, _groupRoleResolver, _userStore, _mappingStore,
-            _chainResolver, _platformRoles, Substitute.For<IOctoClientStore>(), _records,
-            NullLogger<RoleChangeGuard>.Instance);
+            _chainResolver, _platformRoles, Substitute.For<IOctoClientStore>(), _records, _log);
     }
 
     // ---------------------------------------------------------------- fixture
@@ -566,6 +567,57 @@ public class RoleChangeGuardSoleAdministratorTests
     private Task ShouldHaveRecorded(RtUser removed) =>
         _records.Received(1).RecordReductionAsync(Arg.Any<RoleChangeCaller>(),
             Arg.Is<IReadOnlyCollection<string>>(h => h.SequenceEqual(new[] { Id(removed) })), Arg.Any<string>());
+
+    // ---------------------------------------------------------------- log lines: no user member rtId
+
+    /// <summary>
+    ///     The WARN line of a reduction through the removal of a user member names the group and "a user member", never
+    ///     the removed user's rtId; the persisted record keeps the full text with the rtId.
+    /// </summary>
+    [Fact]
+    public async Task UserMemberRemoval_ReductionLine_CarriesNoUserRtId_TheRecordKeepsIt()
+    {
+        var admins = AddGroup([_userManagement], users: [_bob]);
+
+        var decision = await _sut.EvaluateAsync(Alice(),
+            new RoleGraphChange.MemberRemoved(Id(admins), GroupMemberKind.User, Id(_bob)),
+            TestContext.Current.CancellationToken);
+
+        decision.IsAllowed.Should().BeTrue();
+        _log.AllText.Should().Contain("User administrator set reduced").And.Contain($"group {Id(admins)}")
+            .And.Contain("a user member removed").And.NotContain(Id(_bob)).And.NotContain(Id(_alice));
+        await _records.Received(1).RecordReductionAsync(Arg.Any<RoleChangeCaller>(),
+            Arg.Any<IReadOnlyCollection<string>>(), Arg.Is<string>(p => p.Contains(Id(_bob))));
+    }
+
+    /// <summary>
+    ///     A sole administrator joining an app group: the sole-administrator WARN line and the app-role-grant INFO line name
+    ///     the group and "a user member", never the joining user's rtId (here also the caller's subject).
+    /// </summary>
+    [Fact]
+    public async Task UserMemberAdded_SelfGrantAndAppRoleLines_CarryNoUserRtId()
+    {
+        var decision = await JoinAccounting();
+
+        decision.IsAllowed.Should().BeTrue();
+        _log.Messages.Should().Contain(m => m.Contains("sole-administrator self-grant") &&
+                                            m.Contains($"group {Id(_accountingGroup)}, a user member"));
+        _log.Messages.Should().Contain(m => m.Contains("app-role-grant") && m.Contains("a user member"));
+        _log.AllText.Should().NotContain(Id(_alice));
+    }
+
+    /// <summary>An administrator adding another user to an app group: the app-role-grant line has no rtId of that user.</summary>
+    [Fact]
+    public async Task UserMemberAdded_ForAnotherUser_AppRoleLine_CarriesNoUserRtId()
+    {
+        var decision = await _sut.EvaluateAsync(Alice(),
+            new RoleGraphChange.MemberAdded(Id(_accountingGroup), GroupMemberKind.User, Id(_bob)),
+            TestContext.Current.CancellationToken);
+
+        decision.IsAllowed.Should().BeTrue();
+        _log.Messages.Should().Contain(m => m.Contains("app-role-grant") && m.Contains("a user member"));
+        _log.AllText.Should().NotContain(Id(_bob)).And.NotContain(Id(_alice));
+    }
 
     // ---------------------------------------------------------------- T4: platform roles anywhere in the change
 

@@ -387,7 +387,7 @@ public class IdentityApiAuthorizationPolicyTests
         (await AuthorizeAsync(service, Principal(["TenantManagement"]),
             IdentityServiceConstants.IdentitySecretAdministrationPolicy)).Should().BeTrue();
 
-        // AB#10636: the precheck line names the client, never the subject (user-1).
+        // The precheck line names the client, never the subject (user-1).
         logger.Messages.Should().ContainSingle(m => m.Contains("SecretManagementRoleEnforcement=Warn") &&
                                                     m.Contains("by client none") && !m.Contains("user-1") &&
                                                     m.Contains(CustomerTenantId));

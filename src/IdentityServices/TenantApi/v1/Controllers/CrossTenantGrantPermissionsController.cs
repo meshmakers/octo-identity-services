@@ -107,7 +107,7 @@ public class CrossTenantGrantPermissionsController(
                 "Send the ETag of the list as read before in the If-Match header.");
         }
 
-        // User name or client id, never the subject (AB#10636): it is logged below.
+        // User name or client id, never the subject: it is logged below.
         var callerName = CallerNameText.From(User);
         var result = await permissionStore.ReplaceAsync(multiTenancyResolverService.GetTenantRepository(),
             CrossTenantGrantPermissionList.Normalize(dto.TargetTenantIds!), ifMatch,

@@ -245,7 +245,7 @@ public class PreferredChannelServiceTests
     }
 
     /// <summary>
-    ///     AB#10636: the log lines of every outcome name the user by name, never by rtId (a user's rtId is its subject).
+    ///     The log lines of every outcome name the user by name, never by rtId (a user's rtId is its subject).
     /// </summary>
     [Fact]
     public async Task No_log_line_names_the_users_rtId()

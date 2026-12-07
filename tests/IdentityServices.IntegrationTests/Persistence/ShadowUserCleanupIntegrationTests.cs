@@ -345,7 +345,7 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     }
 
     /// <summary>
-    ///     AB#10636: the log lines of a dry run and an apply name the shadow users by name, never by rtId (a user's rtId is
+    ///     The log lines of a dry run and an apply name the shadow users by name, never by rtId (a user's rtId is
     ///     its subject); the stored audit events keep the rtId.
     /// </summary>
     [Fact]

@@ -49,8 +49,9 @@ internal sealed class UserCredentialChangeService(
         var stampResult = await userManager.UpdateSecurityStampAsync(user);
         if (!stampResult.Succeeded)
         {
+            // No user id in the message: a user's rtId is its subject, and hosts log exception messages.
             throw new InvalidOperationException(
-                $"Security stamp of user '{subject}' could not be updated after {cause}.");
+                $"The security stamp of the user could not be updated after {cause}.");
         }
 
         // AB#8018: for a password change this is the second revocation; OctoUserManager revoked once before the

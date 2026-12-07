@@ -22,15 +22,23 @@ public class NotExistingException : Exception
         return new NotExistingException($"User with normalized email '{normalizedEmail}' does not exist.");
     }
 
+    /// <summary>
+    ///     The user to update does not exist. The message carries no user id: a user's rtId is its subject, and hosts log
+    ///     exception messages. <paramref name="rtId" /> stays in the signature for the callers.
+    /// </summary>
     public static Exception UserWithIdDoesNotExist(OctoObjectId rtId)
     {
-        return new NotExistingException($"User with id '{rtId}' does not exist.");
+        return new NotExistingException("The user does not exist.");
     }
 
+    /// <summary>
+    ///     A user token does not exist. The message names the login provider and the token name, never the user id (a
+    ///     user's rtId is its subject, and hosts log exception messages).
+    /// </summary>
     public static Exception UserTokenDoesNotExist(OctoObjectId userRtId, string loginProvider, string name)
     {
         return new NotExistingException(
-            $"User token with user id '{userRtId}', login provider '{loginProvider}' and name '{name}' does not exist.");
+            $"User token with login provider '{loginProvider}' and name '{name}' does not exist.");
     }
 
     public static Exception UserWithNameDoesNotExist(string normalizedUserName)

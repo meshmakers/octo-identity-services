@@ -251,7 +251,7 @@ public class ScratchTenantCreatorGrantIntegrationTests : IClassFixture<IdentityS
         var events = Substitute.For<IEventRepository>();
         var log = new Shared.TestUtilities.Fakes.CapturingLogger<ScratchTenantGrantService>();
         var service = new ScratchTenantGrantService(log, systemContext, events);
-        // AB#10636: the revoker of a user token is its subject; the stored events keep it, the log names the client.
+        // The revoker of a user token is its subject; the stored events keep it, the log names the client.
         var revokerSubject = OctoObjectId.GenerateNewId().ToString();
 
         var childId = await CreateChildAsync(systemContext, new ScratchTenantMarker

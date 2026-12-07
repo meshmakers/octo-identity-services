@@ -909,7 +909,7 @@ public class UsersController : ControllerBase
         var callerText = caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
         var message =
             $"Role change refused ({decision.Reason}): caller {callerText}, target user {user.RtId}, roles [{string.Join(",", decision.RoleNames)}]{RoleChangeRefusals.DetailText(decision)}, {Request.Method} {Request.Path.Value}";
-        // The audit event keeps the subject and the target's rtId; the log line names neither (AB#10636).
+        // The audit event keeps the subject and the target's rtId; the log line names neither.
         _logger.LogWarning("{Message}",
             RoleChangeRefusals.LogMessage(HttpContext, caller, decision, $"user {user.UserName}"));
         await _identityAuditService.StoreFailureAsync(RoleChangeProblems.AuditEventName, message);
