@@ -51,13 +51,15 @@ Output (TSV on stdout, progress on stderr)
 
 Warn log
   --warn-log <file>        Parse a saved identity log (e.g. kubectl logs ... > file after a
-                           RoleEnforcement=Warn phase) for "would be denied with RoleEnforcement=Enforce
-                           (AB#5859)" lines (and Enforce-mode "denied" lines) and aggregate them by
-                           tenant/subject/client/method/path. The file is only read.
-                           AB#5861: also the API secret writes of callers without SecretManagement
+                           RoleEnforcement=Warn phase) for the "Identity API call ... allowed by
+                           RoleEnforcement=Warn" lines (and Enforce-mode "denied" lines) and aggregate
+                           them by tenant/client/method/path. The lines name the caller's client id
+                           only, never its subject, so the subject and user columns stay '-': the
+                           people come from the inventory (--context). The file is only read.
+                           Also the API secret writes of callers without SecretManagement
                            ("would be denied with SecretManagementRoleEnforcement=Enforce", event
-                           would-deny-secret) - every such subject needs SecretManagement before the
-                           switch goes to Enforce.
+                           would-deny-secret) - the users of every such client need SecretManagement
+                           before the switch goes to Enforce.
 
 Misc
   --dry-run                Only print the octo-cli commands that would run; run nothing.

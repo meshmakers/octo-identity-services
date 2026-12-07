@@ -394,6 +394,24 @@ public class IdentityApiAuthorizationPolicyTests
     }
 
     [Fact]
+    public async Task DeniedLine_MasksAUserRtIdInThePath()
+    {
+        const string userRtId = "65a0000000000000000000cc";
+        var logger = new CapturingLogger<IdentityApiRoleAuthorizationHandler>();
+        var service = CreateAuthorizationService(logger: logger);
+        var httpContext = RouteContext(CustomerTenantId);
+        httpContext.Request.Method = "PUT";
+        httpContext.Request.Path = $"/{CustomerTenantId}/v1/Users/{userRtId}/roles";
+
+        var result = await service.AuthorizeAsync(Principal([]), httpContext,
+            IdentityServiceConstants.IdentitySecretAdministrationPolicy);
+
+        result.Succeeded.Should().BeFalse();
+        logger.Messages.Should().Contain(m => m.Contains("/v1/Users/{id}/roles"));
+        logger.Messages.Should().NotContain(m => m.Contains(userRtId));
+    }
+
+    [Fact]
     public async Task SecretAdministration_StagedWarn_ClientCredentialsCaller_IsNamedByItsClient()
     {
         var logger = new CapturingLogger<IdentityApiRoleAuthorizationHandler>();

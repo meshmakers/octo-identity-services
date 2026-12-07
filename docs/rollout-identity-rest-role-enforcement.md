@@ -90,8 +90,8 @@ clients/API resources/identity providers. Then re-run step 1 until no `FINDING` 
 scripts/identity-rest-role-precheck.sh --warn-log identity-<env>.log --context <env>_octosystem
 ```
 
-The script also aggregates Enforce `denied` lines (tenant/subject/client/path); `--context` resolves
-subject IDs to user names.
+The script also aggregates Enforce `denied` lines (tenant/client/path). The log lines name the caller's client id only,
+never its subject, so the subject and user columns stay `-`; the people come from the inventory (`--context`, step 1).
 
 ## 5. Emergency exit: `Warn`, evaluate, back to `Enforce`
 
@@ -170,7 +170,7 @@ Order per cluster: **test-2 → prod-2 → prod-1**.
    scripts/identity-rest-role-precheck.sh --warn-log identity-<env>.log --context <env>_octosystem
    ```
    (Dash0, dataset `<env>`: `k8s.container.name is identity` + `otel.log.body contains` `Identity API call` or `without required role` - the message texts that `scripts/identity-rest-role-precheck.sh` filters on; the lines name the caller's client id, never its subject.) Every
-   `would-deny-secret` row is a subject that needs `SecretManagement`.
+   `would-deny-secret` row is a client whose users need `SecretManagement`; the people are the ones of step 1.
 4. **Assign the role** to the people (and the documented automations) from steps 1 and 3 (Gerald):
    ```bash
    octo-cli --context <env>_<tenant> -c AddUserToRole -un "<userName>" -r "SecretManagement"
