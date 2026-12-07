@@ -37,15 +37,15 @@ public sealed class AdminEmailBindingService(
                 LastVerifiedAt: DateTime.UtcNow));
 
             logger.LogInformation(
-                "Admin bound e-mail address to user '{UserRtId}' as Strong/Admin (binding {BindingRtId})",
-                userRtId, bindingRtId);
+                "Admin bound an e-mail address to a user as Strong/Admin (binding {BindingRtId})",
+                bindingRtId);
 
             return new AdminBindEmailResult(AdminBindEmailStatus.Bound, normalized, bindingRtId);
         }
         catch (NotExistingException)
         {
             // The resolver rejects a binding to a phantom identity — surface it as a clean status.
-            logger.LogWarning("Admin e-mail binding refused: user '{UserRtId}' does not exist", userRtId);
+            logger.LogWarning("Admin e-mail binding refused: the user does not exist");
             return new AdminBindEmailResult(AdminBindEmailStatus.UserNotFound, normalized);
         }
     }

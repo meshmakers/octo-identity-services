@@ -52,13 +52,13 @@ public class AuditActorTests
         => AuditActor.FromPrincipal(Principal(("sub", "s1"), ("azp", "spa"))).ClientId.Should().Be("spa");
 
     [Fact]
-    public void SubjectOnly_IsTheActor_UnknownOnlyWithoutAnyClaim()
+    public void SubjectOnly_IsNeverTheActor_TheLineSaysUnknown()
     {
-        AuditActor.FromPrincipal(Principal(("sub", "s1"))).Actor.Should().Be("s1");
+        // AB#10636: a log line never names the subject, so a token with nothing but a sub is an unknown actor.
+        AuditActor.FromPrincipal(Principal(("sub", "s1"))).Actor.Should().Be("(unknown)");
 
         var empty = AuditActor.FromPrincipal(new ClaimsPrincipal(new ClaimsIdentity()));
         empty.Actor.Should().Be("(unknown)");
-        empty.SubjectOrNone.Should().Be("-");
         empty.ClientIdOrNone.Should().Be("-");
         empty.TenantIdOrNone.Should().Be("-");
         AuditActor.FromPrincipal(null).Should().Be(AuditActor.Anonymous);

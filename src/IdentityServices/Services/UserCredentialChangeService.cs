@@ -18,9 +18,9 @@ internal sealed class UserCredentialChangeService(
 
         // Audit entry: identifiers only, never a password, hash or token value.
         logger.LogInformation(
-            "Password changed: tenant '{TenantId}', subject '{Subject}', acting user '{ActingUser}', path '{Path}'; " +
+            "Password changed: tenant '{TenantId}', acting user '{ActingUser}', path '{Path}'; " +
             "revoked {RevokedTokens} token(s) and {RevokedAuthorizations} authorization(s)",
-            multiTenancyResolverService.GetTenantId(), subject, actingUser ?? "(anonymous reset token)", path,
+            multiTenancyResolverService.GetTenantId(), actingUser ?? "(anonymous reset token)", path,
             tokens, authorizations);
     }
 
@@ -32,10 +32,10 @@ internal sealed class UserCredentialChangeService(
 
         // Audit entry: identifiers only, never a key, recovery code or token value.
         logger.LogInformation(
-            "Second factor switched off by an administrator: tenant '{TenantId}', subject '{Subject}', acting user " +
+            "Second factor switched off by an administrator: tenant '{TenantId}', acting user " +
             "'{ActingUser}', path '{Path}', two-factor was enabled: {TwoFactorWasEnabled}; revoked {RevokedTokens} " +
             "token(s) and {RevokedAuthorizations} authorization(s)",
-            multiTenancyResolverService.GetTenantId(), subject, actingUser ?? "(unknown)", path, twoFactorWasEnabled,
+            multiTenancyResolverService.GetTenantId(), actingUser ?? "(unknown)", path, twoFactorWasEnabled,
             tokens, authorizations);
     }
 

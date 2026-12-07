@@ -56,14 +56,15 @@ public class UserCredentialChangeServiceTests
     }
 
     [Fact]
-    public async Task OnPasswordChanged_WritesOneAuditEntryNamingTenantSubjectActorAndPath()
+    public async Task OnPasswordChanged_WritesOneAuditEntryNamingTenantActorAndPath_NeverTheSubject()
     {
         await _sut.OnPasswordChangedAsync(_user, PasswordChangePath.AdminResetPassword, "admin", TestContext.Current.CancellationToken);
 
         _logger.Messages.Should().ContainSingle();
         var text = _logger.AllText;
-        text.Should().Contain(TenantId).And.Contain(_user.RtId.ToString())
-            .And.Contain("admin").And.Contain(nameof(PasswordChangePath.AdminResetPassword));
+        text.Should().Contain(TenantId).And.Contain("admin").And.Contain(nameof(PasswordChangePath.AdminResetPassword));
+        // AB#10636: the line never names the subject (the user's RtId).
+        text.Should().NotContain(_user.RtId.ToString());
         text.Should().NotContain(_user.PasswordHash ?? "no-hash-set");
     }
 

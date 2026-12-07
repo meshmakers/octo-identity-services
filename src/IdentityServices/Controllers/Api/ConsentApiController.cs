@@ -79,8 +79,8 @@ public class ConsentApiController(
             context, GetSubjectId(), request.ScopesConsented.ToList(), request.RememberConsent,
             request.Description);
 
-        logger.LogInformation("Consent granted by '{Subject}' for client '{ClientId}' (remember: {Remember})",
-            GetSubjectId(), context.Client.ClientId, request.RememberConsent);
+        logger.LogInformation("Consent granted for client '{ClientId}' (remember: {Remember})",
+            context.Client.ClientId, request.RememberConsent);
 
         return new ConsentResultDto
         {
@@ -107,8 +107,7 @@ public class ConsentApiController(
 
         var redirectUrl = interactionService.DenyConsent(context, GetSubjectId());
 
-        logger.LogInformation("Consent denied by '{Subject}' for client '{ClientId}'",
-            GetSubjectId(), context.Client.ClientId);
+        logger.LogInformation("Consent denied for client '{ClientId}'", context.Client.ClientId);
 
         return new ConsentResultDto
         {

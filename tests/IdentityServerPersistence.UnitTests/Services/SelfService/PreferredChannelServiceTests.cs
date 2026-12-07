@@ -3,9 +3,9 @@ using IdentityServerPersistence.Services.SelfService;
 using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Shared.TestUtilities.Fakes;
 using Xunit;
 
 namespace IdentityServerPersistence.UnitTests.Services.SelfService;
@@ -24,6 +24,7 @@ public class PreferredChannelServiceTests
     private readonly PreferredChannelService _service;
     private readonly RtUser _user = new() { RtId = OctoObjectId.GenerateNewId(), UserName = "alice" };
     private readonly List<VerifiedIdentifierSummary> _bindings = [];
+    private readonly CapturingLogger<PreferredChannelService> _logger = new();
 
     public PreferredChannelServiceTests()
     {
@@ -36,8 +37,7 @@ public class PreferredChannelServiceTests
             .Returns(Array.Empty<VerifiedIdentifierSummary>());
         _resolver.GetByUserAsync(_user.RtId).Returns(_ => _bindings);
 
-        _service = new PreferredChannelService(_resolver, _userManager,
-            Substitute.For<ILogger<PreferredChannelService>>());
+        _service = new PreferredChannelService(_resolver, _userManager, _logger);
     }
 
     private OctoObjectId GivenBinding(RtIdentifierKindEnum kind, bool isValid = true, string? value = null)
@@ -242,5 +242,25 @@ public class PreferredChannelServiceTests
 
         _user.PreferredChannelBindingId.Should().Be(keep.ToString());
         await _userManager.DidNotReceive().UpdateAsync(Arg.Any<RtUser>());
+    }
+
+    /// <summary>
+    ///     AB#10636: the log lines of every outcome name the user by name, never by rtId (a user's rtId is its subject).
+    /// </summary>
+    [Fact]
+    public async Task No_log_line_names_the_users_rtId()
+    {
+        var bindingId = GivenBinding(RtIdentifierKindEnum.PhoneNumber);
+
+        await _service.SetPreferredChannelAsync(_user, "not-an-id");
+        await _service.SetPreferredChannelAsync(_user, OctoObjectId.GenerateNewId().ToString());
+        await _service.SetPreferredChannelAsync(_user, bindingId.ToString());
+        await _service.ClearIfReferencedAsync(_user, bindingId);
+        _user.PreferredChannelBindingId = bindingId.ToString();
+        await _service.SetPreferredChannelAsync(_user, null);
+
+        _logger.Messages.Should().HaveCount(5);
+        _logger.AllText.Should().NotContain(_user.RtId.ToString());
+        _logger.Messages.Should().OnlyContain(m => m.Contains("'alice'"));
     }
 }

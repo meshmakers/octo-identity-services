@@ -77,9 +77,12 @@ public class TenantAdministratorFileRoleGrantIntegrationTests : IClassFixture<Id
         await LinkAsync(repo, User(alreadyHas), Role(TenantManagementRtId), assigned);
         await LinkAsync(repo, User(alreadyHas), Role(FileManagementRtId), assigned);
 
-        var result = await TenantAdministratorFileRoleGrant.EnsureAsync(tenantContext, NullLogger.Instance);
+        var log = new Shared.TestUtilities.Fakes.CapturingLogger<TenantAdministratorFileRoleGrantIntegrationTests>();
+        var result = await TenantAdministratorFileRoleGrant.EnsureAsync(tenantContext, log);
 
         result.Status.Should().Be(TenantAdministratorFileRoleGrantStatus.Completed);
+        // AB#10636: the log line counts the users; it names no user rtId (a user's rtId is its subject).
+        log.AllText.Should().Contain("2 users").And.NotContain(direct.ToString()).And.NotContain(viaGroup.ToString());
         using (new FluentAssertions.Execution.AssertionScope())
         {
             (await HasRoleAsync(repo, User(direct), FileManagementRtId)).Should().BeTrue("holds both admin roles directly");

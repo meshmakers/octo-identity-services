@@ -370,8 +370,8 @@ internal sealed class RoleChangeGuard(
         // Fail closed: when the record cannot be written, the exception propagates and the change is not applied.
         await soleAdministratorRecords.RecordReductionAsync(caller, removed, path).ConfigureAwait(false);
         logger.LogWarning(
-            "User administrator set reduced: caller {Caller}, removed holders [{Holders}], {Path}",
-            CallerText(caller), string.Join(",", removed), path);
+            "User administrator set reduced: caller {Caller}, {RemovedCount} holders removed, {Path}",
+            CallerText(caller), removed.Count, RoleChangeLogText.Target(path));
     }
 
     /// <summary>
@@ -448,7 +448,8 @@ internal sealed class RoleChangeGuard(
     {
         logger.LogWarning(
             "Role change allowed (sole-administrator self-grant): caller {Caller}, target {Target}, path {Path}, roles [{Roles}]",
-            CallerText(caller), target, path, string.Join(",", roleNames));
+            CallerText(caller), RoleChangeLogText.Target(target), RoleChangeLogText.Target(path),
+            string.Join(",", roleNames));
         await soleAdministratorRecords.RecordSelfGrantAsync(caller, roleNames, path, groupOrMappingId)
             .ConfigureAwait(false);
     }
@@ -476,8 +477,8 @@ internal sealed class RoleChangeGuard(
         return roles;
     }
 
-    private static string CallerText(RoleChangeCaller caller) =>
-        caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
+    /// <summary>The caller for a log line: its client, never its subject (AB#10636).</summary>
+    private static string CallerText(RoleChangeCaller caller) => RoleChangeLogText.Caller(caller);
 
     public async Task<RoleChangeDecision> EvaluateGrantAsync(RoleChangeCaller caller,
         IEnumerable<string> addedRoleNames, CancellationToken cancellationToken = default, string? target = null)
@@ -656,7 +657,7 @@ internal sealed class RoleChangeGuard(
         {
             logger.LogInformation(
                 "Role change allowed (app-role-grant): caller {Caller}, target {Target}, app roles [{Roles}]",
-                CallerText(caller), target, string.Join(",", decision.AppRolesNotHeld));
+                CallerText(caller), RoleChangeLogText.Target(target), string.Join(",", decision.AppRolesNotHeld));
         }
 
         return decision;

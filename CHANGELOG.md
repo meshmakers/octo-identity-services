@@ -5,6 +5,25 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- AB#10636 Fix (security): no identity log line names a subject (`sub`) any more - the user's id is no log field. The
+  lines of consent, grants, logout, device authorization, grant redemption, authorize, JWT validation, the identity API
+  role and tenant checks, the secret-management warn lines, delegation, agent exchange, confirm token, token exchange,
+  cross-tenant sign-in and second factor, mapping admission and repair, password change, second-factor switch-off and
+  session revocation name the event, the tenant and the client (through the engine's `RtLoggableCaller` where the
+  client comes from a token), never the subject; external login lines no longer name the external provider's user id.
+  `AuditActor.Actor` and the acting user of the credential-change lines fall back to `(unknown)` instead of the
+  subject. Forensic records of these events belong in an audit store, not in the log. A user's rtId is its subject, so
+  no log line names one either: the role-change lines (`RoleChangeLogText`) name the caller's client and `a user`, the
+  sole-administrator reduction line counts the removed holders, the administrator and file-role grant lines count users
+  (user edges without id), the shadow-user cleanup, preferred-channel, verified-identifier binding, user creation,
+  tenant switch and home-identity provisioning lines name users by name, the token exchange and duplicate-mapping lines
+  name the source tenant only, the scratch-tenant revoke line names the caller's client (the marker and the stored events
+  keep the revoker), the caller name of the cross-tenant grant permission and mapping endpoints falls back to the client,
+  never to `sub` (`CallerNameText`), the external-login Debug line lists claim types without values, and the exception
+  messages of a missing binding user and a failed security-stamp rotation carry no user id. Audit records keep the
+  subject. Tests: `AuditActorTests`, `UserSessionRevocationTests`, `NoSubjectInLogTests`, `RoleChangeGuardAppRoleTests`,
+  `PreferredChannelServiceTests`, `ExternalTenantUserMappingLookupTests`, `ShadowUserCleanupIntegrationTests`,
+  `TenantAdministratorFileRoleGrantIntegrationTests`, `ScratchTenantCreatorGrantIntegrationTests`.
 - Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
   The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity
   replica after the Bootstrap apply, it added `ClientProvisioning` and `AiBudgetAdmin`, and every `ProvisionCurrentUser`

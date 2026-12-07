@@ -221,9 +221,9 @@ internal static class AdministratorRoleOneTimeGrant
         }
 
         logger.LogInformation(
-            "{RoleName} granted to existing human administrators of tenant '{TenantId}': {UserCount} users " +
-            "({UserIds}); recorded as done",
-            roleName, tenantContext.TenantId, plannedUserIds.Count, string.Join(", ", plannedUserIds));
+            "{RoleName} granted to existing human administrators of tenant '{TenantId}': {UserCount} users; " +
+            "recorded as done",
+            roleName, tenantContext.TenantId, plannedUserIds.Count);
 
         return new AdministratorRoleGrantResult(AdministratorRoleGrantStatus.Completed, plannedUserIds);
     }

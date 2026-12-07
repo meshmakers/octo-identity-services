@@ -56,10 +56,10 @@ internal sealed class UserSessionRevocationService(
     {
         var result = await RevokeCoreAsync(user, cancellationToken);
         logger.LogInformation(
-            "Sessions revoked: tenant '{TenantId}', subject '{Subject}', user '{UserName}', acting user '{ActingUser}' " +
-            "(subject '{ActingSubject}', client '{ActingClient}', tenant '{ActingTenant}'); " +
+            "Sessions revoked: tenant '{TenantId}', user '{UserName}', acting user '{ActingUser}' " +
+            "(client '{ActingClient}', tenant '{ActingTenant}'); " +
             "revoked {RevokedTokens} token(s), {RevokedAuthorizations} authorization(s), removed {RemovedSessions} session(s)",
-            multiTenancyResolverService.GetTenantId(), result.Subject, result.UserName, actor.Actor, actor.SubjectOrNone,
+            multiTenancyResolverService.GetTenantId(), result.UserName, actor.Actor,
             actor.ClientIdOrNone, actor.TenantIdOrNone, result.RevokedTokens, result.RevokedAuthorizations,
             result.RemovedSessions);
         return result;
@@ -87,10 +87,10 @@ internal sealed class UserSessionRevocationService(
 
         var tenantId = multiTenancyResolverService.GetTenantId();
         logger.LogInformation(
-            "Shadow-user sessions {Mode}: tenant '{TenantId}', acting user '{ActingUser}' (subject '{ActingSubject}', " +
+            "Shadow-user sessions {Mode}: tenant '{TenantId}', acting user '{ActingUser}' (" +
             "client '{ActingClient}', tenant '{ActingTenant}'); {Users} user(s), {Tokens} token(s), " +
             "{Authorizations} authorization(s), {Sessions} session(s)",
-            dryRun ? "counted (dry run)" : "revoked", tenantId, actor.Actor, actor.SubjectOrNone, actor.ClientIdOrNone,
+            dryRun ? "counted (dry run)" : "revoked", tenantId, actor.Actor, actor.ClientIdOrNone,
             actor.TenantIdOrNone, shadowUsers.Count, tokens, authorizations, sessions);
 
         return new ShadowUserSessionRevocationResultDto
@@ -161,7 +161,7 @@ internal sealed class UserSessionRevocationService(
         var stamp = await userManager.UpdateSecurityStampAsync(user);
         if (!stamp.Succeeded)
         {
-            throw new InvalidOperationException($"Security stamp of user '{selection.Subject}' could not be rotated.");
+            throw new InvalidOperationException("The security stamp of the user could not be rotated.");
         }
 
         foreach (var token in selection.Tokens)

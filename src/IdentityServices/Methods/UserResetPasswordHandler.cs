@@ -158,7 +158,8 @@ internal sealed class UserResetPasswordHandler(
 
     /// <summary>
     ///     The acting user of the credential-change log line, in the form of <c>AuditActor.Actor</c> (AB#8008, kept for the
-    ///     REST facade since AB#8413): the user name, for a client-credentials caller <c>client &lt;id&gt;</c>, else the subject.
+    ///     REST facade since AB#8413): the user name, for a client-credentials caller <c>client &lt;id&gt;</c>; otherwise
+    ///     <c>null</c> (the line says unknown). Never the subject (AB#10636).
     /// </summary>
     private static async Task<string?> ActingUserAsync(UserManager<RtUser> userManager, CkMethodPrincipal principal)
     {
@@ -170,11 +171,11 @@ internal sealed class UserResetPasswordHandler(
         // A subject that is not an object id names no local user (the store would throw on it; same rule as User.Merge).
         if (principal.SubjectId == null || !OctoObjectId.TryParse(principal.SubjectId, out _))
         {
-            return principal.Subject;
+            return null;
         }
 
         var caller = await userManager.FindByIdAsync(principal.SubjectId).ConfigureAwait(false);
-        return caller?.UserName ?? principal.SubjectId;
+        return caller?.UserName;
     }
 
     private CkMethodOutcome Failure(IdentityResult result)

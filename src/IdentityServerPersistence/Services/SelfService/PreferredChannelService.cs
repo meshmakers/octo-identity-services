@@ -74,8 +74,8 @@ public partial class PreferredChannelService(
             {
                 user.PreferredChannelBindingId = null;
                 await userManager.UpdateAsync(user);
-                logger.LogInformation("User '{UserRtId}' cleared their preferred outbound channel binding",
-                    user.RtId);
+                logger.LogInformation("User '{UserName}' cleared their preferred outbound channel binding",
+                    user.UserName);
             }
 
             return new SetPreferredChannelResult(SetPreferredChannelStatus.Cleared,
@@ -86,7 +86,7 @@ public partial class PreferredChannelService(
         if (!RtIdRegex().IsMatch(trimmed))
         {
             logger.LogInformation(
-                "User '{UserRtId}' requested a malformed preferred channel binding id; refused", user.RtId);
+                "User '{UserName}' requested a malformed preferred channel binding id; refused", user.UserName);
             return new SetPreferredChannelResult(SetPreferredChannelStatus.BindingNotEligible,
                 await GetSelectionAsync(user));
         }
@@ -99,8 +99,8 @@ public partial class PreferredChannelService(
         if (chosen == null)
         {
             logger.LogInformation(
-                "User '{UserRtId}' requested preferred channel binding '{BindingId}' which is not one of their eligible bindings; refused",
-                user.RtId, trimmed);
+                "User '{UserName}' requested preferred channel binding '{BindingId}' which is not one of their eligible bindings; refused",
+                user.UserName, trimmed);
             return new SetPreferredChannelResult(SetPreferredChannelStatus.BindingNotEligible,
                 await GetSelectionAsync(user));
         }
@@ -108,8 +108,8 @@ public partial class PreferredChannelService(
         user.PreferredChannelBindingId = chosen.BindingId.ToString();
         await userManager.UpdateAsync(user);
         logger.LogInformation(
-            "User '{UserRtId}' set their preferred outbound channel binding to '{BindingId}' ({Channel})",
-            user.RtId, chosen.BindingId, chosen.Channel);
+            "User '{UserName}' set their preferred outbound channel binding to '{BindingId}' ({Channel})",
+            user.UserName, chosen.BindingId, chosen.Channel);
         return new SetPreferredChannelResult(SetPreferredChannelStatus.Set,
             new PreferredChannelSelection(chosen.BindingId, chosen.Channel, chosen.IdentifierValue));
     }
@@ -125,8 +125,8 @@ public partial class PreferredChannelService(
         user.PreferredChannelBindingId = null;
         await userManager.UpdateAsync(user);
         logger.LogInformation(
-            "Cleared user '{UserRtId}' preferred outbound channel because its binding '{BindingId}' was removed",
-            user.RtId, bindingId);
+            "Cleared user '{UserName}' preferred outbound channel because its binding '{BindingId}' was removed",
+            user.UserName, bindingId);
     }
 
     [GeneratedRegex("^[0-9a-fA-F]{24}$")]

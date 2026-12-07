@@ -72,6 +72,27 @@ public class RoleChangeGuardAppRoleTests
                                                    e.Message.Contains(App));
     }
 
+    /// <summary>
+    ///     AB#10636: the info line of a user session's app-role grant names the caller's client, never its subject, and no
+    ///     target user's rtId.
+    /// </summary>
+    [Fact]
+    public async Task AppRoleGrant_ByAUserSession_IsLoggedWithoutSubjectOrTargetUserId()
+    {
+        var subject = OctoObjectId.GenerateNewId().ToString();
+        var targetUser = OctoObjectId.GenerateNewId().ToString();
+
+        var decision = await _sut.EvaluateGrantAsync(new RoleChangeCaller(subject, "octo-cli", [UserManagement]), [App],
+            TestContext.Current.CancellationToken, $"user {targetUser}");
+
+        decision.IsAllowed.Should().BeTrue();
+        _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information &&
+                                                   e.Message.Contains("app-role-grant") &&
+                                                   e.Message.Contains("client octo-cli") &&
+                                                   !e.Message.Contains(subject) &&
+                                                   !e.Message.Contains(targetUser));
+    }
+
     [Fact]
     public async Task Administrator_IsRefusedAPlatformRoleItDoesNotHold()
     {

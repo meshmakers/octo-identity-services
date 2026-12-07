@@ -587,8 +587,8 @@ public class TokenEndpointController(
         async Task<IActionResult> RefuseAsync(string reason, string description)
         {
             logger.LogWarning(
-                "Agent exchange of run '{RunId}' rejected: user '{UserSubjectId}', agent client '{AgentClientId}', actor '{ActorClientId}' of tenant '{TenantId}': {Reason}",
-                runId, userId, agentClient.ClientId, outcome.DelegationActorClientId, tenantId, reason);
+                "Agent exchange of run '{RunId}' rejected: agent client '{AgentClientId}', actor '{ActorClientId}' of tenant '{TenantId}': {Reason}",
+                runId, agentClient.ClientId, outcome.DelegationActorClientId, tenantId, reason);
             await tenantExchangeProcessor.RecordAgentExchangeRefusedAsync(agentClient.ClientId!, tenantId,
                 $"run-scoped delegation (run '{runId}', user '{userId}'): {reason}");
             return ForbidWithError(Errors.InvalidGrant, description);
@@ -657,8 +657,8 @@ public class TokenEndpointController(
         principal.SetAccessTokenLifetime(TenantExchangeProcessor.ServiceAccountTokenLifetime);
 
         logger.LogInformation(
-            "Agent exchange: issued an octo_api token of user '{UserSubjectId}' through agent client '{AgentClientId}' for run '{RunId}' of tenant '{TenantId}' with {RoleCount} role(s)",
-            userId, agentClient.ClientId, runId, tenantId, delegation.EffectiveRoleNames.Count);
+            "Agent exchange: issued an octo_api token of a user through agent client '{AgentClientId}' for run '{RunId}' of tenant '{TenantId}' with {RoleCount} role(s)",
+            agentClient.ClientId, runId, tenantId, delegation.EffectiveRoleNames.Count);
         return SignIn(principal, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
@@ -759,8 +759,8 @@ public class TokenEndpointController(
             signInPrincipal.SetIssuedTokenLifetime(AgentRunConstants.ProposalTokenLifetime);
             signInPrincipal.SetAccessTokenLifetime(AgentRunConstants.ProposalTokenLifetime);
             logger.LogInformation(
-                "Confirm token: issued for user '{UserSubjectId}' through agent client '{AgentClientId}' (actor '{ActorClientId}', proposal '{ProposalBinding}') of tenant '{TenantId}' with {RoleCount} role(s)",
-                outcome.UserSubjectId, outcome.ServiceAccountClientId, request.ClientId, proposalBinding,
+                "Confirm token: issued for a user through agent client '{AgentClientId}' (actor '{ActorClientId}', proposal '{ProposalBinding}') of tenant '{TenantId}' with {RoleCount} role(s)",
+                outcome.ServiceAccountClientId, request.ClientId, proposalBinding,
                 outcome.TenantId, outcome.EffectiveRoleNames!.Count);
         }
 
@@ -851,8 +851,7 @@ public class TokenEndpointController(
         var user = subject != null ? await userManager.FindByIdAsync(subject) : null;
         if (user == null || !await signInManager.CanSignInAsync(user))
         {
-            logger.LogWarning("Grant redemption rejected: user '{Subject}' no longer exists or cannot sign in",
-                subject ?? "(none)");
+            logger.LogWarning("Grant redemption rejected: the user no longer exists or cannot sign in");
             return ForbidWithError(Errors.InvalidGrant, "The user is no longer allowed to sign in.");
         }
 

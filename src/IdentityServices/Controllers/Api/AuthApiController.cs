@@ -100,8 +100,8 @@ public class AuthApiController(
     private void LogLoginSuccess(string? username, string? subjectId, string? displayName, string? clientId = null)
     {
         logger.LogInformation(
-            "User login succeeded: user '{Username}' (sub '{SubjectId}', display '{DisplayName}', client '{ClientId}')",
-            username, subjectId, displayName, clientId ?? "(none)");
+            "User login succeeded: user '{Username}' (display '{DisplayName}', client '{ClientId}')",
+            username, displayName, clientId ?? "(none)");
     }
 
     /// <summary>Login failure audit — persisted to the runtime event log (event-sink parity).</summary>
@@ -613,19 +613,18 @@ public class AuthApiController(
 
         if (userIdClaim == null || string.IsNullOrEmpty(provider))
         {
-            logger.LogWarning("External login missing required claims. Provider: {Provider}, UserIdClaim: {UserIdClaim}",
-                provider, userIdClaim?.Value);
+            logger.LogWarning("External login missing required claims. Provider: {Provider}, user id claim present: {HasUserIdClaim}",
+                provider, userIdClaim != null);
             return Redirect($"/{tenantId}/error?error=Invalid external login - missing required claims");
         }
 
-        logger.LogInformation("Processing external login callback for provider {Provider}, user {UserId}",
-            provider, userIdClaim.Value);
+        logger.LogInformation("Processing external login callback for provider {Provider}", provider);
 
-        // Log all claims for debugging
-        logger.LogDebug("External provider claims received:");
-        foreach (var claim in claims)
+        // Log the claim types for debugging - never their values (AB#10636: they carry the external user's id and
+        // personal data).
+        if (logger.IsEnabled(LogLevel.Debug))
         {
-            logger.LogDebug("  Claim: {Type} = {Value}", claim.Type, claim.Value);
+            logger.LogDebug("External provider claim types received: {ClaimTypes}", ExternalClaimTypesForLog(claims));
         }
 
         // 3. Find existing user by external login
@@ -640,8 +639,7 @@ public class AuthApiController(
             // 4b. Check AllowSelfRegistration
             if (rtIdentityProvider is { AllowSelfRegistration: false })
             {
-                logger.LogWarning("Self-registration denied for provider {Provider}, user {UserId}",
-                    provider, userIdClaim.Value);
+                logger.LogWarning("Self-registration denied for provider {Provider}", provider);
                 await HttpContext.SignOutAsync(OctoAuthSchemes.ExternalCookieScheme);
                 return Redirect($"/{tenantId}/error?error=Self-registration is not allowed for this provider");
             }
@@ -807,6 +805,15 @@ public class AuthApiController(
     }
 
     /// <summary>
+    ///     The external provider's claims for the Debug line: their distinct types only, never a value (AB#10636: the
+    ///     values carry the external user's id, e-mail and name).
+    /// </summary>
+    internal static string ExternalClaimTypesForLog(IEnumerable<Claim> claims)
+    {
+        return string.Join(", ", claims.Select(c => c.Type).Distinct(StringComparer.Ordinal));
+    }
+
+    /// <summary>
     /// Extracts email from claims, trying multiple claim types used by different providers
     /// </summary>
     private static string? GetEmailFromClaims(List<Claim> claims)
@@ -877,7 +884,7 @@ public class AuthApiController(
 
             await signInManager.SignOutAsync();
 
-            logger.LogInformation("User '{SubjectId}' logged out", subjectId);
+            logger.LogInformation("A user logged out");
 
             // Front-channel logout: notify clients that registered a FrontChannelLogoutUri.
             signOutIframeUrl = $"/connect/endsession/callback?sid={Uri.EscapeDataString(sessionId ?? string.Empty)}";
@@ -1497,8 +1504,8 @@ public class AuthApiController(
         if (crossTenantResult.SourceUserRequiresSecondFactor && !secondFactorVerified)
         {
             logger.LogWarning(
-                "Cross-tenant token refused: user '{UserId}' of tenant '{TenantId}' has two-factor authentication enabled, but the session carries no second-factor evidence",
-                userId, currentTenantId);
+                "Cross-tenant token refused: a user of tenant '{TenantId}' has two-factor authentication enabled, but the session carries no second-factor evidence",
+                currentTenantId);
             return Forbid();
         }
 
@@ -1594,8 +1601,8 @@ public class AuthApiController(
         if (crossTenantResult.SourceUserRequiresSecondFactor && !payload.SecondFactorVerified)
         {
             logger.LogWarning(
-                "Cross-tenant login refused: user '{UserId}' of tenant '{TenantId}' has two-factor authentication enabled, but the token carries no second-factor evidence",
-                payload.SourceUserId, payload.SourceTenantId);
+                "Cross-tenant login refused: a user of tenant '{TenantId}' has two-factor authentication enabled, but the token carries no second-factor evidence",
+                payload.SourceTenantId);
             return new LoginResultDto
             {
                 Success = false,
@@ -1938,8 +1945,8 @@ public class AuthApiController(
              !string.Equals(request.SourceUserId, source.Value.UserId, StringComparison.Ordinal)))
         {
             logger.LogWarning(
-                "Tenant switch denied: caller '{CallerId}' in tenant '{TargetTenantId}' named source '{SourceUserId}' of tenant '{SourceTenantId}', which is not the caller's own identity",
-                currentUserId, targetTenantId, request.SourceUserId ?? "(none)", request.SourceTenantId);
+                "Tenant switch denied: caller '{CallerUserName}' in tenant '{TargetTenantId}' named a source identity of tenant '{SourceTenantId}' which is not the caller's own",
+                caller?.UserName ?? "(unknown)", targetTenantId, request.SourceTenantId);
             await auditService.StoreFailureAsync("Tenant Switch Failure",
                 $"Caller '{currentUserId}' (tenant '{targetTenantId}') named source user '{request.SourceUserId ?? "(none)"}' of tenant '{request.SourceTenantId}': not the caller's own identity");
             return new TenantSwitchResultDto

@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using System.Security.Claims;
 using Duende.IdentityModel;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
@@ -134,17 +135,17 @@ internal sealed class IdentityApiRoleAuthorizationHandler(
             return Task.CompletedTask;
         }
 
-        var subject = context.User.FindFirst(JwtClaimTypes.Subject)?.Value;
-        var clientId = context.User.FindFirst(JwtClaimTypes.ClientId)?.Value;
+        // AB#10636: the lines name the client through the engine's shared rule, never the subject.
+        var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(context.User));
         var requiredRoles = string.Join(",", requirement.Roles);
 
         if (decision == IdentityApiRoleDecision.AllowedByStagedWarn)
         {
             // AB#5861: the caller holds the previous roles only. This line is the inventory the rollout precheck reads.
             logger.LogWarning(
-                "Identity API call without required role allowed by SecretManagementRoleEnforcement=Warn: {Method} {Path} in tenant {TenantId} by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]. " +
+                "Identity API call without required role allowed by SecretManagementRoleEnforcement=Warn: {Method} {Path} in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}]. " +
                 "This would be denied with SecretManagementRoleEnforcement=Enforce (AB#5861)",
-                httpContext?.Request.Method, httpContext?.Request.Path.Value, tenantId, subject, clientId,
+                httpContext?.Request.Method, httpContext?.Request.Path.Value, tenantId, loggedClientId,
                 requiredRoles);
             context.Succeed(requirement);
             return Task.CompletedTask;
@@ -153,17 +154,17 @@ internal sealed class IdentityApiRoleAuthorizationHandler(
         if (currentOptions.RoleEnforcement == IdentityApiRoleEnforcementMode.Warn)
         {
             logger.LogWarning(
-                "Identity API call without required role allowed by RoleEnforcement=Warn: {Method} {Path} in tenant {TenantId} by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]. " +
+                "Identity API call without required role allowed by RoleEnforcement=Warn: {Method} {Path} in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}]. " +
                 "This would be denied with RoleEnforcement=Enforce (AB#5859)",
-                httpContext?.Request.Method, httpContext?.Request.Path.Value, tenantId, subject, clientId,
+                httpContext?.Request.Method, httpContext?.Request.Path.Value, tenantId, loggedClientId,
                 requiredRoles);
             context.Succeed(requirement);
             return Task.CompletedTask;
         }
 
         logger.LogWarning(
-            "Identity API call denied, required role missing: {Method} {Path} in tenant {TenantId} by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}] (AB#5859)",
-            httpContext?.Request.Method, httpContext?.Request.Path.Value, tenantId, subject, clientId,
+            "Identity API call denied, required role missing: {Method} {Path} in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}] (AB#5859)",
+            httpContext?.Request.Method, httpContext?.Request.Path.Value, tenantId, loggedClientId,
             requiredRoles);
         // AB#5861: the reason goes into the 403 body (IdentityApiForbiddenReasonResultHandler, AB#5227 shape).
         context.Fail(new AuthorizationFailureReason(this, requirement.DeniedMessage()));

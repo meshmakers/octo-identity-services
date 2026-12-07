@@ -77,14 +77,14 @@ public sealed class DelegatedIdentityResolver(
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
             logger.LogWarning(
-                "Delegation denied: subject '{UserSubjectId}' is not a valid user identifier", userSubjectId);
+                "Delegation denied: the subject is not a valid user identifier");
             return DelegatedIdentityResult.Denied(DelegationDenialReason.UserNotFound);
         }
 
         if (user == null)
         {
             logger.LogWarning(
-                "Delegation denied: user '{UserSubjectId}' does not exist in the request tenant", userSubjectId);
+                "Delegation denied: the user does not exist in the request tenant");
             return DelegatedIdentityResult.Denied(DelegationDenialReason.UserNotFound);
         }
 
@@ -109,15 +109,14 @@ public sealed class DelegatedIdentityResolver(
         if (effective.Count == 0)
         {
             logger.LogWarning(
-                "Delegation resolved with an EMPTY role intersection: service account '{ClientId}' ({ServiceAccountRoleCount} role(s)) acting for user '{UserSubjectId}' ({UserRoleCount} role(s)) — the delegated token will carry no role claims",
-                serviceAccountClientId, serviceAccountRoleSet.Count, userSubjectId, userRoleSet.Count);
+                "Delegation resolved with an EMPTY role intersection: service account '{ClientId}' ({ServiceAccountRoleCount} role(s)) acting for a user ({UserRoleCount} role(s)) — the delegated token will carry no role claims",
+                serviceAccountClientId, serviceAccountRoleSet.Count, userRoleSet.Count);
         }
         else
         {
             logger.LogInformation(
-                "Delegation resolved: service account '{ClientId}' acting for user '{UserSubjectId}' — {EffectiveRoleCount} effective role(s) from {ServiceAccountRoleCount} ∩ {UserRoleCount}",
-                serviceAccountClientId, userSubjectId, effective.Count, serviceAccountRoleSet.Count,
-                userRoleSet.Count);
+                "Delegation resolved: service account '{ClientId}' acting for a user — {EffectiveRoleCount} effective role(s) from {ServiceAccountRoleCount} ∩ {UserRoleCount}",
+                serviceAccountClientId, effective.Count, serviceAccountRoleSet.Count, userRoleSet.Count);
         }
 
         return DelegatedIdentityResult.Granted(effective, serviceAccountRoleSet, userRoleSet);

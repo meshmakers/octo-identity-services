@@ -130,8 +130,7 @@ public class DeviceVerificationController(
                 }
             }
 
-            logger.LogInformation("Device authorization denied by user '{Subject}'",
-                User.FindFirstValue(Claims.Subject) ?? User.FindFirstValue(ClaimTypes.NameIdentifier));
+            logger.LogInformation("Device authorization denied by the signed-in user");
             return ForbidWithError(Errors.AccessDenied, "The device authorization was denied.");
         }
 
@@ -218,8 +217,8 @@ public class DeviceVerificationController(
         if (user == null)
         {
             logger.LogWarning(
-                "Device authorization refused: the session subject '{SubjectId}' does not exist in tenant '{TenantId}'",
-                subjectId ?? "(none)", tenantId);
+                "Device authorization refused: the session's user does not exist in tenant '{TenantId}'",
+                tenantId);
         }
 
         return user;

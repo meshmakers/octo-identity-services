@@ -54,12 +54,18 @@ internal sealed class UserDisableTwoFactorHandler(IServiceProvider services)
     private static async Task<string?> ActingUserAsync(UserManager<RtUser> userManager, IdentityMethodCall call)
     {
         var principal = call.Principal;
+        // AB#10636: the user name or the client, never the subject.
         if (principal.SubjectId == null)
         {
-            return principal.ClientId == null ? principal.Subject : $"client {principal.ClientId}";
+            return principal.ClientId == null ? null : $"client {principal.ClientId}";
+        }
+
+        if (!OctoObjectId.TryParse(principal.SubjectId, out _))
+        {
+            return null;
         }
 
         var caller = await userManager.FindByIdAsync(principal.SubjectId).ConfigureAwait(false);
-        return caller?.UserName ?? principal.SubjectId;
+        return caller?.UserName;
     }
 }

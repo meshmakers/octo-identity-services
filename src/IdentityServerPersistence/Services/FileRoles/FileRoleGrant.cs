@@ -187,7 +187,8 @@ internal static class FileRoleGrant
         logger.LogInformation(
             "File roles granted to the Reporting role holders of tenant '{TenantId}': {EdgeCount} AssignedRole edges " +
             "({Assignments}), {MappingCount} external mapping roles ({MappingRoles}); recorded as done",
-            tenantContext.TenantId, grantedAssignments.Count, string.Join(", ", grantedAssignments),
+            tenantContext.TenantId, grantedAssignments.Count,
+            string.Join(", ", plan.Edges.Select(e => LoggableAssignment(e, roleNamesById[e.RoleId]))),
             grantedMappingRoles.Count, string.Join(", ", grantedMappingRoles));
 
         return new FileRoleGrantResult(FileRoleGrantStatus.Completed, plan);
@@ -240,5 +241,16 @@ internal static class FileRoleGrant
 
             return result;
         }
+    }
+
+    /// <summary>
+    ///     One granted edge for the log line: <c>Kind:SubjectId:Role</c> for a group or client, <c>User:Role</c> for a user
+    ///     (AB#10636: a user's rtId is its subject, and no log line carries a subject). The marker keeps the full edges.
+    /// </summary>
+    internal static string LoggableAssignment(FileRoleGrantEdge edge, string roleName)
+    {
+        return edge.Kind == FileRoleGrantSubjectKind.User
+            ? $"{edge.Kind}:{roleName}"
+            : $"{edge.Kind}:{edge.SubjectId}:{roleName}";
     }
 }

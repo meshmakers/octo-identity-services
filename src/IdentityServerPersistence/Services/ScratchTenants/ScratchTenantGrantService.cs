@@ -184,7 +184,7 @@ public class ScratchTenantGrantService(
     }
 
     public async Task<bool> RecordRevocationAsync(string childTenantId, OctoObjectId groupRtId,
-        OctoObjectId clientRtId, string revokedBy)
+        OctoObjectId clientRtId, string revokedBy, string? revokedByClientId = null)
     {
         var marker = await GetMarkerAsync(childTenantId);
         if (marker == null || marker.RevokedAtUtc != null)
@@ -233,10 +233,15 @@ public class ScratchTenantGrantService(
             gate.Release();
         }
 
+        // The stored audit events name the revoker; the service log line names only the caller's client (AB#10636: the
+        // revoker of a user token is its subject, and no log line carries a subject).
         await AuditAsync(childTenantId,
             $"Scratch tenant creator access revoked: client '{marker.CreatorClientId}' was removed from " +
             $"{CommonConstants.TenantOwnersGroup} of tenant '{childTenantId}' by '{revokedBy}'. The tenant setup does " +
-            "not grant it again");
+            "not grant it again",
+            $"Scratch tenant creator access revoked: client '{marker.CreatorClientId}' was removed from " +
+            $"{CommonConstants.TenantOwnersGroup} of tenant '{childTenantId}' by a caller of client " +
+            $"'{RtLoggableCaller.ClientName(revokedByClientId)}'. The tenant setup does not grant it again");
         return true;
     }
 
@@ -308,9 +313,9 @@ public class ScratchTenantGrantService(
     ///     The audit trail of grant and revoke: an information event in the tenant's own event log and one in the system
     ///     tenant's, which outlives the tenant. Auditing never breaks the grant itself.
     /// </summary>
-    private async Task AuditAsync(string childTenantId, string message)
+    private async Task AuditAsync(string childTenantId, string message, string? logMessage = null)
     {
-        logger.LogInformation("{Message}", message);
+        logger.LogInformation("{Message}", logMessage ?? message);
         if (eventRepository == null)
         {
             return;

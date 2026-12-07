@@ -4,6 +4,7 @@ using IdentityServerPersistence;
 using IdentityServerPersistence.Services.SourceTenantGrants;
 using Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit;
 using Meshmakers.Octo.Backend.IdentityServices.OpenIddict;
+using Meshmakers.Octo.Backend.IdentityServices.Services;
 using Meshmakers.Octo.Backend.Authentication;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Services.Infrastructure.Services;
@@ -106,8 +107,8 @@ public class CrossTenantGrantPermissionsController(
                 "Send the ETag of the list as read before in the If-Match header.");
         }
 
-        var callerName = User.Identity?.Name ?? User.FindFirst("preferred_username")?.Value ??
-            User.FindFirst("client_id")?.Value ?? User.FindFirst("sub")?.Value ?? "unknown";
+        // User name or client id, never the subject (AB#10636): it is logged below.
+        var callerName = CallerNameText.From(User);
         var result = await permissionStore.ReplaceAsync(multiTenancyResolverService.GetTenantRepository(),
             CrossTenantGrantPermissionList.Normalize(dto.TargetTenantIds!), ifMatch,
             callerName, timeProvider.GetUtcNow().UtcDateTime);

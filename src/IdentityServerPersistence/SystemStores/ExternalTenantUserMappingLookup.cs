@@ -56,8 +56,8 @@ public static class ExternalTenantUserMappingLookup
                 ? LogLevel.Warning
                 : LogLevel.Debug;
             logger.Log(level,
-                "Found {Count} cross-tenant user mappings for source user '{SourceUserId}' of tenant '{SourceTenantId}' ({MappingIds}); using the oldest '{ChosenId}'. Delete the duplicates.",
-                ordered.Count, sourceUserId, sourceTenantId, ids, ordered[0].RtId.ToString());
+                "Found {Count} cross-tenant user mappings for one source user of tenant '{SourceTenantId}' ({MappingIds}); using the oldest '{ChosenId}'. Delete the duplicates.",
+                ordered.Count, sourceTenantId, ids, ordered[0].RtId.ToString());
         }
 
         return ordered[0];

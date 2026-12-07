@@ -387,8 +387,26 @@ public class IdentityApiAuthorizationPolicyTests
         (await AuthorizeAsync(service, Principal(["TenantManagement"]),
             IdentityServiceConstants.IdentitySecretAdministrationPolicy)).Should().BeTrue();
 
+        // AB#10636: the precheck line names the client, never the subject (user-1).
         logger.Messages.Should().ContainSingle(m => m.Contains("SecretManagementRoleEnforcement=Warn") &&
-                                                    m.Contains("user-1") && m.Contains(CustomerTenantId));
+                                                    m.Contains("by client none") && !m.Contains("user-1") &&
+                                                    m.Contains(CustomerTenantId));
+    }
+
+    [Fact]
+    public async Task SecretAdministration_StagedWarn_ClientCredentialsCaller_IsNamedByItsClient()
+    {
+        var logger = new CapturingLogger<IdentityApiRoleAuthorizationHandler>();
+        var service = CreateAuthorizationService(secretMode: IdentityApiRoleEnforcementMode.Warn, logger: logger);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("client_id", "billing-service"), new Claim("scope", "octo_api"),
+            new Claim("role", "TenantManagement")
+        ], "Bearer"));
+
+        await AuthorizeAsync(service, principal, IdentityServiceConstants.IdentitySecretAdministrationPolicy);
+
+        logger.Messages.Should().Contain(m => m.Contains("by client billing-service"));
     }
 
     [Fact]

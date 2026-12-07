@@ -69,7 +69,14 @@ public interface IScratchTenantGrantService
     /// <param name="childTenantId">The scratch tenant the removal happened in.</param>
     /// <param name="groupRtId">The group the client was removed from.</param>
     /// <param name="clientRtId">The removed client's rtId.</param>
-    /// <param name="revokedBy">Who revoked (user name or client id), for the audit trail.</param>
+    /// <param name="revokedBy">
+    ///     Who revoked (the caller's subject, a client-credentials caller: its client id), for the audit trail: the
+    ///     scratch marker and the stored audit events. Never written to the service log (AB#10636).
+    /// </param>
+    /// <param name="revokedByClientId">
+    ///     The client the revoking caller used; the service log line names it instead of <paramref name="revokedBy" />
+    ///     (AB#10636: no log line carries a subject).
+    /// </param>
     Task<bool> RecordRevocationAsync(string childTenantId, OctoObjectId groupRtId, OctoObjectId clientRtId,
-        string revokedBy);
+        string revokedBy, string? revokedByClientId = null);
 }

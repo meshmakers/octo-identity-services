@@ -344,6 +344,37 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
         repository.ReceivedCalls().Should().BeEmpty();
     }
 
+    /// <summary>
+    ///     AB#10636: the log lines of a dry run and an apply name the shadow users by name, never by rtId (a user's rtId is
+    ///     its subject); the stored audit events keep the rtId.
+    /// </summary>
+    [Fact]
+    public async Task DryRunAndApply_LogNoUserRtId_TheAuditKeepsIt()
+    {
+        var t = await ArrangeTenantAsync();
+        var audits = new List<string>();
+        var log = new Shared.TestUtilities.Fakes.CapturingLogger<ShadowUserCleanupIntegrationTests>();
+
+        foreach (var mode in new[] { ShadowUserCleanupMode.DryRun, ShadowUserCleanupMode.Apply })
+        {
+            await ShadowUserCleanupJob.RunAsync([(t.TenantId, t.Repo)], mode, NewStore,
+                (tenantId, message) =>
+                {
+                    audits.Add($"{tenantId}: {message}");
+                    return Task.CompletedTask;
+                },
+                log, TestContext.Current.CancellationToken);
+        }
+
+        log.Messages.Should().Contain(m => m.Contains("deleted userName="));
+        foreach (var user in new[] { t.Candidate, t.EmptyMapped, t.WithRole, t.InGroup, t.Mapped, t.WithPassword })
+        {
+            log.AllText.Should().NotContain(user.ToString());
+        }
+
+        audits.Should().ContainSingle(a => a.Contains(t.Candidate.ToString()));
+    }
+
     [Fact]
     public async Task AFailingTenant_IsLogged_AndTheOtherTenantsAreStillCleanedUp()
     {

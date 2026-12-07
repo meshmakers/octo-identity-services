@@ -312,8 +312,8 @@ public class TenantExchangeProcessor(
         if (generationCheck.IsRefused)
         {
             logger.LogWarning(
-                "Token exchange rejected: subject_token of '{SubjectId}' (tenant '{SourceTenantId}') failed the tenant generation check ({Outcome})",
-                subjectId, sourceTenantId, generationCheck.Outcome);
+                "Token exchange rejected: subject_token of tenant '{SourceTenantId}' failed the tenant generation check ({Outcome})",
+                sourceTenantId, generationCheck.Outcome);
             var generationReason = $"subject token tenant generation {generationCheck.Outcome}";
             if (isServiceAccountSubject)
             {
@@ -339,8 +339,8 @@ public class TenantExchangeProcessor(
         if (isRunSubject && !HasScope(claims, AgentExchangeConstants.AgentScope))
         {
             const string runReason = "subject token carries octo_run or octo_proposal but is no agent token (second hop)";
-            logger.LogWarning("Token exchange rejected: subject '{SubjectId}' of tenant '{SourceTenantId}': {Reason}",
-                subjectId, sourceTenantId, runReason);
+            logger.LogWarning("Token exchange rejected: a subject_token of tenant '{SourceTenantId}': {Reason}",
+                sourceTenantId, runReason);
             await RaiseExchangeOrUserFailureAsync(isServiceAccountSubject, subjectId, sourceTenantId, targetTenantId,
                 runReason);
             return ExchangeOutcome.Failed(Errors.InvalidGrant,
@@ -358,8 +358,8 @@ public class TenantExchangeProcessor(
         if (runDelegation is { Refusal: null })
         {
             logger.LogInformation(
-                "Token exchange: run-scoped delegated agent token of user '{UserSubjectId}' through agent client '{AgentClientId}' (actor '{ActorClientId}', run '{RunId}', proposal '{ProposalBinding}') of tenant '{TenantId}' passed the agent rules; the directory checks follow",
-                sourceUserId, runDelegation.AgentClientId, runDelegation.ActorClientId, runDelegation.RunId,
+                "Token exchange: run-scoped delegated agent token of a user through agent client '{AgentClientId}' (actor '{ActorClientId}', run '{RunId}', proposal '{ProposalBinding}') of tenant '{TenantId}' passed the agent rules; the directory checks follow",
+                runDelegation.AgentClientId, runDelegation.ActorClientId, runDelegation.RunId,
                 runDelegation.ProposalBinding, sourceTenantId);
             return ExchangeOutcome.SucceededForRunDelegation(runDelegation.AgentClientId!,
                 runDelegation.ActorClientId!, sourceUserId!, runDelegation.RunId, sourceTenantId,
@@ -402,8 +402,8 @@ public class TenantExchangeProcessor(
         if (crossTenantResult == null)
         {
             logger.LogWarning(
-                "Token exchange denied: user '{SourceUserId}' from tenant '{SourceTenantId}' may not access target tenant '{TargetTenantId}'",
-                sourceUserId, sourceTenantId, targetTenantId);
+                "Token exchange denied: a user from tenant '{SourceTenantId}' may not access target tenant '{TargetTenantId}'",
+                sourceTenantId, targetTenantId);
             // AB#8343/AB#8344: a grant T holds (or held) for a sibling user is denied with access_denied, not refused
             // like an unrelated tenant: the source no longer permits T (grant_not_permitted), the grant has no effective
             // role left, or it was removed after the user switched in (tenant_not_provisioned). Nothing is created in T
@@ -434,8 +434,8 @@ public class TenantExchangeProcessor(
         if (crossTenantResult.SourceUserRequiresSecondFactor && !subjectHasSecondFactor)
         {
             logger.LogWarning(
-                "Token exchange denied: user '{SourceUserId}' from tenant '{SourceTenantId}' has two-factor authentication enabled, but the subject token carries no second-factor evidence",
-                sourceUserId, sourceTenantId);
+                "Token exchange denied: a user from tenant '{SourceTenantId}' has two-factor authentication enabled, but the subject token carries no second-factor evidence",
+                sourceTenantId);
             await RaiseExchangeFailureAsync(sourceUserId, sourceTenantId, targetTenantId,
                 "second factor required, subject token has no amr=mfa");
             return ExchangeOutcome.Failed(Errors.AccessDenied,
@@ -485,8 +485,8 @@ public class TenantExchangeProcessor(
         }
 
         logger.LogInformation(
-            "Token exchange succeeded: user '{SourceUserId}' from tenant '{SourceTenantId}' exchanged into tenant '{TargetTenantId}' as shadow user '{ShadowRtId}'",
-            sourceUserId, sourceTenantId, targetTenantId, shadowUser.RtId);
+            "Token exchange succeeded: a user from tenant '{SourceTenantId}' exchanged into tenant '{TargetTenantId}' as shadow user '{ShadowUserName}'",
+            sourceTenantId, targetTenantId, shadowUser.UserName);
 
         return ExchangeOutcome.Succeeded(shadowUser, targetTenantId, subjectHasSecondFactor);
     }
@@ -601,8 +601,8 @@ public class TenantExchangeProcessor(
         }
 
         logger.LogWarning(
-            "Token exchange rejected: subject '{SubjectId}' of tenant '{SourceTenantId}' into tenant '{TargetTenantId}' presented by '{PresentingClientId}': {Reason}",
-            subjectId, sourceTenantId, targetTenantId, presentingClientId ?? "(none)", reason);
+            "Token exchange rejected: a subject_token of tenant '{SourceTenantId}' into tenant '{TargetTenantId}' presented by '{PresentingClientId}': {Reason}",
+            sourceTenantId, targetTenantId, presentingClientId ?? "(none)", reason);
         if (isServiceAccountSubject)
         {
             await RaiseExchangeFailureAsync(subjectId, sourceTenantId, targetTenantId, reason);
@@ -839,8 +839,8 @@ public class TenantExchangeProcessor(
         string reason = "not provisioned in target tenant (no role)")
     {
         logger.LogWarning(
-            "Token exchange denied: user '{SourceUserId}' from tenant '{SourceTenantId}' holds no role in target tenant '{TargetTenantId}' ({Reason})",
-            sourceUserId, sourceTenantId, targetTenantId, reason);
+            "Token exchange denied: a user from tenant '{SourceTenantId}' holds no role in target tenant '{TargetTenantId}' ({Reason})",
+            sourceTenantId, targetTenantId, reason);
         await RaiseExchangeFailureAsync(sourceUserId, sourceTenantId, targetTenantId, reason);
         return ExchangeOutcome.Failed(Errors.AccessDenied,
             $"{NotProvisionedMarker}: the user holds no role in tenant '{targetTenantId}'; " +
@@ -857,8 +857,8 @@ public class TenantExchangeProcessor(
         string sourceUserId, string sourceTenantId, string targetTenantId, string reason)
     {
         logger.LogWarning(
-            "Token exchange denied: the grant of user '{SourceUserId}' from tenant '{SourceTenantId}' in target tenant '{TargetTenantId}' no longer admits the user ({Reason})",
-            sourceUserId, sourceTenantId, targetTenantId, reason);
+            "Token exchange denied: the grant of a user from tenant '{SourceTenantId}' in target tenant '{TargetTenantId}' no longer admits the user ({Reason})",
+            sourceTenantId, targetTenantId, reason);
         await RaiseExchangeFailureAsync(sourceUserId, sourceTenantId, targetTenantId, reason);
         return ExchangeOutcome.Failed(Errors.AccessDenied,
             $"{NotProvisionedMarker}: the user holds no role in tenant '{targetTenantId}' because the grant from tenant " +

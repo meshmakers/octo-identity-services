@@ -60,6 +60,22 @@ public class ExternalTenantUserMappingLookupTests
             .Should().Contain(oldest.RtId.ToString()).And.Contain(newer.RtId.ToString()).And.Contain("using the oldest");
     }
 
+    /// <summary>
+    ///     AB#10636: the duplicate warning names the source tenant and the mapping ids, never the source user's id (the
+    ///     subject of the source tenant).
+    /// </summary>
+    [Fact]
+    public void PickOldest_DuplicateWarning_DoesNotNameTheSourceUserId()
+    {
+        var sourceUserId = OctoObjectId.GenerateNewId().ToString();
+        var logger = new CapturingLogger();
+
+        ExternalTenantUserMappingLookup.PickOldest([Mapping(), Mapping()], "source-tenant", sourceUserId, logger);
+
+        var warning = logger.Messages.Single(m => m.level == LogLevel.Warning).text;
+        warning.Should().NotContain(sourceUserId).And.Contain("source-tenant").And.Contain("using the oldest");
+    }
+
     [Fact]
     public void PickOldest_WithGate_ADifferentSourceUser_WarnsAgain()
     {
