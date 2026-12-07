@@ -214,7 +214,12 @@ public sealed partial class OctoUserStore(
     {
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfDisposed();
-        return GetUserByIdAsync(ConvertIdFromString(userId), cancellationToken);
+        if (!OctoObjectId.TryParse(userId, out var userRtId))
+        {
+            return Task.FromResult<RtUser?>(null);
+        }
+
+        return GetUserByIdAsync(userRtId, cancellationToken);
     }
 
     public async Task<RtUser?> FindByNameAsync(

@@ -136,11 +136,15 @@ public sealed class OctoRoleStore(
     {
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfDisposed();
+        if (!OctoObjectId.TryParse(roleId, out var roleRtId))
+        {
+            return null;
+        }
 
         using var session = await TenantRepository.GetSessionAsync().ConfigureAwait(false);
         session.StartTransaction();
 
-        var result = await TenantRepository.GetRtEntityByRtIdAsync<RtRole>(session, ConvertIdFromString(roleId)).ConfigureAwait(false);
+        var result = await TenantRepository.GetRtEntityByRtIdAsync<RtRole>(session, roleRtId).ConfigureAwait(false);
         await session.CommitTransactionAsync().ConfigureAwait(false);
         return result;
     }
@@ -225,11 +229,6 @@ public sealed class OctoRoleStore(
         {
             throw new ObjectDisposedException(GetType().Name);
         }
-    }
-
-    private static OctoObjectId ConvertIdFromString(string id)
-    {
-        return new OctoObjectId(id);
     }
 
     private static string ConvertIdToString(OctoObjectId id)
