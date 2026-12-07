@@ -59,7 +59,9 @@ public class ConfigureJwtBearerOptionsLoggingTests
         string[] credentials = [FakeBearerCredential, FakeProxyCredential, FakeCookieValue, FakeApiKey];
         foreach (var credential in credentials)
         {
-            Assert.DoesNotContain(capturedLog.MessagesWithValues, line => line.Contains(credential, StringComparison.Ordinal));
+            var credentialStart = credential[..4];
+            Assert.DoesNotContain(capturedLog.MessagesWithValues,
+                line => line.Contains(credentialStart, StringComparison.Ordinal));
         }
     }
 

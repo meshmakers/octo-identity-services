@@ -111,7 +111,7 @@ becomes load-bearing again. No cache, no invalidation event — entity caching i
   defaults (`UserTokenEnforcement` / `ServiceTokenEnforcement` = `Enforce`); `OCTO_TENANTAUTHORIZATION__*=LogOnly` is the
   per-environment fallback. The test host forwards
   `Bearer` to `TestAuthHandler` and does not run `ConfigureJwtBearerOptions`; the label is pinned by a unit test.
-- **No credential in the bearer log (AB#10684):** `ConfigureJwtBearerOptions.OnMessageReceived` logs at Debug only
+- **No credential in the bearer log:** `ConfigureJwtBearerOptions.OnMessageReceived` logs at Debug only
   whether an `Authorization` header is present and its scheme name from a fixed list (`AuthorizationSchemeName`:
   `Bearer`, `Basic`, `DPoP`, `Digest`, `Negotiate`, `NTLM`, else `unrecognized`, `none` without a header), never any
   part of the header value or of another credential header (`ConfigureJwtBearerOptionsLoggingTests`).
