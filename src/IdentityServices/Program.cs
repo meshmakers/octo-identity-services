@@ -139,7 +139,8 @@ try
     // LOCAL-DEV FALLBACK. Production tenants send from their Studio-activated SignalChannel entity
     // (resolved per tenant at send time, see AddOctoIdentityPersistence); these options are only
     // consulted when the tenant has no Registered channel, and when they are empty too the
-    // LoggingOtpDeliveryChannel dev stub path handles the delivery. Configure local dev via
+    // send fails closed (AB#10683; SignalBridge:DevelopmentOtpOutboxPath is the Development-only opt-in
+    // that writes the code to a local file, never to a log line). Configure local dev via
     // OCTO_SIGNALBRIDGE__APIURL / OCTO_SIGNALBRIDGE__NUMBER; cluster deployments no longer need
     // them.
     builder.Services.Configure<SignalBridgeOptions>(options =>

@@ -1,10 +1,13 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using FluentAssertions;
+using IdentityServerPersistence.Configuration.Options;
 using IdentityServerPersistence.Services.SelfService;
 using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Xunit;
@@ -330,6 +333,37 @@ public class SelfServiceIdentifierServiceTests
     }
 
     [Fact]
+    public async Task A6_phone_start_without_a_signal_sender_fails_closed_and_logs_no_code()
+    {
+        // AB#10683 A6: the caller of the former logging fallback. With the real Signal channel, a Production host,
+        // no registered tenant channel and no SignalBridge:ApiUrl, the start fails with the dedicated error (no
+        // "code sent"), nothing is enrolled, and no log line of the service or the channel carries a code.
+        var tenantChannels = Substitute.For<ITenantSignalChannelResolver>();
+        tenantChannels.ResolveRegisteredChannelAsync(TenantId, Arg.Any<CancellationToken>())
+            .Returns((TenantSignalBridgeEndpoint?)null);
+        var options = Options.Create(new SignalBridgeOptions());
+        var hostEnvironment = Substitute.For<IHostEnvironment>();
+        hostEnvironment.EnvironmentName.Returns(Environments.Production);
+        var logLines = new List<string>();
+        var signalChannel = new SignalRestOtpDeliveryChannel(
+            Substitute.For<IHttpClientFactory>(), options, tenantChannels,
+            new DevelopmentOtpOutbox(hostEnvironment, options, _time, new ListLogger<DevelopmentOtpOutbox>(logLines)),
+            new ListLogger<SignalRestOtpDeliveryChannel>(logLines));
+        var service = new SelfServiceIdentifierService(_resolver, _challengeStore, [signalChannel, _emailDelivery],
+            _time, _preferredChannelService, new ListLogger<SelfServiceIdentifierService>(logLines));
+
+        var act = async () => await service.StartPhoneEnrollmentAsync(TenantId, _user, RawNumber,
+            TestContext.Current.CancellationToken);
+
+        await act.Should().ThrowAsync<OtpDeliveryUnavailableException>();
+        await _resolver.DidNotReceive().StoreBindingAsync(Arg.Any<VerifiedIdentifierBinding>());
+        logLines.Should().NotBeEmpty("the channel logs that the OTP was not sent");
+        // The code is random; any run of 6 digits in a log line would be a leaked code.
+        logLines.Should().NotContain(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"\d{6}"));
+        logLines.Should().NotContain(l => l.Contains(NormalizedNumber));
+    }
+
+    [Fact]
     public async Task A_valid_certificate_enrolls_Strong_with_its_not_after()
     {
         var (bytes, notAfter) = CreateCertificate(_time.GetUtcNow().UtcDateTime.AddDays(-1),
@@ -413,6 +447,23 @@ public class SelfServiceIdentifierServiceTests
 
         public Task DeliverAsync(OtpDeliveryContext context, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("delivery failed");
+    }
+
+    /// <summary>Records every log line (formatted message and structured values) into a shared list.</summary>
+    private sealed class ListLogger<T>(List<string> lines) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var values = state is IEnumerable<KeyValuePair<string, object?>> pairs
+                ? string.Join("; ", pairs.Select(p => $"{p.Key}={p.Value}"))
+                : string.Empty;
+            lines.Add(formatter(state, exception) + " | " + values + " | " + exception?.Message);
+        }
     }
 
     private sealed class MutableTimeProvider(DateTime utcNow) : TimeProvider
