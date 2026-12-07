@@ -41,7 +41,7 @@ public class ClientRoleChangeGuardTests : IntegrationTestBase, IDisposable
     public ClientRoleChangeGuardTests(CustomWebApplicationFactory factory) : base(factory)
     {
         var events = Substitute.For<IEventRepository>();
-        events.When(e => e.StoreErrorEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
+        events.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
                 Arg.Any<RtEntityId?>()))
             .Do(call =>
             {

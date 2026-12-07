@@ -45,7 +45,7 @@ public class UserRestMethodFacadeTests : IntegrationTestBase, IDisposable
     public UserRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
         _events = Substitute.For<IEventRepository>();
-        _events.When(e => e.StoreErrorEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
+        _events.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
                 Arg.Any<RtEntityId?>()))
             .Do(call =>
             {

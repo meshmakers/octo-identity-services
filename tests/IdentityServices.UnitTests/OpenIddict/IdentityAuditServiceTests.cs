@@ -74,6 +74,48 @@ public class IdentityAuditServiceTests
         await act.Should().NotThrowAsync();
     }
 
+    // ------------------------------------------------------------------ refusals
+
+    [Fact]
+    public async Task StoreRefusal_WithRequestTenant_WritesOneWarningEventIntoThatTenant_AndNoError()
+    {
+        WireRequestTenant("tenant-a");
+
+        await CreateSut().StoreRefusalAsync("Identity.RoleChangeRefused", "refused (self-grant)");
+
+        await _events.Received(1).StoreWarningEvent("tenant-a", RtEventSourcesEnum.IdentityService,
+            "[Identity.RoleChangeRefused] refused (self-grant)", Arg.Any<RtEntityId?>());
+        await _events.DidNotReceiveWithAnyArgs().StoreErrorEvent(default!, default, default!, default);
+        await _events.DidNotReceiveWithAnyArgs().StoreSystemErrorEvent(default, default!, default);
+        await _events.DidNotReceiveWithAnyArgs().StoreSystemWarningEvent(default, default!, default);
+    }
+
+    [Fact]
+    public async Task StoreRefusal_WithoutRequestTenant_WritesOneSystemWarningEvent_AndNoError()
+    {
+        WireRequestTenant(null);
+
+        await CreateSut().StoreRefusalAsync("Identity.RoleChangeRefused", "refused (last-administrator)");
+
+        await _events.Received(1).StoreSystemWarningEvent(RtEventSourcesEnum.IdentityService,
+            "[Identity.RoleChangeRefused] refused (last-administrator)", Arg.Any<RtEntityId?>());
+        await _events.DidNotReceiveWithAnyArgs().StoreWarningEvent(default!, default, default!, default);
+        await _events.DidNotReceiveWithAnyArgs().StoreSystemErrorEvent(default, default!, default);
+        await _events.DidNotReceiveWithAnyArgs().StoreErrorEvent(default!, default, default!, default);
+    }
+
+    [Fact]
+    public async Task StoreRefusal_RepositoryThrows_DoesNotThrow()
+    {
+        WireRequestTenant("tenant-a");
+        _events.StoreWarningEvent(default!, default, default!, default).ReturnsForAnyArgs(
+            Task.FromException(new InvalidOperationException("db down")));
+
+        var act = () => CreateSut().StoreRefusalAsync("X", "y");
+
+        await act.Should().NotThrowAsync();
+    }
+
     // ------------------------------------------------------------------ explicit tenant
 
     [Fact]

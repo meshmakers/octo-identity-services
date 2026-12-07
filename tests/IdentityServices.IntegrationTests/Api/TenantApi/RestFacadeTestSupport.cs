@@ -73,7 +73,7 @@ internal sealed class FacadeAuditCapture
     public FacadeAuditCapture()
     {
         Events = Substitute.For<IEventRepository>();
-        Events.When(e => e.StoreErrorEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
+        Events.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
                 Arg.Any<RtEntityId?>()))
             .Do(call =>
             {

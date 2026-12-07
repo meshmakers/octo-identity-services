@@ -5,6 +5,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
+  writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the
+  `Identity.Method` event of a refused method call. The tenant is unchanged (request tenant, system event log without
+  one). Real failures stay Error. Docs: `docs/role-guards.md`.
+
 - Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
   The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity
   replica after the Bootstrap apply, it added `ClientProvisioning` and `AiBudgetAdmin`, and every `ProvisionCurrentUser`

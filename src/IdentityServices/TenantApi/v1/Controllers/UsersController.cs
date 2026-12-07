@@ -910,7 +910,7 @@ public class UsersController : ControllerBase
         var message =
             $"Role change refused ({decision.Reason}): caller {callerText}, target user {user.RtId}, roles [{string.Join(",", decision.RoleNames)}]{RoleChangeRefusals.DetailText(decision)}, {Request.Method} {Request.Path.Value}";
         _logger.LogWarning("{Message}", message);
-        await _identityAuditService.StoreFailureAsync(RoleChangeProblems.AuditEventName, message);
+        await _identityAuditService.StoreRefusalAsync(RoleChangeProblems.AuditEventName, message);
         return RoleChangeProblems.ToResult(decision);
     }
 

@@ -12,6 +12,8 @@ namespace Meshmakers.Octo.Backend.IdentityServices.OpenIddict;
 ///     <para>
 ///         <see cref="StoreFailureAsync" /> persists error/failure events into the runtime event log of the tenant wired
 ///         into the request (the system tenant when there is none) — unchanged since the migration.
+///         <see cref="StoreRefusalAsync" /> writes into the same tenant at warning level: a refused request, such as a
+///         role change the role change guard refused, is no error.
 ///     </para>
 ///     <para>
 ///         <see cref="StoreInfoAsync" /> and <see cref="StoreWarningAsync" /> (AB#8342) persist an event into an
@@ -27,6 +29,12 @@ public interface IIdentityAuditService
 {
     /// <summary>Persists a failure event to the runtime event log of the current tenant.</summary>
     Task StoreFailureAsync(string eventName, string message);
+
+    /// <summary>
+    ///     Persists a warning event for a refused request (a rule said no, nothing failed) to the runtime event log of the
+    ///     current tenant, the system tenant when there is none. Same tenant rule as <see cref="StoreFailureAsync" />.
+    /// </summary>
+    Task StoreRefusalAsync(string eventName, string message);
 
     /// <summary>
     ///     Persists an information (success) event into the runtime event log of <paramref name="tenantId" /> (AB#8342).
@@ -51,7 +59,19 @@ internal class IdentityAuditService(
     IHttpContextAccessor httpContextAccessor,
     ILogger<IdentityAuditService> logger) : IIdentityAuditService
 {
-    public async Task StoreFailureAsync(string eventName, string message)
+    public Task StoreFailureAsync(string eventName, string message)
+        => StoreInRequestTenantAsync(eventName, message,
+            (tenantId, formatted) => eventRepository.StoreErrorEvent(tenantId, RtEventSourcesEnum.IdentityService, formatted),
+            formatted => eventRepository.StoreSystemErrorEvent(RtEventSourcesEnum.IdentityService, formatted));
+
+    public Task StoreRefusalAsync(string eventName, string message)
+        => StoreInRequestTenantAsync(eventName, message,
+            (tenantId, formatted) =>
+                eventRepository.StoreWarningEvent(tenantId, RtEventSourcesEnum.IdentityService, formatted),
+            formatted => eventRepository.StoreSystemWarningEvent(RtEventSourcesEnum.IdentityService, formatted));
+
+    private async Task StoreInRequestTenantAsync(string eventName, string message,
+        Func<string, string, Task> storeInTenant, Func<string, Task> storeInSystem)
     {
         var tenantId = httpContextAccessor.HttpContext?.Items[InfrastructureCommon.TenantIdName] as string;
         var formatted = $"[{eventName}] {message}";
@@ -60,11 +80,11 @@ internal class IdentityAuditService(
         {
             if (!string.IsNullOrWhiteSpace(tenantId))
             {
-                await eventRepository.StoreErrorEvent(tenantId, RtEventSourcesEnum.IdentityService, formatted);
+                await storeInTenant(tenantId, formatted);
             }
             else
             {
-                await eventRepository.StoreSystemErrorEvent(RtEventSourcesEnum.IdentityService, formatted);
+                await storeInSystem(formatted);
             }
         }
         catch (Exception ex)

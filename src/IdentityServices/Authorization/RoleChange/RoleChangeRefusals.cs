@@ -24,7 +24,7 @@ internal sealed class RoleChangeRefusals(IIdentityAuditService auditService, ILo
         var message =
             $"Role change refused ({decision.Reason}): caller {callerText}, target {target}, roles [{string.Join(",", decision.RoleNames)}]{DetailText(decision)}, {http.Request.Method} {http.Request.Path.Value}";
         logger.LogWarning("{Message}", message);
-        await auditService.StoreFailureAsync(RoleChangeProblems.AuditEventName, message).ConfigureAwait(false);
+        await auditService.StoreRefusalAsync(RoleChangeProblems.AuditEventName, message).ConfigureAwait(false);
         return RoleChangeProblems.ToResult(decision);
     }
 
