@@ -46,12 +46,22 @@ public static partial class RoleChangeLogText
     /// <summary>
     ///     A request path for a log line: every rtId segment becomes <c>{id}</c>, because a path such as
     ///     <c>/system/v1/Users/&lt;rtId&gt;</c> names a user by its rtId; every other character outside
-    ///     <see cref="RtLoggableCaller.IsLoggable" /> becomes <c>_</c>.
+    ///     <see cref="RtLoggableCaller.IsLoggable" /> becomes <c>_</c>. The rtIds are replaced before the text is
+    ///     sanitized and cut, so neither a replaced neighbour character nor the cut can hide one.
     /// </summary>
     public static string Path(string? path)
     {
-        return path == null ? "-" : RtIdPattern().Replace(Sanitize(path, allowBlankAndComma: false), "{id}");
+        if (path == null)
+        {
+            return "-";
+        }
+
+        var withoutIds = RtIdPattern().Replace(path, IdPlaceholder);
+        return Sanitize(withoutIds, allowBlankAndComma: false).Replace(IdPlaceholder, "{id}", StringComparison.Ordinal);
     }
+
+    // Only loggable characters, so it survives Sanitize; swapped for "{id}" afterwards.
+    private const string IdPlaceholder = "RTIDxPLACEHOLDER";
 
     /// <summary>The role names for a log line, through <see cref="RtLoggableCaller.Roles" />.</summary>
     public static string Roles(IEnumerable<string>? roleNames) => RtLoggableCaller.Roles(roleNames);
@@ -69,9 +79,9 @@ public static partial class RoleChangeLogText
         });
     }
 
-    [GeneratedRegex(@"\buser (?<member>member )?[0-9a-fA-F]{24}\b")]
+    [GeneratedRegex(@"\buser (?<member>member )?[0-9a-fA-F]{24}(?![0-9a-fA-F])")]
     private static partial Regex UserRtIdPattern();
 
-    [GeneratedRegex(@"\b[0-9a-fA-F]{24}\b")]
+    [GeneratedRegex(@"(?<![0-9a-fA-F])[0-9a-fA-F]{24}(?![0-9a-fA-F])")]
     private static partial Regex RtIdPattern();
 }

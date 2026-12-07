@@ -83,6 +83,17 @@ public class NoSubjectInLogTests
     }
 
     [Fact]
+    public void PathText_ReplacesRtIdsNextToReplacedCharactersAndBeyondTheCut()
+    {
+        RoleChangeLogText.Path($"/tenant/v1/Users/\"{TargetUserRtId}\"/roles").Should()
+            .Be("/tenant/v1/Users/_{id}_/roles").And.NotContain(TargetUserRtId);
+        RoleChangeLogText.Path($"/x_{TargetUserRtId}").Should().NotContain(TargetUserRtId);
+
+        var longPath = new string('a', RoleChangeLogText.MaxLength - 10) + "/" + TargetUserRtId;
+        RoleChangeLogText.Path(longPath).Should().NotContain(TargetUserRtId[..10]);
+    }
+
+    [Fact]
     public async Task RoleChangeRefusal_LogLine_SanitizesHostileRoleNames()
     {
         var logger = new CapturingLogger<RoleChangeRefusals>();

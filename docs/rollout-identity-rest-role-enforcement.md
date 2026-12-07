@@ -84,7 +84,7 @@ clients/API resources/identity providers. Then re-run step 1 until no `FINDING` 
    `CommunicationManagement`); CI/provisioning (`ci-deploy`, `claude-agent`) runs one read
    command against the identity API.
 5. **Logs** for 30-60 min: no unexpected `Identity API call denied` lines
-   (Dash0, dataset `<env>`: `k8s.container.name is identity` + `otel.log.body contains` the work-item marker that `scripts/identity-rest-role-precheck.sh` filters on). Evaluate a log extract with the script:
+   (Dash0, dataset `<env>`: `k8s.container.name is identity` + `otel.log.body contains` `Identity API call` or `without required role` - the message texts that `scripts/identity-rest-role-precheck.sh` filters on; the lines name the caller's client id, never its subject). Evaluate a log extract with the script:
 
 ```bash
 scripts/identity-rest-role-precheck.sh --warn-log identity-<env>.log --context <env>_octosystem
@@ -169,7 +169,7 @@ Order per cluster: **test-2 → prod-2 → prod-1**.
    ```bash
    scripts/identity-rest-role-precheck.sh --warn-log identity-<env>.log --context <env>_octosystem
    ```
-   (Dash0, dataset `<env>`: `k8s.container.name is identity` + `otel.log.body contains` the work-item marker that `scripts/identity-rest-role-precheck.sh` filters on.) Every
+   (Dash0, dataset `<env>`: `k8s.container.name is identity` + `otel.log.body contains` `Identity API call` or `without required role` - the message texts that `scripts/identity-rest-role-precheck.sh` filters on; the lines name the caller's client id, never its subject.) Every
    `would-deny-secret` row is a subject that needs `SecretManagement`.
 4. **Assign the role** to the people (and the documented automations) from steps 1 and 3 (Gerald):
    ```bash
@@ -205,7 +205,7 @@ System.Identity **3.1.0** declares `[ TenantManagement, UserManagement, SecretMa
 | Caller holds only | `Warn` | `Enforce` |
 |-------------------|--------|-----------|
 | `SecretManagement` (direct, via group, via external tenant user mapping) | allowed | allowed |
-| `TenantManagement` or `UserManagement` | allowed, logged (work-item marker) | `METHOD_FORBIDDEN` from the handler (`reason` = `role-required`), nothing changes, one audit record |
+| `TenantManagement` or `UserManagement` | allowed, logged (Warn line naming the client) | `METHOD_FORBIDDEN` from the handler (`reason` = `role-required`), nothing changes, one audit record |
 
 - **Minor**, not Major: a role added is a method authorization widening (row M12 of
   `octo-construction-kit-engine/docs/ck-semver-rules.md`), acknowledged in `ckModel.yaml` (`compatibility.acknowledge`, valid for the release that
