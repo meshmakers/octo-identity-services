@@ -190,8 +190,9 @@ are already `revoked` are counted by neither (the single-user call uses the same
 `scope=shadowUsers` exists (400 otherwise). Run it per tenant (octo-cli, child tenants via token exchange) — used at the
 rollout to end sessions created before the second-factor rule.
 
-Every call writes one `Information` audit log line (tenant, subject or counts, and the caller — never a token value). The
-caller is read from the access token claims by `AuditActor`: subject (`sub`), user name (`preferred_username`,
+Every call writes one `Information` audit log line (tenant, the user name or counts, and the caller — never a token
+value and never the subject or a user id). The caller is read from the access token claims by `AuditActor`: subject
+(`sub`, kept for the audit record, never logged), user name (`preferred_username`,
 else `name`, else the identity name), client id (`client_id` only, by the shared rule `RtLoggableCaller`; `none` when
 absent or not loggable, never `azp`) and the caller's `tenant_id` (`none` when absent); a
 client-credentials caller is recorded as `client <id>`. No other claim value is logged. Limit:
@@ -205,7 +206,8 @@ Every REST password change (`change-password`, `set-password`, administrator `Re
 `reset-password`) rotates the user's security stamp and revokes all refresh tokens and authorizations the
 user holds **in that tenant**. A client presenting an old refresh token gets `invalid_grant` and the user
 signs in again with the new password; other users and the same user in another tenant are not affected.
-One audit log line records tenant, subject, acting user and path (no password or token value). The acting
+One audit log line records tenant, user name, acting user and path (no password or token value, never the subject or
+a user id). The acting
 user of the administrator `ResetPassword` is the caller's user name, for a client-credentials token
 `client <id>` (before, every non-cookie caller was recorded as `(anonymous reset token)`, which now
 only the token `reset-password` path writes). The logic lives in `IUserCredentialChangeService`, which any new

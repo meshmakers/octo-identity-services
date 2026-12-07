@@ -12,6 +12,7 @@ using Meshmakers.Octo.Backend.IdentityServices.OpenIddict.Interaction;
 using Meshmakers.Octo.Backend.IdentityServices.Services;
 using Meshmakers.Octo.Backend.IdentityServices.TenantApi.v1.Controllers;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -104,14 +105,26 @@ public class AuthApiController(
             username, displayName, clientId ?? "(none)");
     }
 
-    /// <summary>Login failure audit — persisted to the runtime event log (event-sink parity).</summary>
-    private async Task LogLoginFailureAsync(string? username, string reason, string? clientId = null)
+    /// <summary>
+    ///     Login failure audit — persisted to the runtime event log (event-sink parity). <paramref name="username" />
+    ///     goes into the service log line and must never be a user id (a user's rtId is its <c>sub</c>);
+    ///     <paramref name="auditUsername" /> (default: <paramref name="username" />) goes into the audit record only.
+    /// </summary>
+    private async Task LogLoginFailureAsync(string? username, string reason, string? clientId = null,
+        string? auditUsername = null)
     {
         logger.LogWarning("User login failed: user '{Username}' ({Reason}, client '{ClientId}')",
             username, reason, clientId ?? "(none)");
         await auditService.StoreFailureAsync("User Login Failure",
-            $"Username: {username} - {reason}");
+            $"Username: {auditUsername ?? username} - {reason}");
     }
+
+    /// <summary>
+    ///     The name of a cross-tenant sign-in user for a service log line: its source tenant, never its user id (the
+    ///     challenge carries only the source user's rtId, which is its <c>sub</c>).
+    /// </summary>
+    internal static string CrossTenantUserLogName(string? sourceTenantId) =>
+        $"a cross-tenant user of tenant {RtLoggableCaller.Name(sourceTenantId)}";
 
     /// <summary>
     /// Get the login context for building the login UI
@@ -1803,12 +1816,14 @@ public class AuthApiController(
         switch (status)
         {
             case SecondFactorVerificationStatus.Invalid:
-                await LogLoginFailureAsync(challenge.SourceUserId, $"Invalid cross-tenant two-factor code ({kind})");
+                await LogLoginFailureAsync(CrossTenantUserLogName(challenge.SourceTenantId),
+                    $"Invalid cross-tenant two-factor code ({kind})", auditUsername: challenge.SourceUserId);
                 return new TwoFactorLoginResultDto { Success = false, ErrorMessage = invalidCodeMessage };
 
             case SecondFactorVerificationStatus.LockedOut:
                 DeleteCrossTenantTwoFactorChallenge();
-                await LogLoginFailureAsync(challenge.SourceUserId, "Account locked out (cross-tenant second factor)");
+                await LogLoginFailureAsync(CrossTenantUserLogName(challenge.SourceTenantId),
+                    "Account locked out (cross-tenant second factor)", auditUsername: challenge.SourceUserId);
                 return new TwoFactorLoginResultDto { Success = false, ErrorMessage = "Account is locked out" };
 
             case SecondFactorVerificationStatus.Unavailable:

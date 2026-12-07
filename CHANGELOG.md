@@ -5,7 +5,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
-- AB#10636 Fix (security): no identity log line names a subject (`sub`) any more - the user's id is no log field. The
+- Fix (security): no identity log line names a subject (`sub`) any more - the user's id is no log field. The
   lines of consent, grants, logout, device authorization, grant redemption, authorize, JWT validation, the identity API
   role and tenant checks, the secret-management warn lines, delegation, agent exchange, confirm token, token exchange,
   cross-tenant sign-in and second factor, mapping admission and repair, password change, second-factor switch-off and

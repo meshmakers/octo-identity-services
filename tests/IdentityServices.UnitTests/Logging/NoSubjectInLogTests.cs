@@ -50,6 +50,14 @@ public class NoSubjectInLogTests
     }
 
     [Fact]
+    public void CrossTenantSecondFactorFailure_LogName_NamesTheSourceTenant_NeverTheUserId()
+    {
+        var name = AuthApiController.CrossTenantUserLogName("source\ntenant");
+
+        name.Should().Be("a cross-tenant user of tenant source_tenant").And.NotContain(Subject);
+    }
+
+    [Fact]
     public void UserStoreExceptions_CarryNoUserId()
     {
         var rtId = OctoObjectId.Parse(TargetUserRtId);
