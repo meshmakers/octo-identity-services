@@ -18,9 +18,9 @@ internal sealed class UserCredentialChangeService(
 
         // Audit entry: identifiers only, never a password, hash or token value.
         logger.LogInformation(
-            "Password changed: tenant '{TenantId}', subject '{Subject}', acting user '{ActingUser}', path '{Path}'; " +
+            "Password changed: tenant '{TenantId}', user '{UserName}', acting user '{ActingUser}', path '{Path}'; " +
             "revoked {RevokedTokens} token(s) and {RevokedAuthorizations} authorization(s)",
-            multiTenancyResolverService.GetTenantId(), subject, actingUser ?? "(anonymous reset token)", path,
+            multiTenancyResolverService.GetTenantId(), user.UserName, actingUser ?? "(anonymous reset token)", path,
             tokens, authorizations);
     }
 
@@ -32,11 +32,11 @@ internal sealed class UserCredentialChangeService(
 
         // Audit entry: identifiers only, never a key, recovery code or token value.
         logger.LogInformation(
-            "Second factor switched off by an administrator: tenant '{TenantId}', subject '{Subject}', acting user " +
+            "Second factor switched off by an administrator: tenant '{TenantId}', user '{UserName}', acting user " +
             "'{ActingUser}', path '{Path}', two-factor was enabled: {TwoFactorWasEnabled}; revoked {RevokedTokens} " +
             "token(s) and {RevokedAuthorizations} authorization(s)",
-            multiTenancyResolverService.GetTenantId(), subject, actingUser ?? "(unknown)", path, twoFactorWasEnabled,
-            tokens, authorizations);
+            multiTenancyResolverService.GetTenantId(), user.UserName, actingUser ?? "(unknown)", path,
+            twoFactorWasEnabled, tokens, authorizations);
     }
 
     private async Task<(string Subject, long Tokens, long Authorizations)> RevokeAsync(RtUser user, string cause,
@@ -49,8 +49,9 @@ internal sealed class UserCredentialChangeService(
         var stampResult = await userManager.UpdateSecurityStampAsync(user);
         if (!stampResult.Succeeded)
         {
+            // No user id in the message: a user's rtId is its subject, and hosts log exception messages.
             throw new InvalidOperationException(
-                $"Security stamp of user '{subject}' could not be updated after {cause}.");
+                $"The security stamp of the user could not be updated after {cause}.");
         }
 
         // AB#8018: for a password change this is the second revocation; OctoUserManager revoked once before the

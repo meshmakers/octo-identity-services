@@ -122,7 +122,8 @@ public class UserMergeMethodTests : IntegrationTestBase, IDisposable
         var fixture = await NewFixtureAsync("audit");
         var admin = await CreateTestUserAsync(NewName("admin"));
 
-        var outcome = await MergeAsync(Admin(admin), fixture.Target.RtId.ToString(), fixture.Source.UserName, ct);
+        var outcome = await MergeAsync(Admin(admin) with { TokenClientId = "octo-cli" },
+            fixture.Target.RtId.ToString(), fixture.Source.UserName, ct);
 
         outcome.IsSuccess.Should().BeTrue();
         var audit = SingleAudit(fixture.Target.RtId.ToString());
@@ -137,8 +138,12 @@ public class UserMergeMethodTests : IntegrationTestBase, IDisposable
             "sourceUserName", "sourceRtId", "transferredLogins", "revokedTokens");
         _events.SelectMany(e => e.Details.Values).Concat(_events.Select(e => e.Message))
             .Should().NotContain(v => v.Contains(fixture.SourceTokenId), "no token is audited");
-        _logs.Messages.Should().Contain(m => m.Contains("Sessions revoked") && m.Contains(fixture.Source.RtId.ToString()) &&
-                                             m.Contains(admin.UserName!), "the revocation line names the acting user");
+        _logs.Messages.Should().Contain(m => m.Contains("Sessions revoked") && m.Contains(fixture.Source.UserName!) &&
+                                             m.Contains(admin.UserName!) && m.Contains("client 'octo-cli'"),
+            "the revocation line names the acting user and the client of a user token");
+        _logs.Messages.Where(m => m.Contains("Sessions revoked")).Should()
+            .NotContain(m => m.Contains(fixture.Source.RtId.ToString()) || m.Contains(admin.RtId.ToString()),
+                "a service log line never carries a user's rtId, which is the sub (AB#10636)");
     }
 
     [Fact]

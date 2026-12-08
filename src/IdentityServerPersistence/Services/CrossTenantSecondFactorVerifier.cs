@@ -136,13 +136,13 @@ public sealed class CrossTenantSecondFactorVerifier(
         if (!counted.Succeeded)
         {
             logger.LogWarning(
-                "Cross-tenant second factor: failed attempt of user '{UserId}' of tenant '{TenantId}' could not be counted",
-                sourceUserId, sourceTenantId);
+                "Cross-tenant second factor: failed attempt of a user of tenant '{TenantId}' could not be counted",
+                sourceTenantId);
         }
 
         logger.LogInformation(
-            "Cross-tenant second factor rejected for user '{UserId}' of tenant '{TenantId}' ({Kind})",
-            sourceUserId, sourceTenantId, kind);
+            "Cross-tenant second factor rejected for a user of tenant '{TenantId}' ({Kind})",
+            sourceTenantId, kind);
         return await manager.IsLockedOutAsync(user)
             ? SecondFactorVerificationStatus.LockedOut
             : SecondFactorVerificationStatus.Invalid;

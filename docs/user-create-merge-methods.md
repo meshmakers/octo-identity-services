@@ -18,7 +18,7 @@ the one implementation; two transports call it:
 Effect, in this order, all through `UserManager` (guarded, versioned store writes, never the entity): remove the authenticator
 key and the recovery codes (`[AspNetUserStore]` tokens `AuthenticatorKey`, `RecoveryCodes`), `TwoFactorEnabled = false`, then
 `IUserCredentialChangeService.OnSecondFactorDisabledAsync` (the password-change helper: security stamp, revocation of every refresh token and
-authorization of the user in this tenant, one `Information` audit line `Second factor switched off by an administrator: tenant, subject,
+authorization of the user in this tenant, one `Information` audit line `Second factor switched off by an administrator: tenant, user name (never the subject),
 acting user, path (AdminRest|MethodDisableTwoFactor), two-factor was enabled`). Idempotent (a user without 2FA gets the same treatment).
 Any failure throws: never a success while the key or old refresh tokens survive. The method writes the `Identity.Method` event with the
 extra detail `twoFactorWasEnabled`. No key, code or token value is logged or audited. The user's own `POST api/manage/2fa/disable`

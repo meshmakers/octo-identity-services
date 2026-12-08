@@ -190,9 +190,11 @@ are already `revoked` are counted by neither (the single-user call uses the same
 `scope=shadowUsers` exists (400 otherwise). Run it per tenant (octo-cli, child tenants via token exchange) — used at the
 rollout to end sessions created before the second-factor rule.
 
-Every call writes one `Information` audit log line (tenant, subject or counts, and the caller — never a token value). The
-caller is read from the access token claims by `AuditActor`: subject (`sub`), user name (`preferred_username`,
-else `name`, else the identity name), client id (`client_id`, else `azp`) and the caller's `tenant_id`; a
+Every call writes one `Information` audit log line (tenant, the user name or counts, and the caller — never a token
+value and never the subject or a user id). The caller is read from the access token claims by `AuditActor`: subject
+(`sub`, kept for the audit record, never logged), user name (`preferred_username`,
+else `name`, else the identity name), client id (`client_id` only, by the shared rule `RtLoggableCaller`; `none` when
+absent or not loggable, never `azp`) and the caller's `tenant_id` (`none` when absent); a
 client-credentials caller is recorded as `client <id>`. No other claim value is logged. Limit:
 issued JWT access tokens are not stored and stay valid until they expire (resource servers do not introspect); refresh
 tokens, browser sessions and remembered consents stop working at once. Logic: `IUserSessionRevocationService`; tests:
@@ -204,7 +206,8 @@ Every REST password change (`change-password`, `set-password`, administrator `Re
 `reset-password`) rotates the user's security stamp and revokes all refresh tokens and authorizations the
 user holds **in that tenant**. A client presenting an old refresh token gets `invalid_grant` and the user
 signs in again with the new password; other users and the same user in another tenant are not affected.
-One audit log line records tenant, subject, acting user and path (no password or token value). The acting
+One audit log line records tenant, user name, acting user and path (no password or token value, never the subject or
+a user id). The acting
 user of the administrator `ResetPassword` is the caller's user name, for a client-credentials token
 `client <id>` (before, every non-cookie caller was recorded as `(anonymous reset token)`, which now
 only the token `reset-password` path writes). The logic lives in `IUserCredentialChangeService`, which any new
@@ -998,7 +1001,7 @@ the exchange was refused. Those left-overs have no right and cannot act. `Identi
 | Mode | Effect |
 |------|--------|
 | `Off` (default) | Nothing is read or written. |
-| `DryRun` | Per tenant: one log line per candidate (`candidate rtId=… userName=… created=… emptyMappings=… oauthTokens=… oauthAuthorizations=…`), one per kept `xt_` user with its reasons (`kept … reasons=…`), and a summary line; writes nothing. |
+| `DryRun` | Per tenant: one log line per candidate (`candidate userName=… created=… emptyMappings=… oauthTokens=… oauthAuthorizations=…`), one per kept `xt_` user with its reasons (`kept userName=… reasons=…`), and a summary line; writes nothing. The log lines name users by name, never by rtId (a user's rtId is its subject); the event log entries of `Apply` keep the rtId. |
 | `Apply` | The same plan, then each candidate is re-checked and, in this order, (1) its OAuth tokens and authorizations are revoked through the OpenIddict stores, (2) its empty mappings are deleted, (3) the user is deleted through the identity user store (`IUserStore.DeleteAsync`, no raw user delete); one information event `[Identity.ShadowUserDeleted]` per deleted user in the tenant's event log, naming the deleted mapping ids and the number of revoked tokens and authorizations. |
 
 The run starts once per process, two minutes after the application has started (`ShadowUserCleanupHostService`), in the

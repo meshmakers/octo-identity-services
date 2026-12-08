@@ -127,9 +127,10 @@ internal abstract class SecretOwnerMethodHandlerBase<TOwner>(IServiceProvider se
         {
             // The same inventory line as the REST handler, so the rollout precheck finds method callers too.
             Services.GetRequiredService<ILogger<ClientSecretMethodHandlerBase>>().LogWarning(
-                "Identity client secret method without required role allowed by SecretManagementRoleEnforcement=Warn in tenant {TenantId} by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]. " +
+                "Identity client secret method without required role allowed by SecretManagementRoleEnforcement=Warn in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}]. " +
                 "This would be denied with SecretManagementRoleEnforcement=Enforce (AB#5861)",
-                tenantId, principal?.SubjectId, principal?.ClientId, CommonConstants.SecretManagementRole);
+                tenantId, RtLoggableCaller.ClientName(principal?.TokenClientId ?? principal?.ClientId),
+                CommonConstants.SecretManagementRole);
         }
 
         return decision != IdentityApiRoleDecision.Denied;

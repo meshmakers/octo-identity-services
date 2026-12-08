@@ -87,8 +87,8 @@ public class CrossTenantAuthenticationService(
         if (user == null)
         {
             logger.LogWarning(
-                "Tenant switch denied: user '{UserId}' not found in tenant '{TenantId}'",
-                sourceUserId, sourceTenantId);
+                "Tenant switch denied: the user was not found in tenant '{TenantId}'",
+                sourceTenantId);
             return null;
         }
 
@@ -97,8 +97,8 @@ public class CrossTenantAuthenticationService(
         if (await FindSignInBlockAsync(user) is { } block)
         {
             logger.LogWarning(
-                "Tenant switch denied: user '{UserId}' of tenant '{TenantId}' may not sign in ({Reason})",
-                sourceUserId, sourceTenantId, block);
+                "Tenant switch denied: a user of tenant '{TenantId}' may not sign in ({Reason})",
+                sourceTenantId, block);
             return null;
         }
 
@@ -650,8 +650,8 @@ public class CrossTenantAuthenticationService(
         catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "Failed to query user '{UserId}' in tenant '{TenantId}'",
-                userId, tenantId);
+                "Failed to query a user in tenant '{TenantId}'",
+                tenantId);
             return null;
         }
     }

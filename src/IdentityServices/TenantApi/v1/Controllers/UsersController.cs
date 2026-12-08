@@ -367,7 +367,7 @@ public class UsersController : ControllerBase
         var user = rtId == null ? null : await _userManager.FindByIdAsync(rtId);
         if (user == null)
         {
-            _logger.LogError("Create user (ResetPasswordOnLogin): the created user {RtId} was not found", rtId);
+            _logger.LogError("Create user (ResetPasswordOnLogin): the created user was not found");
             return false;
         }
 
@@ -909,7 +909,9 @@ public class UsersController : ControllerBase
         var callerText = caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
         var message =
             $"Role change refused ({decision.Reason}): caller {callerText}, target user {user.RtId}, roles [{string.Join(",", decision.RoleNames)}]{RoleChangeRefusals.DetailText(decision)}, {Request.Method} {Request.Path.Value}";
-        _logger.LogWarning("{Message}", message);
+        // The audit event keeps the subject and the target's rtId; the log line names neither.
+        _logger.LogWarning("{Message}",
+            RoleChangeRefusals.LogMessage(HttpContext, caller, decision, $"user {user.UserName}"));
         await _identityAuditService.StoreFailureAsync(RoleChangeProblems.AuditEventName, message);
         return RoleChangeProblems.ToResult(decision);
     }

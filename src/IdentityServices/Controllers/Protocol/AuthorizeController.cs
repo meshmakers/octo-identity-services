@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using System.Collections.Immutable;
 using System.Security.Claims;
 using IdentityServerPersistence.SystemStores;
@@ -163,8 +164,8 @@ public class AuthorizeController(
         identity.SetDestinations(
             OctoClaimsDestinations.ForClient(client.AlwaysIncludeUserClaimsInIdToken == true));
 
-        logger.LogDebug("Authorize request approved for client '{ClientId}', user '{Subject}', tenant '{TenantId}'",
-            request.ClientId, subject, tenantId);
+        logger.LogDebug("Authorize request approved for client '{ClientId}', tenant '{TenantId}'",
+            RtLoggableCaller.ClientName(request.ClientId), tenantId);
 
         return SignIn(new ClaimsPrincipal(identity), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }

@@ -185,10 +185,10 @@ internal static class TenantShadowUserCleanup
             if (decision.IsCandidate)
             {
                 logger.LogInformation(
-                    "ShadowUserCleanup {Mode} tenant '{TenantId}': candidate rtId={RtId} userName={UserName} created={CreatedAt:o} " +
+                    "ShadowUserCleanup {Mode} tenant '{TenantId}': candidate userName={UserName} created={CreatedAt:o} " +
                     "emptyMappings={EmptyMappings} oauthTokens={ActiveTokens} valid/{InactiveTokens} inactive " +
                     "oauthAuthorizations={ActiveAuthorizations} valid/{InactiveAuthorizations} inactive",
-                    mode, tenantId, decision.RtId, decision.UserName, decision.CreatedAt,
+                    mode, tenantId, decision.UserName, decision.CreatedAt,
                     decision.EmptyMappingIds.Count == 0 ? "none" : string.Join(",", decision.EmptyMappingIds),
                     decision.OAuth.ActiveTokens, decision.OAuth.InactiveTokens, decision.OAuth.ActiveAuthorizations,
                     decision.OAuth.InactiveAuthorizations);
@@ -196,8 +196,8 @@ internal static class TenantShadowUserCleanup
             else
             {
                 logger.LogInformation(
-                    "ShadowUserCleanup {Mode} tenant '{TenantId}': kept rtId={RtId} userName={UserName} reasons={Reasons}",
-                    mode, tenantId, decision.RtId, decision.UserName, string.Join(",", decision.SkipReasons));
+                    "ShadowUserCleanup {Mode} tenant '{TenantId}': kept userName={UserName} reasons={Reasons}",
+                    mode, tenantId, decision.UserName, string.Join(",", decision.SkipReasons));
             }
         }
 
@@ -238,8 +238,8 @@ internal static class TenantShadowUserCleanup
             if (!current.TryGetValue(candidate.RtId, out var user))
             {
                 logger.LogInformation(
-                    "ShadowUserCleanup Apply tenant '{TenantId}': rtId={RtId} no longer exists, nothing to delete",
-                    tenantId, candidate.RtId);
+                    "ShadowUserCleanup Apply tenant '{TenantId}': userName={UserName} no longer exists, nothing to delete",
+                    tenantId, candidate.UserName);
                 return false;
             }
 
@@ -248,8 +248,8 @@ internal static class TenantShadowUserCleanup
             if (recheck.Count != 1 || !recheck[0].IsCandidate)
             {
                 logger.LogWarning(
-                    "ShadowUserCleanup Apply tenant '{TenantId}': rtId={RtId} changed since the plan, kept ({Reasons})",
-                    tenantId, candidate.RtId, recheck.Count == 1 ? string.Join(",", recheck[0].SkipReasons) : "not xt_");
+                    "ShadowUserCleanup Apply tenant '{TenantId}': userName={UserName} changed since the plan, kept ({Reasons})",
+                    tenantId, candidate.UserName, recheck.Count == 1 ? string.Join(",", recheck[0].SkipReasons) : "not xt_");
                 return false;
             }
 
@@ -286,7 +286,7 @@ internal static class TenantShadowUserCleanup
                 {
                     logger.LogWarning(ex,
                         "ShadowUserCleanup Apply tenant '{TenantId}': deleting the empty mappings {MappingIds} of " +
-                        "rtId={RtId} failed; the user is kept", tenantId, string.Join(",", mappingIds), candidate.RtId);
+                        "userName={UserName} failed; the user is kept", tenantId, string.Join(",", mappingIds), candidate.UserName);
                     return false;
                 }
             }
@@ -296,17 +296,17 @@ internal static class TenantShadowUserCleanup
             if (!result.Succeeded)
             {
                 logger.LogWarning(
-                    "ShadowUserCleanup Apply tenant '{TenantId}': deleting rtId={RtId} failed: {Errors}",
-                    tenantId, candidate.RtId, string.Join(", ", result.Errors.Select(e => e.Code)));
+                    "ShadowUserCleanup Apply tenant '{TenantId}': deleting userName={UserName} failed: {Errors}",
+                    tenantId, candidate.UserName, string.Join(", ", result.Errors.Select(e => e.Code)));
                 return false;
             }
 
             deletedMappings.AddRange(mappingIds);
             var mappingText = mappingIds.Count == 0 ? "none" : string.Join(",", mappingIds);
             logger.LogInformation(
-                "ShadowUserCleanup Apply tenant '{TenantId}': deleted rtId={RtId} userName={UserName} created={CreatedAt:o} " +
+                "ShadowUserCleanup Apply tenant '{TenantId}': deleted userName={UserName} created={CreatedAt:o} " +
                 "emptyMappings={MappingIds} revokedTokens={RevokedTokens} revokedAuthorizations={RevokedAuthorizations}",
-                tenantId, candidate.RtId, candidate.UserName, candidate.CreatedAt, mappingText, revokedTokens,
+                tenantId, candidate.UserName, candidate.CreatedAt, mappingText, revokedTokens,
                 revokedAuthorizations);
 
             if (audit != null)
@@ -323,8 +323,8 @@ internal static class TenantShadowUserCleanup
                 {
                     // Auditing never undoes the delete; the log line above is the fallback record.
                     logger.LogWarning(ex,
-                        "ShadowUserCleanup Apply tenant '{TenantId}': audit event for rtId={RtId} could not be stored",
-                        tenantId, candidate.RtId);
+                        "ShadowUserCleanup Apply tenant '{TenantId}': audit event for userName={UserName} could not be stored",
+                        tenantId, candidate.UserName);
                 }
             }
 

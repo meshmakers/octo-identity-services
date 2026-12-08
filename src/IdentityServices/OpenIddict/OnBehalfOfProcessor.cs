@@ -239,8 +239,8 @@ public class OnBehalfOfProcessor(
         if (generationCheck.IsRefused)
         {
             logger.LogWarning(
-                "Delegation rejected: subject_token of user '{UserSubjectId}' (tenant '{TenantId}') failed the tenant generation check ({Outcome})",
-                userSubjectId, subjectTenantId, generationCheck.Outcome);
+                "Delegation rejected: subject_token of a user (tenant '{TenantId}') failed the tenant generation check ({Outcome})",
+                subjectTenantId, generationCheck.Outcome);
             await RaiseFailureAsync(actorClientId, userSubjectId, targetTenantId,
                 $"subject token tenant generation {generationCheck.Outcome}");
             return DelegationOutcome.Failed(generationCheck.Error!, generationCheck.ErrorDescription!);
@@ -253,8 +253,8 @@ public class OnBehalfOfProcessor(
             HasAgentScope(claims))
         {
             logger.LogWarning(
-                "Delegation rejected: the subject_token of '{UserSubjectId}' (tenant '{TenantId}') is an agent token",
-                userSubjectId, subjectTenantId);
+                "Delegation rejected: the subject_token of a user (tenant '{TenantId}') is an agent token",
+                subjectTenantId);
             await RaiseFailureAsync(actorClientId, userSubjectId, targetTenantId,
                 "subject token is an agent token (octo_run, octo_proposal or octo_agent)");
             return DelegationOutcome.Failed(Errors.InvalidGrant,
@@ -305,8 +305,8 @@ public class OnBehalfOfProcessor(
         if (!delegation.IsGranted)
         {
             logger.LogWarning(
-                "Delegation denied for service account '{ClientId}' acting for user '{UserSubjectId}' in tenant '{TenantId}': {Reason}",
-                serviceAccountClientId, userSubjectId, targetTenantId, delegation.DenialReason);
+                "Delegation denied for service account '{ClientId}' acting for a user in tenant '{TenantId}': {Reason}",
+                serviceAccountClientId, targetTenantId, delegation.DenialReason);
             await RaiseFailureAsync(actorClientId, userSubjectId, targetTenantId,
                 delegation.DenialReason.ToString());
 
@@ -320,9 +320,8 @@ public class OnBehalfOfProcessor(
         }
 
         logger.LogInformation(
-            "Delegation succeeded: service account '{ClientId}' (authenticated client '{ActorClientId}') acting for user '{UserSubjectId}' in tenant '{TenantId}' with {RoleCount} effective role(s)",
-            serviceAccountClientId, actorClientId, userSubjectId, targetTenantId,
-            delegation.EffectiveRoleNames.Count);
+            "Delegation succeeded: service account '{ClientId}' (authenticated client '{ActorClientId}') acting for a user in tenant '{TenantId}' with {RoleCount} effective role(s)",
+            serviceAccountClientId, actorClientId, targetTenantId, delegation.EffectiveRoleNames.Count);
 
         return DelegationOutcome.Succeeded(userSubjectId, targetTenantId, delegation.EffectiveRoleNames,
             serviceAccountClientId);

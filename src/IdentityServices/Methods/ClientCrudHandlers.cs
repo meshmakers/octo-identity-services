@@ -242,9 +242,10 @@ internal static class ClientCrudSupport
         if (decision == IdentityApiRoleDecision.AllowedByStagedWarn)
         {
             call.Services.GetRequiredService<ILogger<ClientChange>>().LogWarning(
-                "Identity client secret method without required role allowed by SecretManagementRoleEnforcement=Warn by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]. " +
+                "Identity client secret method without required role allowed by SecretManagementRoleEnforcement=Warn by client {ClientId}, required any of [{RequiredRoles}]. " +
                 "This would be denied with SecretManagementRoleEnforcement=Enforce",
-                call.Principal.SubjectId, call.Principal.ClientId, CommonConstants.SecretManagementRole);
+                RtLoggableCaller.ClientName(call.Principal.TokenClientId ?? call.Principal.ClientId),
+                CommonConstants.SecretManagementRole);
         }
 
         if (decision != IdentityApiRoleDecision.Denied)

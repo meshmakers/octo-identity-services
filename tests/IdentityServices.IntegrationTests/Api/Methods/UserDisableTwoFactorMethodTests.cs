@@ -127,7 +127,10 @@ public class UserDisableTwoFactorMethodTests : IntegrationTestBase
         audit.Details["callerSubject"].Should().Be(admin.RtId.ToString());
         NoAuthenticatorMaterialInAuditOrLogs(oldKey, oldCodes);
         _logs.Messages.Should().Contain(m => m.Contains("Second factor switched off by an administrator") &&
-                                             m.Contains(subject) && m.Contains(admin.UserName!));
+                                             m.Contains(admin.UserName!));
+        _logs.Messages.Where(m => m.Contains("Second factor switched off by an administrator")).Should()
+            .NotContain(m => m.Contains(subject) || m.Contains(admin.RtId.ToString()),
+                "a service log line never carries a user's rtId, which is the sub (AB#10636)");
     }
 
     [Fact]

@@ -221,17 +221,18 @@ public class UserSessionRevocationTests : IntegrationTestBase
         (await PostAsCliUserAsync(TenantApiUrl("users/revokeSessions?scope=shadowUsers&dryRun=false"), callerSubject,
             callerName, callerEmail, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var lines = capture.Lines(callerSubject);
+        var lines = capture.Lines(callerName);
         lines.Should().HaveCount(3, "single user, shadow dry run and shadow apply each write one audit line");
         lines.Should().ContainSingle(l => l.StartsWith("Sessions revoked:", StringComparison.Ordinal));
         lines.Should().ContainSingle(l => l.Contains("counted (dry run)", StringComparison.Ordinal));
         foreach (var line in lines)
         {
             line.Should().Contain($"acting user '{callerName}'")
-                .And.Contain($"subject '{callerSubject}'")
-                .And.Contain($"client '{TestAuthHandler.CliClientId}', tenant '{callerTenant}')")
+                .And.Contain($"(client '{TestAuthHandler.CliClientId}', tenant '{callerTenant}')")
                 .And.NotContain("(unknown)");
-            line.Should().NotContain(callerEmail, "only sub, user name, client id and tenant are recorded")
+            // No log line names a subject, neither the caller's nor the target's.
+            line.Should().NotContain(callerSubject).And.NotContain("subject");
+            line.Should().NotContain(callerEmail, "only user name, client id and tenant are recorded")
                 .And.NotContain("Bearer").And.NotContain("octo_api", "no scope values");
         }
     }

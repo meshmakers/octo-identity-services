@@ -140,7 +140,8 @@ the account-page change), admin `POST system/v1/users/ResetPassword` (through `U
 and the anonymous `POST {tenant}/api/auth/reset-password`. The helper (1) rotates the security stamp,
 (2) revokes every token and authorization of the user's subject (`RtId`) through the OpenIddict stores of
 the **current tenant** (other users and the same user in another tenant are untouched; the old refresh
-token answers `invalid_grant`), (3) writes one `Information` audit log line naming tenant, subject, acting
+token answers `invalid_grant`), (3) writes one `Information` audit log line naming tenant, user name (never the
+subject or a user id), acting
 user (`(anonymous reset token)` for the token reset; the admin REST reset passes `AuditActor.FromPrincipal(User).Actor`
 since that rule, i.e. the user name or `client <id>` for a client-credentials caller) and path - never a password, hash or token value.
 A failing revocation throws, so the endpoint never reports success while old refresh tokens still work;

@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using IdentityServerPersistence.Configuration.Options;
 using Meshmakers.Common.Shared;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -86,8 +87,8 @@ internal class ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBearerOptio
             {
                 var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
                     .CreateLogger<ConfigureJwtBearerOptions>();
-                logger.LogDebug("JWT Token validated successfully for subject: {Subject}",
-                    context.Principal?.FindFirst("sub")?.Value);
+                logger.LogDebug("JWT Token validated successfully for client '{ClientId}'",
+                    RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(context.Principal)));
                 return Task.CompletedTask;
             }
         };

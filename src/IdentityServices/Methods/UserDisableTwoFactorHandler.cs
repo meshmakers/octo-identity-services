@@ -51,15 +51,7 @@ internal sealed class UserDisableTwoFactorHandler(IServiceProvider services)
         return CkMethodOutcome.Ok();
     }
 
-    private static async Task<string?> ActingUserAsync(UserManager<RtUser> userManager, IdentityMethodCall call)
-    {
-        var principal = call.Principal;
-        if (principal.SubjectId == null)
-        {
-            return principal.ClientId == null ? principal.Subject : $"client {principal.ClientId}";
-        }
-
-        var caller = await userManager.FindByIdAsync(principal.SubjectId).ConfigureAwait(false);
-        return caller?.UserName ?? principal.SubjectId;
-    }
+    /// <summary>The acting user of the log line, by the rule of <see cref="UserResetPasswordHandler.ActingUserAsync" />.</summary>
+    private static Task<string> ActingUserAsync(UserManager<RtUser> userManager, IdentityMethodCall call) =>
+        UserResetPasswordHandler.ActingUserAsync(userManager, call.Principal);
 }

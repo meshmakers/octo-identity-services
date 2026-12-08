@@ -249,8 +249,10 @@ public class ScratchTenantCreatorGrantIntegrationTests : IClassFixture<IdentityS
         var creator = NewClientId("audited");
         await CreateFlaggedClientAsync(systemContext, creator, secretHash: "very-secret-hash-value");
         var events = Substitute.For<IEventRepository>();
-        var service = new ScratchTenantGrantService(NullLogger<ScratchTenantGrantService>.Instance, systemContext,
-            events);
+        var log = new Shared.TestUtilities.Fakes.CapturingLogger<ScratchTenantGrantService>();
+        var service = new ScratchTenantGrantService(log, systemContext, events);
+        // The revoker of a user token is its subject; the stored events keep it, the log names the client.
+        var revokerSubject = OctoObjectId.GenerateNewId().ToString();
 
         var childId = await CreateChildAsync(systemContext, new ScratchTenantMarker
         {
@@ -261,7 +263,7 @@ public class ScratchTenantCreatorGrantIntegrationTests : IClassFixture<IdentityS
         var mirror = await FindChildClientAsync(systemContext, childId, creator);
         var group = await FindTenantOwnersAsync(systemContext, childId);
         await RemoveMembershipAsync(systemContext, childId, group, mirror!);
-        await service.RecordRevocationAsync(childId, group.RtId, mirror!.RtId, "tenant-admin");
+        await service.RecordRevocationAsync(childId, group.RtId, mirror!.RtId, revokerSubject, "octo-cli");
 
         var messages = events.ReceivedCalls()
             .Where(c => c.GetMethodInfo().Name is nameof(IEventRepository.StoreInformationEvent)
@@ -269,7 +271,9 @@ public class ScratchTenantCreatorGrantIntegrationTests : IClassFixture<IdentityS
             .Select(c => c.GetArguments().OfType<string>().Last())
             .ToList();
         messages.Should().Contain(m => m.Contains("access granted") && m.Contains(creator));
-        messages.Should().Contain(m => m.Contains("access revoked") && m.Contains("tenant-admin"));
+        messages.Should().Contain(m => m.Contains("access revoked") && m.Contains(revokerSubject));
+        log.Messages.Should().Contain(m => m.Contains("access revoked") && m.Contains("client 'octo-cli'"));
+        log.AllText.Should().NotContain(revokerSubject);
         messages.Should().OnlyContain(m => !m.Contains("very-secret-hash-value"));
         await events.Received().StoreInformationEvent(childId, RtEventSourcesEnum.IdentityService,
             Arg.Is<string>(m => m.Contains("access granted")));

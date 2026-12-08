@@ -72,6 +72,46 @@ public class RoleChangeGuardAppRoleTests
                                                    e.Message.Contains(App));
     }
 
+    /// <summary>
+    ///     The info line of a user session's app-role grant names the caller's client, never its subject, and no
+    ///     target user's rtId.
+    /// </summary>
+    [Fact]
+    public async Task AppRoleGrant_ByAUserSession_IsLoggedWithoutSubjectOrTargetUserId()
+    {
+        var subject = OctoObjectId.GenerateNewId().ToString();
+        var targetUser = OctoObjectId.GenerateNewId().ToString();
+
+        var decision = await _sut.EvaluateGrantAsync(new RoleChangeCaller(subject, "octo-cli", [UserManagement]), [App],
+            TestContext.Current.CancellationToken, $"user {targetUser}");
+
+        decision.IsAllowed.Should().BeTrue();
+        _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information &&
+                                                   e.Message.Contains("app-role-grant") &&
+                                                   e.Message.Contains("client octo-cli") &&
+                                                   !e.Message.Contains(subject) &&
+                                                   !e.Message.Contains(targetUser));
+    }
+
+    /// <summary>
+    ///     A client-supplied role name with line breaks and quotes reaches the app-role-grant line only in the sanitized form
+    ///     of the engine's rule (<c>RtLoggableCaller.Roles</c>): it cannot start a new line or quote out of the field.
+    /// </summary>
+    [Fact]
+    public async Task AppRoleGrant_WithAHostileRoleName_IsLoggedSanitized()
+    {
+        const string hostile = "Evil\r\nFAKE \"x\"";
+        AddRole(hostile, builtIn: true, platform: false);
+
+        var decision = await _sut.EvaluateGrantAsync(Caller(UserManagement), [hostile],
+            TestContext.Current.CancellationToken, "client \"evil\"\nline");
+
+        decision.IsAllowed.Should().BeTrue();
+        var line = _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information).Subject.Message;
+        line.Should().Contain("Evil__FAKE__x_").And.Contain("client _evil__line")
+            .And.NotContain("\r").And.NotContain("\n").And.NotContain("\"");
+    }
+
     [Fact]
     public async Task Administrator_IsRefusedAPlatformRoleItDoesNotHold()
     {

@@ -75,7 +75,8 @@ public class VerifiedIdentifierResolver(
         if (user == null)
         {
             await session.CommitTransactionAsync();
-            throw new NotExistingException($"User '{binding.UserRtId}' does not exist.");
+            // No user id in the message: a user's RtId is its subject, and the message may be logged.
+            throw new NotExistingException("The user of the binding does not exist.");
         }
 
         var now = DateTime.UtcNow;
@@ -112,8 +113,8 @@ public class VerifiedIdentifierResolver(
             await session.CommitTransactionAsync();
 
             logger.LogInformation(
-                "Created verified identifier binding {Kind}/{BindingRtId} → user '{UserRtId}' (enrollmentTrust={Trust}) in tenant '{TenantId}'",
-                binding.IdentifierKind, entity.RtId, binding.UserRtId, binding.EnrollmentTrust,
+                "Created verified identifier binding {Kind}/{BindingRtId} (enrollmentTrust={Trust}) in tenant '{TenantId}'",
+                binding.IdentifierKind, entity.RtId, binding.EnrollmentTrust,
                 TenantRepository.TenantId);
             return entity.RtId;
         }
@@ -153,8 +154,8 @@ public class VerifiedIdentifierResolver(
         await session.CommitTransactionAsync();
 
         logger.LogInformation(
-            "Updated verified identifier binding {Kind}/{BindingRtId} → user '{UserRtId}' (enrollmentTrust={Trust}) in tenant '{TenantId}'",
-            binding.IdentifierKind, existing.RtId, binding.UserRtId, binding.EnrollmentTrust,
+            "Updated verified identifier binding {Kind}/{BindingRtId} (enrollmentTrust={Trust}) in tenant '{TenantId}'",
+            binding.IdentifierKind, existing.RtId, binding.EnrollmentTrust,
             TenantRepository.TenantId);
         return existing.RtId;
     }
