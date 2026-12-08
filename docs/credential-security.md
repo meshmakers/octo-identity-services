@@ -47,6 +47,12 @@ templates, non-list state, real `nlog.config` JSON record at Trace) and
 `Api/Protocol/TokenValuesNotInLogTests` (real token endpoint at Trace: the issued access token, its signature and
 the client secret are in no line; the 6013 line is present and masked).
 
+**Request headers (Security).** No log line carries any part of a credential header (`Authorization`,
+`Proxy-Authorization`, `Cookie`, `X-Api-Key`). The redaction above masks only complete tokens, so a prefix such as
+`Bearer eyJhbGci...` would pass it: the bearer handler of identity's own API (`ConfigureJwtBearerOptions.OnMessageReceived`)
+therefore logs only whether the header is present and its scheme name from a fixed list
+(`AuthorizationSchemeName`), never the value. Test: `Configuration/ConfigureJwtBearerOptionsLoggingTests`.
+
 ## REST secret delete removes by predicate (Security)
 
 `ApiSecretsController.DeleteSecretOfClient` / `DeleteSecretOfApiResource` (`DELETE {tenant}/v1/apiSecrets/client|apiResource/{id}/{base64(hash)}`)

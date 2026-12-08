@@ -32,7 +32,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `ExternalTenantUserMappingLookupTests`, `ShadowUserCleanupIntegrationTests`,
   `TenantAdministratorFileRoleGrantIntegrationTests`, `ScratchTenantCreatorGrantIntegrationTests`.
 
-- Fix (security, AB#10684): identity no longer writes the start of the incoming `Authorization` header into the log.
+- Fix (security): identity no longer writes the start of the incoming `Authorization` header into the log.
   The bearer handler of identity's own API (`ConfigureJwtBearerOptions`, `OnMessageReceived`) wrote its first 20
   characters at Debug, and a header of 20 characters or fewer (a short `Basic` credential) completely. It now writes one
   Debug line with only whether the header is present and its scheme name, taken from a fixed list (`Bearer`, `Basic`,
