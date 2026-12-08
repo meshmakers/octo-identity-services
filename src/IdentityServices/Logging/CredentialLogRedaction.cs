@@ -6,8 +6,8 @@ using Microsoft.Extensions.Options;
 namespace Meshmakers.Octo.Backend.IdentityServices.Logging;
 
 /// <summary>
-///     Keeps credentials that outdated clients still put into request URLs (AB#8008) and issued token values (AB#8324)
-///     out of every log line, at every level.
+///     Keeps credentials that outdated clients still put into request URLs (AB#8008), issued token values (AB#8324) and
+///     one-time password codes (AB#10683) out of every log line, at every level.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -66,13 +66,15 @@ public static partial class CredentialLogRedaction
 
     /// <summary>
     ///     Names of structured log values that always carry a token or a secret (AB#8324), compared case-insensitively.
-    ///     Their value is masked whatever its shape, so opaque reference tokens are covered too. Not <c>Code</c>: the
-    ///     dev OTP stub logs its one-time code on purpose (<c>LoggingOtpDeliveryChannel</c>).
+    ///     Their value is masked whatever its shape, so opaque reference tokens are covered too. AB#10683: the one-time
+    ///     password names (<c>Code</c>, <c>Otp</c>, <c>OtpCode</c>, <c>OneTimeCode</c>, <c>VerificationCode</c>) are
+    ///     masked as well, a second line of defence behind the OTP channels, which never log the code.
     /// </summary>
     public static readonly IReadOnlySet<string> TokenValueNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Token", "AccessToken", "RefreshToken", "IdToken", "IdentityToken", "ReferenceId", "AuthorizationCode",
-        "DeviceCode", "UserCode", "SubjectToken", "ActorToken", "ClientAssertion", "ClientSecret"
+        "DeviceCode", "UserCode", "SubjectToken", "ActorToken", "ClientAssertion", "ClientSecret",
+        "Code", "Otp", "OtpCode", "OneTimeCode", "VerificationCode"
     };
 
     /// <summary>Value names masked only in OpenIddict categories (there they carry token payloads).</summary>

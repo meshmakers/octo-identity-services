@@ -54,13 +54,27 @@ with no HTTP-scoped tenant), with this fallback chain:
    semantics (including the THROW when `ApiUrl` is set but `Number` empty). This is the
    **local-dev fallback** where no Studio activation exists; in cluster deployments the env vars
    are now fully optional.
-3. **Neither** → the `LoggingOtpDeliveryChannel` dev stub path (its loud warning, code in the
-   log), exactly the previous unconfigured behavior. The stub is no longer registered as an
-   `IOtpDeliveryChannel` itself — `SignalRestOtpDeliveryChannel` is always the Signal channel and
-   delegates to the injected stub.
+3. **Neither** → **fail closed** (AB#10683): the channel logs a Warning naming tenant and channel kind
+   and throws `OtpDeliveryUnavailableException`; `POST {tenantId}/api/manage/identifiers/phone/start`
+   answers `503` with the problem title "Phone verification is not available". No code is sent, and the
+   user is never told one was. Before AB#10683 a `LoggingOtpDeliveryChannel` stub wrote the code into the
+   service log at Warning on every cluster without a registered channel; it is removed.
+   - **Local development only:** set `SignalBridge:DevelopmentOtpOutboxPath`
+     (`OCTO_SIGNALBRIDGE__DEVELOPMENTOTPOUTBOXPATH`, default off) to a local directory. When the host runs in
+     the `Development` environment, `DevelopmentOtpOutbox` writes the code into a new file there
+     (`otp-<tenant>-<time>-<id>.txt`, destination masked) and logs only the file name. In every other
+     environment the setting is ignored and the send fails closed.
+
+**Invariant (AB#10683):** an OTP code never reaches a log line, a metric or a trace, in any environment and at
+any level. The channels' log lines and exception messages carry tenant and outcome only, never the code or the
+destination; a bridge error body is masked before it goes into an exception message. As a second line of
+defence `CredentialLogRedaction` masks the structured log values named `Code`, `Otp`, `OtpCode`, `OneTimeCode`
+and `VerificationCode` (case-insensitive) in every log line and scope.
 
 The chosen source is logged at Debug ("tenant SignalChannel" vs "SignalBridgeOptions fallback").
-Tests: `SignalRestOtpDeliveryChannelTests` (chain behavior at the channel) and
+Tests: `SignalRestOtpDeliveryChannelTests` (chain behavior at the channel, abuse cases A1-A4 of AB#10683),
+`SelfServiceIdentifierServiceTests` (A6, the phone start without a sender), `OtpCodeLogRedactionTests` and
+`MyIdentifiersApiControllerOtpDeliveryTests` in `tests/IdentityServices.UnitTests/` (A5, the 503), and
 `TenantSignalChannelResolverTests` (entity read: Registered-only, lowest-rtId tie-break,
 read-failure degradation, read-only) in
 `tests/IdentityServerPersistence.UnitTests/Services/SelfService/`.

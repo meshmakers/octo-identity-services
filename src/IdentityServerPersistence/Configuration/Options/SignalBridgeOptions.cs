@@ -33,8 +33,8 @@ namespace IdentityServerPersistence.Configuration.Options;
 ///         <c>OCTO_SIGNALBRIDGE__NUMBER=+4366012345678</c>,
 ///         <c>OCTO_SIGNALBRIDGE__TIMEOUTSECONDS=30</c>. When neither a registered tenant channel
 ///         exists nor <see cref="ApiUrl" /> is set, the Signal modality is <em>unconfigured</em> and
-///         the clearly-marked dev stub (<c>LoggingOtpDeliveryChannel</c>, with its loud warning)
-///         handles the delivery, so dev without a bridge keeps working.
+///         the phone OTP send fails closed (AB#10683). For local dev without a bridge, set
+///         <see cref="DevelopmentOtpOutboxPath" /> (honoured only in the Development environment).
 ///     </para>
 /// </remarks>
 public class SignalBridgeOptions
@@ -58,4 +58,13 @@ public class SignalBridgeOptions
 
     /// <summary>HTTP request timeout in seconds. Default 30.</summary>
     public int TimeoutSeconds { get; set; } = 30;
+
+    /// <summary>
+    ///     AB#10683 local-dev opt-in: a directory into which the phone OTP is written as a file when neither a
+    ///     Registered tenant <c>SignalChannel</c> nor <see cref="ApiUrl" /> exists (env
+    ///     <c>OCTO_SIGNALBRIDGE__DEVELOPMENTOTPOUTBOXPATH</c>). Default null = off. Honoured <b>only</b> when the host
+    ///     runs in the <c>Development</c> environment; everywhere else it is ignored and the send fails closed. The
+    ///     code never goes to a log line, also not with this option.
+    /// </summary>
+    public string? DevelopmentOtpOutboxPath { get; set; }
 }

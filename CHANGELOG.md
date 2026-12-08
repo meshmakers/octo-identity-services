@@ -31,6 +31,15 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `RoleChangeGuardSoleAdministratorTests`, `UserResetPasswordActingUserTests`, `PreferredChannelServiceTests`,
   `ExternalTenantUserMappingLookupTests`, `ShadowUserCleanupIntegrationTests`,
   `TenantAdministratorFileRoleGrantIntegrationTests`, `ScratchTenantCreatorGrantIntegrationTests`.
+- Fix (security, AB#10683): identity no longer writes phone OTP codes into the service log. When a tenant has no
+  Registered Signal channel and `SignalBridge:ApiUrl` is not set, the phone OTP send now fails closed
+  (`OtpDeliveryUnavailableException`, `phone/start` answers `503`) instead of logging the code at Warning through
+  the removed `LoggingOtpDeliveryChannel`. Local development can opt into `SignalBridge:DevelopmentOtpOutboxPath`
+  (Development environment only, default off), which writes the code into a local file, never into a log line.
+  The Signal channel's log lines and exception messages no longer carry the phone number, and
+  `CredentialLogRedaction` masks the values named `Code`, `Otp`, `OtpCode`, `OneTimeCode`, `VerificationCode`.
+  Docs: `docs/login-and-providers.md`.
+
 - Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
   The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity
   replica after the Bootstrap apply, it added `ClientProvisioning` and `AiBudgetAdmin`, and every `ProvisionCurrentUser`
