@@ -413,8 +413,8 @@ internal sealed class AdminProvisioningService(
             }
 
             logger.LogInformation(
-                "ProvisionCurrentUser: caller '{CallerUserName}' of tenant '{CallerTenantId}' is a cross-tenant shadow user; provisioning its home identity '{HomeUserName}' ({HomeUserId}) of tenant '{HomeTenantId}' into tenant '{TargetTenantId}'",
-                callerUserName, tenantId, home.Value.UserName, home.Value.UserId, home.Value.TenantId, targetTenantId);
+                "ProvisionCurrentUser: caller '{CallerUserName}' of tenant '{CallerTenantId}' is a cross-tenant shadow user; provisioning its home identity '{HomeUserName}' of tenant '{HomeTenantId}' into tenant '{TargetTenantId}'",
+                callerUserName, tenantId, home.Value.UserName, home.Value.TenantId, targetTenantId);
 
             tenantId = home.Value.TenantId;
             userId = home.Value.UserId;
@@ -760,8 +760,8 @@ internal sealed class AdminProvisioningService(
         await session.CommitTransactionAsync();
 
         logger.LogInformation(
-            "Repaired external tenant user mapping '{MappingRtId}' of user '{SourceUserId}' from tenant '{SourceTenantId}' in tenant '{TargetTenantId}' (rolesFilled={RolesFilled}, nameCorrected={NameCorrected})",
-            mapping.RtId, userId, tenantId, tenantRepository.TenantId, !grantsRole, nameNeedsCorrection);
+            "Repaired external tenant user mapping '{MappingRtId}' of a user from tenant '{SourceTenantId}' in tenant '{TargetTenantId}' (rolesFilled={RolesFilled}, nameCorrected={NameCorrected})",
+            mapping.RtId, tenantId, tenantRepository.TenantId, !grantsRole, nameNeedsCorrection);
 
         await AuditGrantAsync(CrossTenantGrantAuditEvents.GrantChanged, tenantRepository.TenantId, callerName, mapping,
             groupNames);

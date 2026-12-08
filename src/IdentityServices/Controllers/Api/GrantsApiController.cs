@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using System.Security.Claims;
 using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Backend.IdentityServices.OpenIddict.Interaction;
@@ -74,8 +75,7 @@ public class GrantsApiController(
 
         await interactionService.RevokeUserConsentAsync(GetSubjectId(), request.ClientId);
 
-        logger.LogInformation("Grants revoked by '{Subject}' for client '{ClientId}'",
-            GetSubjectId(), request.ClientId);
+        logger.LogInformation("Grants revoked for client '{ClientId}'", RtLoggableCaller.ClientName(request.ClientId));
 
         return new RevokeGrantResultDto { Success = true };
     }

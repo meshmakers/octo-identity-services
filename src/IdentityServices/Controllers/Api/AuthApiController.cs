@@ -12,6 +12,7 @@ using Meshmakers.Octo.Backend.IdentityServices.OpenIddict.Interaction;
 using Meshmakers.Octo.Backend.IdentityServices.Services;
 using Meshmakers.Octo.Backend.IdentityServices.TenantApi.v1.Controllers;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -100,18 +101,30 @@ public class AuthApiController(
     private void LogLoginSuccess(string? username, string? subjectId, string? displayName, string? clientId = null)
     {
         logger.LogInformation(
-            "User login succeeded: user '{Username}' (sub '{SubjectId}', display '{DisplayName}', client '{ClientId}')",
-            username, subjectId, displayName, clientId ?? "(none)");
+            "User login succeeded: user '{Username}' (display '{DisplayName}', client '{ClientId}')",
+            username, displayName, clientId ?? "(none)");
     }
 
-    /// <summary>Login failure audit — persisted to the runtime event log (event-sink parity).</summary>
-    private async Task LogLoginFailureAsync(string? username, string reason, string? clientId = null)
+    /// <summary>
+    ///     Login failure audit — persisted to the runtime event log (event-sink parity). <paramref name="username" />
+    ///     goes into the service log line and must never be a user id (a user's rtId is its <c>sub</c>);
+    ///     <paramref name="auditUsername" /> (default: <paramref name="username" />) goes into the audit record only.
+    /// </summary>
+    private async Task LogLoginFailureAsync(string? username, string reason, string? clientId = null,
+        string? auditUsername = null)
     {
         logger.LogWarning("User login failed: user '{Username}' ({Reason}, client '{ClientId}')",
             username, reason, clientId ?? "(none)");
         await auditService.StoreFailureAsync("User Login Failure",
-            $"Username: {username} - {reason}");
+            $"Username: {auditUsername ?? username} - {reason}");
     }
+
+    /// <summary>
+    ///     The name of a cross-tenant sign-in user for a service log line: its source tenant, never its user id (the
+    ///     challenge carries only the source user's rtId, which is its <c>sub</c>).
+    /// </summary>
+    internal static string CrossTenantUserLogName(string? sourceTenantId) =>
+        $"a cross-tenant user of tenant {RtLoggableCaller.Name(sourceTenantId)}";
 
     /// <summary>
     /// Get the login context for building the login UI
@@ -613,19 +626,18 @@ public class AuthApiController(
 
         if (userIdClaim == null || string.IsNullOrEmpty(provider))
         {
-            logger.LogWarning("External login missing required claims. Provider: {Provider}, UserIdClaim: {UserIdClaim}",
-                provider, userIdClaim?.Value);
+            logger.LogWarning("External login missing required claims. Provider: {Provider}, user id claim present: {HasUserIdClaim}",
+                provider, userIdClaim != null);
             return Redirect($"/{tenantId}/error?error=Invalid external login - missing required claims");
         }
 
-        logger.LogInformation("Processing external login callback for provider {Provider}, user {UserId}",
-            provider, userIdClaim.Value);
+        logger.LogInformation("Processing external login callback for provider {Provider}", provider);
 
-        // Log all claims for debugging
-        logger.LogDebug("External provider claims received:");
-        foreach (var claim in claims)
+        // Log the claim types for debugging - never their values (they carry the external user's id and
+        // personal data).
+        if (logger.IsEnabled(LogLevel.Debug))
         {
-            logger.LogDebug("  Claim: {Type} = {Value}", claim.Type, claim.Value);
+            logger.LogDebug("External provider claim types received: {ClaimTypes}", ExternalClaimTypesForLog(claims));
         }
 
         // 3. Find existing user by external login
@@ -640,8 +652,7 @@ public class AuthApiController(
             // 4b. Check AllowSelfRegistration
             if (rtIdentityProvider is { AllowSelfRegistration: false })
             {
-                logger.LogWarning("Self-registration denied for provider {Provider}, user {UserId}",
-                    provider, userIdClaim.Value);
+                logger.LogWarning("Self-registration denied for provider {Provider}", provider);
                 await HttpContext.SignOutAsync(OctoAuthSchemes.ExternalCookieScheme);
                 return Redirect($"/{tenantId}/error?error=Self-registration is not allowed for this provider");
             }
@@ -807,6 +818,15 @@ public class AuthApiController(
     }
 
     /// <summary>
+    ///     The external provider's claims for the Debug line: their distinct types only, never a value (the
+    ///     values carry the external user's id, e-mail and name).
+    /// </summary>
+    internal static string ExternalClaimTypesForLog(IEnumerable<Claim> claims)
+    {
+        return string.Join(", ", claims.Select(c => c.Type).Distinct(StringComparer.Ordinal));
+    }
+
+    /// <summary>
     /// Extracts email from claims, trying multiple claim types used by different providers
     /// </summary>
     private static string? GetEmailFromClaims(List<Claim> claims)
@@ -877,7 +897,7 @@ public class AuthApiController(
 
             await signInManager.SignOutAsync();
 
-            logger.LogInformation("User '{SubjectId}' logged out", subjectId);
+            logger.LogInformation("A user logged out");
 
             // Front-channel logout: notify clients that registered a FrontChannelLogoutUri.
             signOutIframeUrl = $"/connect/endsession/callback?sid={Uri.EscapeDataString(sessionId ?? string.Empty)}";
@@ -1497,8 +1517,8 @@ public class AuthApiController(
         if (crossTenantResult.SourceUserRequiresSecondFactor && !secondFactorVerified)
         {
             logger.LogWarning(
-                "Cross-tenant token refused: user '{UserId}' of tenant '{TenantId}' has two-factor authentication enabled, but the session carries no second-factor evidence",
-                userId, currentTenantId);
+                "Cross-tenant token refused: a user of tenant '{TenantId}' has two-factor authentication enabled, but the session carries no second-factor evidence",
+                currentTenantId);
             return Forbid();
         }
 
@@ -1594,8 +1614,8 @@ public class AuthApiController(
         if (crossTenantResult.SourceUserRequiresSecondFactor && !payload.SecondFactorVerified)
         {
             logger.LogWarning(
-                "Cross-tenant login refused: user '{UserId}' of tenant '{TenantId}' has two-factor authentication enabled, but the token carries no second-factor evidence",
-                payload.SourceUserId, payload.SourceTenantId);
+                "Cross-tenant login refused: a user of tenant '{TenantId}' has two-factor authentication enabled, but the token carries no second-factor evidence",
+                payload.SourceTenantId);
             return new LoginResultDto
             {
                 Success = false,
@@ -1796,12 +1816,14 @@ public class AuthApiController(
         switch (status)
         {
             case SecondFactorVerificationStatus.Invalid:
-                await LogLoginFailureAsync(challenge.SourceUserId, $"Invalid cross-tenant two-factor code ({kind})");
+                await LogLoginFailureAsync(CrossTenantUserLogName(challenge.SourceTenantId),
+                    $"Invalid cross-tenant two-factor code ({kind})", auditUsername: challenge.SourceUserId);
                 return new TwoFactorLoginResultDto { Success = false, ErrorMessage = invalidCodeMessage };
 
             case SecondFactorVerificationStatus.LockedOut:
                 DeleteCrossTenantTwoFactorChallenge();
-                await LogLoginFailureAsync(challenge.SourceUserId, "Account locked out (cross-tenant second factor)");
+                await LogLoginFailureAsync(CrossTenantUserLogName(challenge.SourceTenantId),
+                    "Account locked out (cross-tenant second factor)", auditUsername: challenge.SourceUserId);
                 return new TwoFactorLoginResultDto { Success = false, ErrorMessage = "Account is locked out" };
 
             case SecondFactorVerificationStatus.Unavailable:
@@ -1938,8 +1960,8 @@ public class AuthApiController(
              !string.Equals(request.SourceUserId, source.Value.UserId, StringComparison.Ordinal)))
         {
             logger.LogWarning(
-                "Tenant switch denied: caller '{CallerId}' in tenant '{TargetTenantId}' named source '{SourceUserId}' of tenant '{SourceTenantId}', which is not the caller's own identity",
-                currentUserId, targetTenantId, request.SourceUserId ?? "(none)", request.SourceTenantId);
+                "Tenant switch denied: caller '{CallerUserName}' in tenant '{TargetTenantId}' named a source identity of tenant '{SourceTenantId}' which is not the caller's own",
+                caller?.UserName ?? "(unknown)", targetTenantId, request.SourceTenantId);
             await auditService.StoreFailureAsync("Tenant Switch Failure",
                 $"Caller '{currentUserId}' (tenant '{targetTenantId}') named source user '{request.SourceUserId ?? "(none)"}' of tenant '{request.SourceTenantId}': not the caller's own identity");
             return new TenantSwitchResultDto

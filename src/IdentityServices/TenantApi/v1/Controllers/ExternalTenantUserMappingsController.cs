@@ -18,6 +18,7 @@ using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Meshmakers.Octo.Backend.Authentication;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit;
+using Meshmakers.Octo.Backend.IdentityServices.Services;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
 using Meshmakers.Octo.Services.Methods.Facades;
 using Meshmakers.Octo.Services.RestDeprecation;
@@ -39,10 +40,8 @@ public class ExternalTenantUserMappingsController(
     IMultiTenancyResolverService multiTenancyResolverService,
     IIdentityMethodFacade methodFacade) : ControllerBase
 {
-    /// <summary>User name (or client id) of the caller, for logs and audit events — never a token.</summary>
-    private string CallerName()
-        => User.Identity?.Name ?? User.FindFirst("preferred_username")?.Value ??
-           User.FindFirst("client_id")?.Value ?? User.FindFirst("sub")?.Value ?? "unknown";
+    /// <summary>User name (or client id) of the caller, for logs and audit events — never a token, never the subject.</summary>
+    private string CallerName() => CallerNameText.From(User);
 
     /// <summary>
     /// Returns all external tenant user mappings.

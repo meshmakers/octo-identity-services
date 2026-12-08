@@ -157,7 +157,7 @@ internal sealed class UserCreateUserHandler(
             return Failure(result);
         }
 
-        logger.LogInformation("User.CreateUser created user {UserRtId} in tenant {TenantId} ({Kind})", user.RtId,
+        logger.LogInformation("User.CreateUser created user {UserName} in tenant {TenantId} ({Kind})", user.UserName,
             context.TenantId, details[WithPasswordDetail] == "true" ? "initial password" : "invitation");
         return new UserCreateUserResult { Value = user.RtId.ToString() };
     }

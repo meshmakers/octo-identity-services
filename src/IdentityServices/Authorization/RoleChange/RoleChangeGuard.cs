@@ -358,8 +358,12 @@ internal sealed class RoleChangeGuard(
     }
 
     /// <summary>Persists the reduction when <paramref name="after" /> lacks holders of <paramref name="before" />.</summary>
+    /// <remarks>
+    ///     <paramref name="path" /> is persisted as it is; the WARN line carries <paramref name="logPath" /> (default
+    ///     <paramref name="path" />) through <see cref="RoleChangeLogText.Target" />, so it never names a user by its rtId.
+    /// </remarks>
     private async Task RecordReductionAsync(RoleChangeCaller caller, HashSet<string> before, HashSet<string> after,
-        string path)
+        string path, string? logPath = null)
     {
         var removed = before.Where(h => !after.Contains(h)).ToList();
         if (removed.Count == 0)
@@ -370,8 +374,8 @@ internal sealed class RoleChangeGuard(
         // Fail closed: when the record cannot be written, the exception propagates and the change is not applied.
         await soleAdministratorRecords.RecordReductionAsync(caller, removed, path).ConfigureAwait(false);
         logger.LogWarning(
-            "User administrator set reduced: caller {Caller}, removed holders [{Holders}], {Path}",
-            CallerText(caller), string.Join(",", removed), path);
+            "User administrator set reduced: caller {Caller}, {RemovedCount} holders removed, {Path}",
+            CallerText(caller), removed.Count, RoleChangeLogText.Target(logPath ?? path));
     }
 
     /// <summary>
@@ -448,7 +452,8 @@ internal sealed class RoleChangeGuard(
     {
         logger.LogWarning(
             "Role change allowed (sole-administrator self-grant): caller {Caller}, target {Target}, path {Path}, roles [{Roles}]",
-            CallerText(caller), target, path, string.Join(",", roleNames));
+            CallerText(caller), RoleChangeLogText.Target(target), RoleChangeLogText.Target(path),
+            RoleChangeLogText.Roles(roleNames));
         await soleAdministratorRecords.RecordSelfGrantAsync(caller, roleNames, path, groupOrMappingId)
             .ConfigureAwait(false);
     }
@@ -476,8 +481,8 @@ internal sealed class RoleChangeGuard(
         return roles;
     }
 
-    private static string CallerText(RoleChangeCaller caller) =>
-        caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
+    /// <summary>The caller for a log line: its client, never its subject.</summary>
+    private static string CallerText(RoleChangeCaller caller) => RoleChangeLogText.Caller(caller);
 
     public async Task<RoleChangeDecision> EvaluateGrantAsync(RoleChangeCaller caller,
         IEnumerable<string> addedRoleNames, CancellationToken cancellationToken = default, string? target = null)
@@ -656,7 +661,7 @@ internal sealed class RoleChangeGuard(
         {
             logger.LogInformation(
                 "Role change allowed (app-role-grant): caller {Caller}, target {Target}, app roles [{Roles}]",
-                CallerText(caller), target, string.Join(",", decision.AppRolesNotHeld));
+                CallerText(caller), RoleChangeLogText.Target(target), RoleChangeLogText.Roles(decision.AppRolesNotHeld));
         }
 
         return decision;
@@ -757,17 +762,18 @@ internal sealed class RoleChangeGuard(
             }
 
             // Every allowed change that shrinks the holder set is recorded before it is written, whatever path.
-            await RecordReductionAsync(caller, holdersBefore, holdersAfter, Describe(change)).ConfigureAwait(false);
+            await RecordReductionAsync(caller, holdersBefore, holdersAfter, Describe(change), DescribeForLog(change))
+                .ConfigureAwait(false);
         }
 
         if (soleAdministratorGrant)
         {
             await RecordSoleAdministratorGrantAsync(caller,
-                grantedRoles.Select(r => r.Name).OfType<string>().ToList(), PathOf(change), Describe(change),
+                grantedRoles.Select(r => r.Name).OfType<string>().ToList(), PathOf(change), DescribeForLog(change),
                 TargetIdOf(change)).ConfigureAwait(false);
         }
 
-        return LogAppRoleGrant(caller, allowed, Describe(change));
+        return LogAppRoleGrant(caller, allowed, DescribeForLog(change));
     }
 
     /// <summary>
@@ -840,6 +846,18 @@ internal sealed class RoleChangeGuard(
         RoleGraphChange.GroupDeleted deleted => $"group {deleted.GroupId} deleted",
         RoleGraphChange.MappingDeleted deleted => $"mapping {deleted.MappingId} deleted",
         _ => change.GetType().Name
+    };
+
+    /// <summary>
+    ///     The target of a graph change for a log line: as <see cref="Describe" />, but a user member is named
+    ///     <c>a user member</c>, never by its rtId (a user's rtId is its subject).
+    /// </summary>
+    internal static string DescribeForLog(RoleGraphChange change) => change switch
+    {
+        RoleGraphChange.MemberAdded { Kind: GroupMemberKind.User } add => $"group {add.GroupId}, a user member",
+        RoleGraphChange.MemberRemoved { Kind: GroupMemberKind.User } remove =>
+            $"group {remove.GroupId}, a user member removed",
+        _ => Describe(change)
     };
 
     public RoleChangeDecision EvaluateRoleDefinition(RtRole role, string? newName)

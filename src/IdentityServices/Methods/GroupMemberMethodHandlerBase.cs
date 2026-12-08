@@ -244,7 +244,8 @@ internal sealed class GroupRemoveMemberHandler(IServiceProvider services)
         {
             await call.Services.GetRequiredService<IScratchTenantGrantService>().RecordRevocationAsync(
                 call.Services.GetRequiredService<IMultiTenancyResolverService>().GetTenantId(), group.RtId,
-                clientRtId, call.Principal.Subject ?? call.Principal.ClientId ?? "method").ConfigureAwait(false);
+                clientRtId, call.Principal.Subject ?? call.Principal.ClientId ?? "method",
+                call.Principal.TokenClientId ?? call.Principal.ClientId).ConfigureAwait(false);
         }
 
         await groupStore.RemoveMemberClientAsync(group.RtId, member.RtId).ConfigureAwait(false);

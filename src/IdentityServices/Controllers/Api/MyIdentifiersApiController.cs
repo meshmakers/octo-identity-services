@@ -3,6 +3,7 @@ using IdentityServerPersistence.SystemStores;
 using Meshmakers.Octo.Backend.Authentication;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -76,7 +77,10 @@ public class MyIdentifiersApiController(
         return Ok(identifiers.Select(ToDto).ToList());
     }
 
-    /// <summary>Adds a phone number and sends a one-time code to it (nothing is enrolled yet).</summary>
+    /// <summary>
+    ///     Adds a phone number and sends a one-time code to it (nothing is enrolled yet). Answers 503 when the
+    ///     tenant has no phone delivery channel (AB#10683): the code is then neither sent nor logged.
+    /// </summary>
     [HttpPost("phone/start")]
     public async Task<ActionResult<StartPhoneEnrollmentResponseDto>> StartPhoneEnrollment(string tenantId,
         [FromBody] StartPhoneEnrollmentRequestDto request, CancellationToken cancellationToken)
@@ -87,8 +91,22 @@ public class MyIdentifiersApiController(
             return NotFound();
         }
 
-        var result = await selfServiceIdentifierService.StartPhoneEnrollmentAsync(tenantId, user,
-            request.PhoneNumber ?? string.Empty, cancellationToken);
+        StartPhoneEnrollmentResult result;
+        try
+        {
+            result = await selfServiceIdentifierService.StartPhoneEnrollmentAsync(tenantId, user,
+                request.PhoneNumber ?? string.Empty, cancellationToken);
+        }
+        catch (OtpDeliveryUnavailableException)
+        {
+            // AB#10683: no phone transport for the tenant — fail closed with a clear error instead of an
+            // unhandled 500. The channel already logged tenant and modality; no code was sent or logged.
+            return Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Phone verification is not available",
+                detail: "No Signal channel is configured for this tenant, so no verification code was sent. " +
+                        "Ask your administrator to register a Signal channel.");
+        }
 
         return Ok(new StartPhoneEnrollmentResponseDto
         {

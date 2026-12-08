@@ -186,10 +186,9 @@ internal static class TenantAdministratorFileRoleGrant
         }
 
         logger.LogInformation(
-            "{Role} granted to the human administrators of tenant '{TenantId}': {UserCount} users ({UserIds}); " +
+            "{Role} granted to the human administrators of tenant '{TenantId}': {UserCount} users; " +
             "recorded as done (rule v{Version})",
-            IdentityServiceConstants.FileManagementRole, tenantContext.TenantId, plan.UserIds.Count,
-            string.Join(", ", plan.UserIds), Version);
+            IdentityServiceConstants.FileManagementRole, tenantContext.TenantId, plan.UserIds.Count, Version);
 
         return new TenantAdministratorFileRoleGrantResult(
             TenantAdministratorFileRoleGrantStatus.Completed, plan.UserIds);

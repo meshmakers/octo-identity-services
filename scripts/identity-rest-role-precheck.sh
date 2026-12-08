@@ -51,13 +51,15 @@ Output (TSV on stdout, progress on stderr)
 
 Warn log
   --warn-log <file>        Parse a saved identity log (e.g. kubectl logs ... > file after a
-                           RoleEnforcement=Warn phase) for "would be denied with RoleEnforcement=Enforce
-                           (AB#5859)" lines (and Enforce-mode "denied" lines) and aggregate them by
-                           tenant/subject/client/method/path. The file is only read.
-                           AB#5861: also the API secret writes of callers without SecretManagement
+                           RoleEnforcement=Warn phase) for the "Identity API call ... allowed by
+                           RoleEnforcement=Warn" lines (and Enforce-mode "denied" lines) and aggregate
+                           them by tenant/client/method/path. The lines name the caller's client id
+                           only, never its subject, so the subject and user columns stay '-': the
+                           people come from the inventory (--context). The file is only read.
+                           Also the API secret writes of callers without SecretManagement
                            ("would be denied with SecretManagementRoleEnforcement=Enforce", event
-                           would-deny-secret) - every such subject needs SecretManagement before the
-                           switch goes to Enforce.
+                           would-deny-secret) - the users of every such client need SecretManagement
+                           before the switch goes to Enforce.
 
 Misc
   --dry-run                Only print the octo-cli commands that would run; run nothing.
@@ -371,17 +373,20 @@ check_tenant() {
 # Output columns: count tenant event subject user client method path required
 parse_warn_log() {
     local file="$1"
-    # 1) only lines of AB#5859; 2) drop message-template fields of structured (JSON) logs so the
-    #    rendered message is matched, not "{Method} {Path}"; 3) extract fields ('|' separated).
-    grep -E 'AB#(5859|5861)' "$file" \
+    # 1) only the role-enforcement lines, selected by their message text (the lines carry no work-item
+    #    marker any more); 2) drop message-template fields of structured (JSON) logs so the rendered message
+    #    is matched, not "{Method} {Path}"; 3) extract fields ('|' separated). The lines name the caller by
+    #    its client id only, never by its subject, so the subject column stays empty.
+    grep -E "Identity API call (denied|without required role)|Identity client secret method without required role|outside the caller's tenant subtree allowed" "$file" \
         | sed -E 's/"(MessageTemplate|messageTemplate|Template|template|@mt|@t)": *"[^"]*"//g' \
         | sed -nE \
-            -e 's/.*allowed by SecretManagementRoleEnforcement=Warn: ([^ ]+) ([^ ]+) in tenant ([^ ]*) by subject ([^ ]*) \/ client ([^ ,]*), required any of \[([^]]*)\].*/\3|would-deny-secret|\4|\5|\1|\2|\6/p' \
-            -e 's/.*secret method without required role allowed by SecretManagementRoleEnforcement=Warn in tenant ([^ ]*) by subject ([^ ]*) \/ client ([^ ,]*), required any of \[([^]]*)\].*/\1|would-deny-secret|\2|\3|METHOD|\/methods\/Client.AddSecret-or-RemoveSecret|\4/p' \
-            -e 's/.*allowed by RoleEnforcement=Warn: ([^ ]+) ([^ ]+) in tenant ([^ ]*) by subject ([^ ]*) \/ client ([^ ,]*), required any of \[([^]]*)\].*/\3|would-deny|\4|\5|\1|\2|\6/p' \
-            -e 's/.*Identity API call denied, required role missing: ([^ ]+) ([^ ]+) in tenant ([^ ]*) by subject ([^ ]*) \/ client ([^ ,]*), required any of \[([^]]*)\].*/\3|denied|\4|\5|\1|\2|\6/p' \
+            -e 's/.*allowed by SecretManagementRoleEnforcement=Warn: ([^ ]+) ([^ ]+) in tenant ([^ ]*) by client ([^ ,]*), required any of \[([^]]*)\].*/\3|would-deny-secret||\4|\1|\2|\5/p' \
+            -e 's/.*secret method without required role allowed by SecretManagementRoleEnforcement=Warn in tenant ([^ ]*) by client ([^ ,]*), required any of \[([^]]*)\].*/\1|would-deny-secret||\2|METHOD|\/methods\/Client.AddSecret-or-RemoveSecret|\3/p' \
+            -e 's/.*secret method without required role allowed by SecretManagementRoleEnforcement=Warn by client ([^ ,]*), required any of \[([^]]*)\].*/|would-deny-secret||\1|METHOD|\/methods\/Client.AddSecret-or-RemoveSecret|\2/p' \
+            -e 's/.*allowed by RoleEnforcement=Warn: ([^ ]+) ([^ ]+) in tenant ([^ ]*) by client ([^ ,]*), required any of \[([^]]*)\].*/\3|would-deny||\4|\1|\2|\5/p' \
+            -e 's/.*Identity API call denied, required role missing: ([^ ]+) ([^ ]+) in tenant ([^ ]*) by client ([^ ,]*), required any of \[([^]]*)\].*/\3|denied||\4|\1|\2|\5/p' \
             -e "s/.*outside the caller's tenant subtree allowed by RoleEnforcement=Warn: caller tenant ([^ ,]*), target tenant ([^ ,]*), ([^ ]+) ([^ .]+).*/\\2|would-deny-provisioning|caller-tenant:\\1||\\3|\\4|subtree/p" \
-            -e 's/.*token tenant ([^ ]+) does not match route tenant ([^ :]*): ([^ ]+) ([^ ]+) by subject ([^ ]*) \/ client ([^ ,]*) \(AB#5859\).*/\2|denied-tenant-mismatch|\5|\6|\3|\4|token-tenant:\1/p' \
+            -e 's/.*token tenant ([^ ]+) does not match route tenant ([^ :]*): ([^ ]+) ([^ ]+) by client ([^ ,]*).*/\2|denied-tenant-mismatch||\5|\3|\4|token-tenant:\1/p' \
         | grep -vE '\|\{' || true
 }
 

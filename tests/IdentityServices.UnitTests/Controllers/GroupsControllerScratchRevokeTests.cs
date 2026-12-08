@@ -108,7 +108,19 @@ public class GroupsControllerScratchRevokeTests
 
         await _sut.RemoveClientMember(_groupId, _clientId.ToString());
 
-        await _grantService.Received(1).RecordRevocationAsync(TenantId, _groupId, _clientId, "agent-client");
+        await _grantService.Received(1).RecordRevocationAsync(TenantId, _groupId, _clientId, "agent-client",
+            "agent-client");
+    }
+
+    [Fact]
+    public async Task RemoveClientMember_ByAUserTokenOfAClient_PassesTheClientIdForTheLogLine()
+    {
+        SignInAs(new Claim("sub", "tenant-admin"), new Claim("client_id", "octo-cli"));
+
+        await _sut.RemoveClientMember(_groupId, _clientId.ToString());
+
+        await _grantService.Received(1).RecordRevocationAsync(TenantId, _groupId, _clientId, "tenant-admin",
+            "octo-cli");
     }
 
     [Fact]

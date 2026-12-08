@@ -9,6 +9,40 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the
   `Identity.Method` event of a refused method call. The tenant is unchanged (request tenant, system event log without
   one). Real failures stay Error. Docs: `docs/role-guards.md`.
+- Fix (security): no identity log line names a subject (`sub`) any more - the user's id is no log field. The
+  lines of consent, grants, logout, device authorization, grant redemption, authorize, JWT validation, the identity API
+  role and tenant checks, the secret-management warn lines, delegation, agent exchange, confirm token, token exchange,
+  cross-tenant sign-in and second factor, mapping admission and repair, password change, second-factor switch-off and
+  session revocation name the event, the tenant and the client (through the engine's `RtLoggableCaller` where the
+  client comes from a token), never the subject; external login lines no longer name the external provider's user id.
+  `AuditActor` reads the client by the shared rule (`client_id` only, no `azp` fallback) and logs a missing client or
+  tenant as `none` (was `-`). `AuditActor.Actor` and the acting user of the credential-change lines fall back to `(unknown)` instead of the
+  subject. Forensic records of these events belong in an audit store, not in the log. A user's rtId is its subject, so
+  no log line names one either: the role-change lines (`RoleChangeLogText`) name the caller's client and `a user`, the
+  sole-administrator reduction line counts the removed holders, the administrator and file-role grant lines count users
+  (user edges without id), the shadow-user cleanup, preferred-channel, verified-identifier binding, user creation,
+  tenant switch and home-identity provisioning lines name users by name, the token exchange and duplicate-mapping lines
+  name the source tenant only, the scratch-tenant revoke line names the caller's client (the marker and the stored events
+  keep the revoker), the caller name of the cross-tenant grant permission and mapping endpoints falls back to the client,
+  never to `sub` (`CallerNameText`), the external-login Debug line lists claim types without values, and the exception
+  messages of a missing binding user, a missing user or user token of the user store and a failed security-stamp
+  rotation carry no user id. The role-change lines never carry a user member's rtId (a group membership change of a user
+  says `a user member`), and role names, targets and paths in them are sanitized with the engine's rule
+  (`RtLoggableCaller.Roles` / `IsLoggable`), so a role name with line breaks or quotes cannot forge a line. An
+  administrator's `User.ResetPassword` / `User.DisableTwoFactor` whose user cannot be resolved is logged as
+  `client <id>` (or `(unknown)`), no longer as an anonymous reset token. Audit records keep the subject. Tests:
+  `AuditActorTests`, `UserSessionRevocationTests`, `NoSubjectInLogTests`, `RoleChangeGuardAppRoleTests`,
+  `RoleChangeGuardSoleAdministratorTests`, `UserResetPasswordActingUserTests`, `PreferredChannelServiceTests`,
+  `ExternalTenantUserMappingLookupTests`, `ShadowUserCleanupIntegrationTests`,
+  `TenantAdministratorFileRoleGrantIntegrationTests`, `ScratchTenantCreatorGrantIntegrationTests`.
+- Fix (security, AB#10683): identity no longer writes phone OTP codes into the service log. When a tenant has no
+  Registered Signal channel and `SignalBridge:ApiUrl` is not set, the phone OTP send now fails closed
+  (`OtpDeliveryUnavailableException`, `phone/start` answers `503`) instead of logging the code at Warning through
+  the removed `LoggingOtpDeliveryChannel`. Local development can opt into `SignalBridge:DevelopmentOtpOutboxPath`
+  (Development environment only, default off), which writes the code into a local file, never into a log line.
+  The Signal channel's log lines and exception messages no longer carry the phone number, and
+  `CredentialLogRedaction` masks the values named `Code`, `Otp`, `OtpCode`, `OneTimeCode`, `VerificationCode`.
+  Docs: `docs/login-and-providers.md`.
 
 - Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
   The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity

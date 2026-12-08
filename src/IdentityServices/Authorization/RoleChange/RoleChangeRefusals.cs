@@ -23,10 +23,16 @@ internal sealed class RoleChangeRefusals(IIdentityAuditService auditService, ILo
         var callerText = caller.Subject != null ? $"subject {caller.Subject}" : $"client {caller.ClientId}";
         var message =
             $"Role change refused ({decision.Reason}): caller {callerText}, target {target}, roles [{string.Join(",", decision.RoleNames)}]{DetailText(decision)}, {http.Request.Method} {http.Request.Path.Value}";
-        logger.LogWarning("{Message}", message);
+        // The audit event keeps the subject; the log line names the caller's client and no user id.
+        logger.LogWarning("{Message}", LogMessage(http, caller, decision, target));
         await auditService.StoreRefusalAsync(RoleChangeProblems.AuditEventName, message).ConfigureAwait(false);
         return RoleChangeProblems.ToResult(decision);
     }
+
+    /// <summary>The WARN line of a refused role change: caller's client, target without a user id, sanitized role names.</summary>
+    internal static string LogMessage(HttpContext http, RoleChangeCaller caller, RoleChangeDecision decision,
+        string target) =>
+        $"Role change refused ({decision.Reason}): caller {RoleChangeLogText.Caller(caller)}, target {RoleChangeLogText.Target(target)}, roles [{RoleChangeLogText.Roles(decision.RoleNames)}]{DetailText(decision)}, {http.Request.Method} {RoleChangeLogText.Path(http.Request.Path.Value)}";
 
     /// <summary><c>, detail sole-admin-window</c> when the refusal carries a detail, else empty.</summary>
     internal static string DetailText(RoleChangeDecision decision) =>

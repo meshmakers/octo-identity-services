@@ -326,9 +326,10 @@ internal sealed class ClientRotateMirrorSecretHandler(IServiceProvider services)
         if (decision == IdentityApiRoleDecision.AllowedByStagedWarn)
         {
             Services.GetRequiredService<ILogger<ClientRotateMirrorSecretHandler>>().LogWarning(
-                "Identity client secret method without required role allowed by SecretManagementRoleEnforcement=Warn in tenant {TenantId} by subject {Subject} / client {ClientId}, required any of [{RequiredRoles}]. " +
+                "Identity client secret method without required role allowed by SecretManagementRoleEnforcement=Warn in tenant {TenantId} by client {ClientId}, required any of [{RequiredRoles}]. " +
                 "This would be denied with SecretManagementRoleEnforcement=Enforce",
-                tenantId, principal?.SubjectId, principal?.ClientId, CommonConstants.SecretManagementRole);
+                tenantId, RtLoggableCaller.ClientName(principal?.TokenClientId ?? principal?.ClientId),
+                CommonConstants.SecretManagementRole);
         }
 
         return decision == IdentityApiRoleDecision.Denied
