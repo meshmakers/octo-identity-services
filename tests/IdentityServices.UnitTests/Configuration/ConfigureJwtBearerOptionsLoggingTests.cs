@@ -26,13 +26,17 @@ public class ConfigureJwtBearerOptionsLoggingTests
     private const string FakeProxyCredential = "fake-proxy-credential-value";
     private const string FakeCookieValue = "fake-session-cookie-value";
     private const string FakeApiKey = "fake-api-key-value";
+    private const string FakeTokenSchemeCredential = "fake-token-scheme-credential-value";
+    private const string FakeFirstWordCredential = "fakeFirstWordCredential";
 
     public static TheoryData<string, string> AuthorizationHeaders => new()
     {
         { "Bearer " + FakeBearerCredential, FakeBearerCredential },
         { "Basic " + FakeBasicCredential, FakeBasicCredential },
         { "bearer " + FakeBearerCredential, FakeBearerCredential },
-        { FakeRawCredential, FakeRawCredential }
+        { FakeRawCredential, FakeRawCredential },
+        { "Token " + FakeTokenSchemeCredential, FakeTokenSchemeCredential },
+        { FakeFirstWordCredential + " rest", FakeFirstWordCredential }
     };
 
     [Theory]
@@ -70,6 +74,8 @@ public class ConfigureJwtBearerOptionsLoggingTests
     [InlineData("bearer " + FakeBearerCredential, "Bearer")]
     [InlineData("Basic " + FakeBasicCredential, "Basic")]
     [InlineData(FakeRawCredential, "unrecognized")]
+    [InlineData("Token " + FakeTokenSchemeCredential, "unrecognized")]
+    [InlineData(FakeFirstWordCredential + " rest", "unrecognized")]
     public async Task PresentHeader_LogsPresenceAndSchemeName(string headerValue, string expectedScheme)
     {
         var capturedLog = await RunMessageReceivedAsync(headers => headers.Authorization = headerValue);
