@@ -93,4 +93,51 @@ public class UserMappingTests
         user.SecurityStamp.Should().Be("stamp");
         user.UserLogins.Should().HaveCount(2);
     }
+
+    /// <summary>
+    ///     Abuse case: an admin changes a confirmed user's address to one that was never confirmed. The flag must not
+    ///     travel to the new address (a cross-tenant shadow user would take it over and join e-mail domain rule groups).
+    /// </summary>
+    [Theory]
+    [InlineData("jane@example.com", "attacker@victim.example")]
+    [InlineData("jane@example.com", null)]
+    [InlineData("jane@example.com", "")]
+    [InlineData(null, "jane@example.com")]
+    public void ApplyTo_ChangedAddress_ResetsEmailConfirmed(string? previous, string? requested)
+    {
+        var user = MappingSampleFactory.UserWithLogins();
+        user.Email = previous;
+        user.EmailConfirmed = true;
+
+        new UserDto { Name = user.UserName!, Email = requested }.ApplyTo(user);
+
+        user.Email.Should().Be(requested);
+        user.EmailConfirmed.Should().BeFalse("the new address was never confirmed");
+    }
+
+    [Theory]
+    [InlineData("jane@example.com", "jane@example.com")]
+    [InlineData("jane@example.com", "Jane@EXAMPLE.com")]
+    public void ApplyTo_SameAddress_AlsoCaseOnlyChange_KeepsEmailConfirmed(string previous, string requested)
+    {
+        var user = MappingSampleFactory.UserWithLogins();
+        user.Email = previous;
+        user.EmailConfirmed = true;
+
+        new UserDto { Name = user.UserName!, Email = requested }.ApplyTo(user);
+
+        user.Email.Should().Be(requested);
+        user.EmailConfirmed.Should().BeTrue("the normalized address did not change");
+    }
+
+    [Fact]
+    public void ApplyTo_ChangedAddress_OfAnUnconfirmedUser_StaysUnconfirmed()
+    {
+        var user = MappingSampleFactory.UserWithLogins();
+        user.EmailConfirmed = false;
+
+        new UserDto { Name = user.UserName!, Email = user.Email }.ApplyTo(user);
+
+        user.EmailConfirmed.Should().BeFalse("an unchanged address never confirms anything");
+    }
 }

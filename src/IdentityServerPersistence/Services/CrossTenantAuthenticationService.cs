@@ -321,9 +321,10 @@ public class CrossTenantAuthenticationService(
         var chain = await shadowUserChainResolver.GetSourceChainAsync(user.UserName);
         if (chain.Count == 0 || CrossTenantShadowUserName.IsShadowUserName(chain[^1].UserName))
         {
+            // Tenant and reason only, never a user name or an e-mail address (also in the home-user line below).
             logger.LogWarning(
-                "E-mail of '{UserName}' treated as unconfirmed: its shadow-user chain cannot be unwound to a home user",
-                user.UserName);
+                "E-mail of a shadow user treated as unconfirmed: its shadow-user chain cannot be unwound to a home user (last tenant reached: '{TenantId}')",
+                chain.Count == 0 ? "none" : chain[^1].TenantId);
             return false;
         }
 
@@ -332,8 +333,8 @@ public class CrossTenantAuthenticationService(
         if (failed || homeUser == null)
         {
             logger.LogWarning(
-                "E-mail of '{UserName}' treated as unconfirmed: its home user '{HomeUserName}' in tenant '{TenantId}' {Reason}",
-                user.UserName, homeUserName, homeTenantId, failed ? "could not be read" : "does not exist");
+                "E-mail of a shadow user treated as unconfirmed: its home user in tenant '{TenantId}' {Reason}",
+                homeTenantId, failed ? "could not be read" : "does not exist");
             return false;
         }
 
