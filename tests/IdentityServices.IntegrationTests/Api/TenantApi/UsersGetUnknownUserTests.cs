@@ -35,13 +35,19 @@ public class UsersGetUnknownUserTests : IntegrationTestBase
     }
 
     [Theory]
-    [InlineData("roles")]
-    [InlineData("directRoles")]
-    public async Task GetRoles_UnknownPlainName_ReturnsNotFound(string rolesPath)
+    [InlineData("roles", "nobody-ever")]
+    [InlineData("roles", "nobody-ever@example.com")]
+    [InlineData("roles", UnknownObjectId)]
+    [InlineData("directRoles", "nobody-ever")]
+    [InlineData("directRoles", "nobody-ever@example.com")]
+    [InlineData("directRoles", UnknownObjectId)]
+    public async Task GetRoles_UnknownUser_ReturnsNotFound(string rolesPath, string identifier)
     {
-        var unknownUserName = $"nobody-ever-{Guid.NewGuid():N}";
+        var uniqueIdentifier = identifier == UnknownObjectId ? identifier : $"{Guid.NewGuid():N}-{identifier}";
 
-        var response = await Client.GetAsync(TenantApiUrl($"users/{unknownUserName}/{rolesPath}"), TestContext.Current.CancellationToken);
+        var response = await Client.GetAsync(
+            TenantApiUrl($"users/{Uri.EscapeDataString(uniqueIdentifier)}/{rolesPath}"),
+            TestContext.Current.CancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
@@ -57,8 +63,14 @@ public class UsersGetUnknownUserTests : IntegrationTestBase
         mergeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var response = await Client.GetAsync(TenantApiUrl($"users/{sourceUserName}"), TestContext.Current.CancellationToken);
+        var rolesResponse = await Client.GetAsync(TenantApiUrl($"users/{sourceUserName}/roles"),
+            TestContext.Current.CancellationToken);
+        var directRolesResponse = await Client.GetAsync(TenantApiUrl($"users/{sourceUserName}/directRoles"),
+            TestContext.Current.CancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        rolesResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        directRolesResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]

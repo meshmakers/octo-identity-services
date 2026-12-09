@@ -353,7 +353,7 @@ are the Feature's `Tenant.ProvisionAdmin`.
 | `ProvisionAdminWithGroups` | `targetTenantId`, `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `groupIds` | `AdminProvisioningResult` | as `ProvisionAdmin` | `TenantManagement`, `UserManagement` / 60 s |
 | `ProvisionCurrentUser` | `targetTenantId` | `AdminProvisioningResult` with `outcome` = `created` / `repaired` / `already-provisioned` | `TENANT_NOT_FOUND`, `CALLER_NOT_A_USER`, `HOME_IDENTITY_UNRESOLVED`, `TENANT_INITIALIZING` | `TenantManagement`, `UserManagement` / 90 s, idempotent |
 | `RemoveAdminProvisioning` | `targetTenantId`, `mappingRtId` | - | `TENANT_NOT_FOUND`, `MAPPING_NOT_FOUND` | `TenantManagement`, `UserManagement` / 60 s |
-| `CreateMapping` | `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `roleIds`, `groupIds` | `AdminProvisioningResult` | `SOURCE_TENANT_NOT_PERMITTED`, `MAPPING_ALREADY_EXISTS`, `UNKNOWN_GROUP` | `UserManagement` / 60 s |
+| `CreateMapping` | `sourceTenantId`, `sourceUserId`, `sourceUserName`, optional `roleIds`, `groupIds` | `AdminProvisioningResult` | `SOURCE_TENANT_NOT_PERMITTED`, `MAPPING_ALREADY_EXISTS`, `UNKNOWN_GROUP`, `METHOD_VALIDATION_FAILED` (`roleIds`) | `UserManagement` / 60 s |
 
 - **Type data permission first.** After the tenant bind every handler checks the caller's `Write` permission on `ExternalTenantUserMapping`, as
   the gateway does for static methods (not visible = `METHOD_TARGET_NOT_FOUND`, read only = `METHOD_FORBIDDEN` / `data-permission`).
@@ -366,7 +366,9 @@ are the Feature's `Tenant.ProvisionAdmin`.
   The user name is the one stored in the caller's tenant (the method caller carries no profile claims). A target that is still initializing is retried
   with back-off (10 attempts), then `TENANT_INITIALIZING`.
 - **`CreateMapping`** writes into the tenant of the call with the cross-tenant checks of the REST create (`ISourceTenantGrantAdmission`, duplicates,
-  groups, `IRoleChangeGuard` with `RoleGraphChange.MappingRoles`); a guard refusal is `METHOD_FORBIDDEN` + `reason` (+ `roleNames`). It does not set
+  groups, `IRoleChangeGuard` with `RoleGraphChange.MappingRoles`); a guard refusal is `METHOD_FORBIDDEN` + `reason` (+ `roleNames`). A role id that
+  names no role of the tenant (a role name, a malformed or an unknown id) is `METHOD_VALIDATION_FAILED` on `roleIds` before the guard and nothing
+  is stored, as `ProvisionAdmin` does (`MappedRoleIdValidation`); `UpdateMapping` applies the same rule. It does not set
   `replacesGenericCreate` (a Major on the existing type, row M16; next major).
 - **Audit:** one `Identity.Method` event per call (`targetTenantId`, `sourceTenantId`, `mappingRtId`, `provisioningOutcome`, `reason`), plus the cross-tenant grant
   events (`Identity.CrossTenantGrantCreated/Changed/Removed`) as before, with the caller's stored user name (a service caller: its client id).
@@ -422,7 +424,7 @@ Handlers in `Methods/IdentityProviderCrudHandlers.cs`, `EmailDomainGroupRuleCrud
 | `IdentityProvider.DeleteIdentityProvider` | - | - | - | `TenantManagement`, `UserManagement` |
 | static `EmailDomainGroupRule.CreateEmailDomainGroupRule` / `UpdateEmailDomainGroupRule` | `emailDomainPattern`, `targetGroupRtId`, optional `description` (omitted clears it) | create: rtId | `EMAIL_DOMAIN_GROUP_RULE_ALREADY_EXISTS` (another rule has the pattern, ignoring case); a `targetGroupRtId` that names no group of the tenant is `METHOD_VALIDATION_FAILED` (`field` = `targetGroupRtId`, "not found", as for an unreadable group) | `TenantManagement`, `UserManagement` |
 | `EmailDomainGroupRule.DeleteEmailDomainGroupRule` | - | - | - | `TenantManagement`, `UserManagement` |
-| `ExternalTenantUserMapping.UpdateMapping` | optional `roleIds` (omitted clears them) | - | guard `role-not-held`, `self-grant`, ... | `UserManagement` |
+| `ExternalTenantUserMapping.UpdateMapping` | optional `roleIds` (omitted clears them) | - | `METHOD_VALIDATION_FAILED` (`roleIds`: an id that names no role), guard `role-not-held`, `self-grant`, ... | `UserManagement` |
 | `ExternalTenantUserMapping.DeleteMapping` | - | - | guard | `UserManagement` |
 | static `DataPermission.CreateDataPermission` | `permissionId`, optional `description` | rtId | `DATA_PERMISSION_ALREADY_EXISTS` | `UserManagement` |
 | `DataPermission.DeleteDataPermission` | - (deletes the policies too; needs `Write` on each, else `METHOD_FORBIDDEN` and nothing is deleted) | - | - | `UserManagement` |

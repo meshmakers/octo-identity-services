@@ -558,7 +558,8 @@ Update and delete of `externalTenantUserMappings` stay REST (generic CRUD story 
 - **The caller of `ProvisionCurrentUser`** is the validated principal: its subject and the tenant its token was issued for; a service caller or a token
   without a tenant is `CALLER_NOT_A_USER` (parameter `missing` = `subject` / `tenant`).
 - **`CreateMapping`** keeps the cross-tenant checks of the REST create: `SOURCE_TENANT_NOT_PERMITTED` (one answer for every refused source),
-  `MAPPING_ALREADY_EXISTS`, `UNKNOWN_GROUP` (parameter `unknownGroupIds`), the role change guard (`METHOD_FORBIDDEN` + `reason`). It does **not** set
+  `MAPPING_ALREADY_EXISTS`, `UNKNOWN_GROUP` (parameter `unknownGroupIds`), a role id that names no role of the tenant (`METHOD_VALIDATION_FAILED`
+  on `roleIds`, REST 400, also on `UpdateMapping` / `PUT`), the role change guard (`METHOD_FORBIDDEN` + `reason`). It does **not** set
   `replacesGenericCreate`: on the existing type `ExternalTenantUserMapping` the flag is a Major (row M16 of the CK SemVer rules). Since System.Identity
   3.6.0 the generic create is refused anyway: the type carries `writeAccess` (only system sessions write it, engine message 144 for every caller-scoped
   write; `docs/ck-model.md`), so the cross-tenant checks cannot be bypassed through GraphQL or a caller `ImportRt`.

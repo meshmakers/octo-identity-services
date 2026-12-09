@@ -403,7 +403,8 @@ internal sealed class ExternalTenantUserMappingRemoveAdminProvisioningHandler(IS
 ///         The cross-tenant checks of the REST create, before any write: the source tenant is a registry ancestor of this
 ///         tenant or permits it, and the user exists there (<c>SOURCE_TENANT_NOT_PERMITTED</c>, one answer for every
 ///         refused source); no mapping exists for the source user (<c>MAPPING_ALREADY_EXISTS</c>); every group id names a
-///         group of this tenant (<c>UNKNOWN_GROUP</c>); the role change guard admits the roles the mapping gains
+///         group of this tenant (<c>UNKNOWN_GROUP</c>); every role id names a role of this tenant (<c>METHOD_VALIDATION_FAILED</c>
+///         on <c>roleIds</c>, <see cref="MappedRoleIdValidation" />); the role change guard admits the roles the mapping gains
 ///         (<c>METHOD_FORBIDDEN</c> with the guard's <c>reason</c>); the caller may add a member to every group the mapped
 ///         person's first login joins (<see cref="AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync" />). The stored user name is the one of the source
 ///         tenant's user record.
@@ -472,6 +473,12 @@ internal sealed class ExternalTenantUserMappingCreateMappingHandler(IServiceProv
         }
 
         var roleIds = parameters.RoleIds?.ToList();
+        if (await MappedRoleIdValidation.RefuseRoleIdsThatNameNoRoleAsync(Services, roleIds).ConfigureAwait(false) is
+            { } roleIdsThatNameNoRole)
+        {
+            return roleIdsThatNameNoRole;
+        }
+
         var decision = await Services.GetRequiredService<IRoleChangeGuard>().EvaluateAsync(call.Caller,
             new RoleGraphChange.MappingRoles(null, source.SourceTenantId, source.SourceUserName, roleIds ?? [],
                 groups.Select(g => g.RtId.ToString()).ToList()), cancellationToken).ConfigureAwait(false);
