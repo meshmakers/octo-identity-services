@@ -331,8 +331,72 @@ public class CrossTenantUserProvisioningServiceTests
         result.FirstName.Should().Be("Gerald");
         result.LastName.Should().Be("Lochner");
         result.Email.Should().Be("admin@test.com");
-        result.EmailConfirmed.Should().BeTrue();
         await _userManager.Received(1).CreateAsync(Arg.Any<RtUser>());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FindOrCreate_NewShadowUser_TakesTheHomeUsersEmailConfirmation(bool homeEmailConfirmed)
+    {
+        // AB#10450: the shadow user's e-mail counts as confirmed only when the home user's does (it was always true).
+        var crossTenantResult = CreateCrossTenantResult(email: "victim@example.com", emailConfirmed: homeEmailConfirmed);
+        _userManager.FindByNameAsync("xt_octosystem_admin@test.com").Returns((RtUser?)null);
+        _userManager.CreateAsync(Arg.Any<RtUser>()).Returns(IdentityResult.Success);
+        _mappingStore.FindBySourceUserAsync("octosystem", "source-user-id").Returns((RtExternalTenantUserMapping?)null);
+        SetupTenantRepository();
+
+        var result = await _sut.FindOrCreateCrossTenantUserAsync(crossTenantResult, "meshtest");
+
+        result!.EmailConfirmed.Should().Be(homeEmailConfirmed);
+        await _userManager.Received(1).CreateAsync(Arg.Is<RtUser>(u => u.EmailConfirmed == homeEmailConfirmed));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task FindOrCreate_ExistingShadowUser_SyncsTheEmailConfirmation(bool stored, bool home)
+    {
+        // AB#10450: synced on every login like the address - a shadow user created with true before the fix loses it.
+        var crossTenantResult = CreateCrossTenantResult(email: "admin@test.com", emailConfirmed: home);
+        var existingUser = new RtUser
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            UserName = "xt_octosystem_admin@test.com",
+            FirstName = "Admin",
+            LastName = "User",
+            Email = "admin@test.com",
+            EmailConfirmed = stored
+        };
+        _userManager.FindByNameAsync("xt_octosystem_admin@test.com").Returns(existingUser);
+        _userManager.UpdateAsync(Arg.Any<RtUser>()).Returns(IdentityResult.Success);
+        _mappingStore.FindBySourceUserAsync("octosystem", "source-user-id").Returns((RtExternalTenantUserMapping?)null);
+
+        var result = await _sut.FindOrCreateCrossTenantUserAsync(crossTenantResult, "meshtest");
+
+        result!.EmailConfirmed.Should().Be(home);
+        await _userManager.Received(1).UpdateAsync(existingUser);
+    }
+
+    [Fact]
+    public async Task FindOrCreate_ExistingShadowUser_UnchangedConfirmation_IsNotWritten()
+    {
+        var crossTenantResult = CreateCrossTenantResult(email: "admin@test.com", emailConfirmed: true);
+        var existingUser = new RtUser
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            UserName = "xt_octosystem_admin@test.com",
+            FirstName = "Admin",
+            LastName = "User",
+            Email = "admin@test.com",
+            EmailConfirmed = true
+        };
+        _userManager.FindByNameAsync("xt_octosystem_admin@test.com").Returns(existingUser);
+        _mappingStore.FindBySourceUserAsync("octosystem", "source-user-id").Returns((RtExternalTenantUserMapping?)null);
+
+        await _sut.FindOrCreateCrossTenantUserAsync(crossTenantResult, "meshtest");
+
+        await _userManager.DidNotReceive().UpdateAsync(Arg.Any<RtUser>());
     }
 
     [Fact]
@@ -497,7 +561,8 @@ public class CrossTenantUserProvisioningServiceTests
         string sourceUserName = "admin@test.com",
         string? firstName = "Admin",
         string? lastName = "User",
-        string? email = "admin@test.com")
+        string? email = "admin@test.com",
+        bool emailConfirmed = false)
     {
         return new CrossTenantAuthResult
         {
@@ -506,7 +571,8 @@ public class CrossTenantUserProvisioningServiceTests
             SourceUserName = sourceUserName,
             FirstName = firstName,
             LastName = lastName,
-            Email = email
+            Email = email,
+            EmailConfirmed = emailConfirmed
         };
     }
 

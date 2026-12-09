@@ -102,8 +102,19 @@ Additionally, **`EmailDomainGroupRule`** entities map email domain patterns to g
   - Facebook and Microsoft personal accounts send no verification: their users join no rule target.
   - LDAP / Active Directory: verified by configuration, the directory is managed by the administrators who configured
     the provider.
-  - Cross-tenant (Octo tenant provider) shadow users keep the e-mail of their home tenant as confirmed (the mapping
-    writes are judged instead).
+  - Cross-tenant (Octo tenant provider) shadow users: confirmed only when the home-tenant user's e-mail is confirmed
+    (AB#10450). `CrossTenantAuthenticationService` carries the home user's `EmailConfirmed` in
+    `CrossTenantAuthResult.EmailConfirmed`; for a source that is itself a shadow user (`xt_...`) the home user at the end
+    of its chain decides, only for the same address, and a chain that cannot be unwound or read gives `false`.
+    `CrossTenantUserProvisioningService` stores it on a new shadow user and syncs it on every later login like the
+    address (a shadow user created with `true` before AB#10450 loses it on its next login). A self-registering Octo
+    tenant provider therefore applies its e-mail domain rules only to a confirmed home e-mail; explicit mappings are
+    judged as their own grant (AB#10233). Rules are a first-login decision: a home e-mail confirmed later adds no rule
+    group to an existing shadow user.
+  - Local users (created by `POST /users` or `User.CreateUser`) are never confirmed today: the confirmation mail carries a
+    token, but no endpoint redeems it and no identity API sets `EmailConfirmed` (the CK attribute is `MethodOnly`). Only
+    an external or LDAP login with a verified address stores `true`, so only such home users (and their shadow users)
+    join rule targets.
 
   `EmailConfirmed` is stored from the same verdict (before, an e-mail was confirmed whenever the provider sent one). The
   provider's default group is not an e-mail decision and applies regardless. Existing memberships stay. Limit: a provider

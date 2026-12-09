@@ -34,6 +34,13 @@ The service supports hierarchical cross-tenant authentication where parent-tenan
 
 **Cross-tenant roles**: the effective roles of a cross-tenant (shadow) user are computed at token time and are never copied onto the shadow user. Every token issuance, refresh redemption and role check reads them through `OctoUserStore.GetRolesAsync` → `IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync`, so a changed or removed mapping takes effect with the next token. Do not add a login-time role copy: copied roles would stay after the mapping changes. Details: `docs/authentication.md` § Cross-Tenant Shadow User Roles and Identity.
 
+**Shadow user e-mail confirmation (AB#10450):** a shadow user's `EmailConfirmed` follows the home user's (carried in
+`CrossTenantAuthResult.EmailConfirmed`; for an `xt_` source the home user at the end of the chain decides, same address
+only, fail closed), stored on creation and synced on every login like the address. Never create a shadow user with a
+hard-coded `EmailConfirmed = true`: the e-mail domain group rules of the first login (`LoginGroupAssignmentService`) trust
+that flag. Details: `docs/authentication.md` (after the locked-out source users), `docs/login-and-providers.md`; tests
+`CrossTenantShadowUserEmailConfirmationTests`.
+
 **Second factor across tenant boundaries:** every cross-tenant entry point (password login
 fallback, cross-tenant-token/-login, tenant-switch, token exchange; the device approval no longer crosses tenants) refuses a source user
 with 2FA (own or anywhere in its `xt_` chain: `CrossTenantAuthResult.SourceUserRequiresSecondFactor`) unless the proof

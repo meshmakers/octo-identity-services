@@ -523,6 +523,149 @@ public class CrossTenantAuthenticationServiceTests
         result!.SourceUserRequiresSecondFactor.Should().BeTrue();
     }
 
+    #region AB#10450 - the home user's e-mail confirmation crosses the boundary
+
+    // Invariant: a shadow user's e-mail counts as confirmed only when the home-tenant user's e-mail is confirmed.
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Authenticate_CarriesTheHomeUsersEmailConfirmation(bool emailConfirmed)
+    {
+        _identityProviderStore.GetAllAsync()
+            .Returns(new RtIdentityProvider[] { CreateTenantProvider("parent-tenant", isEnabled: true) });
+        var user = CreateUser("testuser");
+        user.Email = "testuser@example.com";
+        user.EmailConfirmed = emailConfirmed;
+        SetupTenantWithUser("parent-tenant", user);
+        _passwordHasher.VerifyHashedPassword(user, Arg.Any<string>(), "correctpass")
+            .Returns(PasswordVerificationResult.Success);
+
+        var result = await _sut.AuthenticateAsync("child-tenant", "testuser", "correctpass");
+
+        result!.EmailConfirmed.Should().Be(emailConfirmed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ValidateCrossTenantAccess_CarriesTheSourceUsersEmailConfirmation(bool emailConfirmed)
+    {
+        SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
+        var user = CreateUser("testuser");
+        user.Email = "testuser@example.com";
+        user.EmailConfirmed = emailConfirmed;
+        SetupTenantWithUser("source-tenant", user);
+
+        var result = await _sut.ValidateCrossTenantAccessAsync("target-tenant", "source-tenant", user.RtId.ToString());
+
+        result!.EmailConfirmed.Should().Be(emailConfirmed);
+    }
+
+    [Fact]
+    public async Task ValidateCrossTenantAccess_StaleConfirmedShadowUserOfAnUnconfirmedHomeUser_IsUnconfirmed()
+    {
+        // Abuse case: a parent shadow user created before AB#10450 still carries EmailConfirmed = true; the home user's
+        // e-mail was never confirmed. The next hop must not inherit the stale flag.
+        SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
+        var shadow = CreateUser("xt_home-tenant_alice");
+        shadow.Email = "victim@example.com";
+        shadow.EmailConfirmed = true;
+        SetupTenantWithUser("source-tenant", shadow);
+        var home = CreateUser("alice");
+        home.Email = "victim@example.com";
+        home.EmailConfirmed = false;
+        SetupTenantWithUser("home-tenant", home);
+
+        var result = await _sut.ValidateCrossTenantAccessAsync("target-tenant", "source-tenant", shadow.RtId.ToString());
+
+        result!.EmailConfirmed.Should().BeFalse("the home user's e-mail decides, not the shadow user's flag");
+    }
+
+    [Fact]
+    public async Task ValidateCrossTenantAccess_ShadowUserOfAConfirmedHomeUser_IsConfirmed()
+    {
+        SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
+        var shadow = CreateUser("xt_home-tenant_alice");
+        shadow.Email = "alice@example.com";
+        SetupTenantWithUser("source-tenant", shadow);
+        var home = CreateUser("alice");
+        home.Email = "ALICE@example.com";
+        home.EmailConfirmed = true;
+        SetupTenantWithUser("home-tenant", home);
+
+        var result = await _sut.ValidateCrossTenantAccessAsync("target-tenant", "source-tenant", shadow.RtId.ToString());
+
+        result!.EmailConfirmed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ValidateCrossTenantAccess_ShadowUserWithAnotherAddressThanItsHomeUser_IsUnconfirmed()
+    {
+        // The home user confirmed a different address than the one the shadow user still carries.
+        SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
+        var shadow = CreateUser("xt_home-tenant_alice");
+        shadow.Email = "victim@example.com";
+        shadow.EmailConfirmed = true;
+        SetupTenantWithUser("source-tenant", shadow);
+        var home = CreateUser("alice");
+        home.Email = "alice@other.example";
+        home.EmailConfirmed = true;
+        SetupTenantWithUser("home-tenant", home);
+
+        var result = await _sut.ValidateCrossTenantAccessAsync("target-tenant", "source-tenant", shadow.RtId.ToString());
+
+        result!.EmailConfirmed.Should().BeFalse("only the address the home user confirmed counts");
+    }
+
+    [Fact]
+    public async Task ValidateCrossTenantAccess_ShadowUserWhoseHomeUserIsUnknown_IsUnconfirmed()
+    {
+        SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
+        var noHome = CreateUser("xt_home-tenant_ghost");
+        noHome.Email = "ghost@example.com";
+        noHome.EmailConfirmed = true;
+        SetupTenantWithUser("source-tenant", noHome);
+        SetupTenantWithNoUser("home-tenant");
+
+        var result = await _sut.ValidateCrossTenantAccessAsync("target-tenant", "source-tenant", noHome.RtId.ToString());
+
+        result!.EmailConfirmed.Should().BeFalse("a home user that does not exist confirms nothing (fail closed)");
+    }
+
+    [Fact]
+    public async Task ValidateCrossTenantAccess_ShadowUserWhoseChainCannotBeUnwound_IsUnconfirmed()
+    {
+        SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
+        var shadow = CreateUser("xt_deleted-tenant_alice");
+        shadow.Email = "alice@example.com";
+        shadow.EmailConfirmed = true;
+        SetupTenantWithUser("source-tenant", shadow);
+
+        var result = await _sut.ValidateCrossTenantAccessAsync("target-tenant", "source-tenant", shadow.RtId.ToString());
+
+        result!.EmailConfirmed.Should().BeFalse("an identity that cannot be unwound fails closed");
+    }
+
+    [Fact]
+    public async Task ValidateCrossTenantAccess_ShadowUserWhoseHomeTenantCannotBeRead_IsUnconfirmed()
+    {
+        SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
+        var shadow = CreateUser("xt_home-tenant_alice");
+        shadow.Email = "alice@example.com";
+        shadow.EmailConfirmed = true;
+        SetupTenantWithUser("source-tenant", shadow);
+        var homeRepo = Substitute.For<ITenantRepository>();
+        homeRepo.GetSessionAsync().Returns<IOctoSession>(_ => throw new InvalidOperationException("database down"));
+        RegisterTenant("home-tenant", homeRepo);
+
+        var result = await _sut.ValidateCrossTenantAccessAsync("target-tenant", "source-tenant", shadow.RtId.ToString());
+
+        result!.EmailConfirmed.Should().BeFalse();
+    }
+
+    #endregion
+
     [Fact]
     public async Task Authenticate_SourceUserWithTwoFactor_ReportsTheRequirement()
     {

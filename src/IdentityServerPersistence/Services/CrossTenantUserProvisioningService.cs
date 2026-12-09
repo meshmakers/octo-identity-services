@@ -184,6 +184,14 @@ public class CrossTenantUserProvisioningService(
                 needsUpdate = true;
             }
 
+            // AB#10450: the confirmation follows the home user's, like the address — also downwards, so a shadow user
+            // created with EmailConfirmed = true before the fix loses it on its next login.
+            if (existingUser.EmailConfirmed != crossTenantResult.EmailConfirmed)
+            {
+                existingUser.EmailConfirmed = crossTenantResult.EmailConfirmed;
+                needsUpdate = true;
+            }
+
             if (needsUpdate)
             {
                 var updateResult = await userManager.UpdateAsync(existingUser);
@@ -209,7 +217,9 @@ public class CrossTenantUserProvisioningService(
             NormalizedUserName = crossTenantUserName.ToUpperInvariant(),
             Email = crossTenantResult.Email,
             NormalizedEmail = crossTenantResult.Email?.ToUpperInvariant(),
-            EmailConfirmed = true,
+            // AB#10450: confirmed only when the home user's e-mail is; e-mail domain group rules of the first login
+            // (LoginGroupAssignmentService) apply only then.
+            EmailConfirmed = crossTenantResult.EmailConfirmed,
             FirstName = crossTenantResult.FirstName ?? string.Empty,
             LastName = crossTenantResult.LastName ?? string.Empty,
             SecurityStamp = Guid.NewGuid().ToString()

@@ -110,6 +110,7 @@ public class CrossTenantAuthenticationService(
             FirstName = user.FirstName,
             LastName = user.LastName,
             Email = user.Email,
+            EmailConfirmed = await IsHomeEmailConfirmedAsync(user),
             SourceUserRequiresSecondFactor = await RequiresSecondFactorAsync(user)
         };
     }
@@ -209,6 +210,7 @@ public class CrossTenantAuthenticationService(
                     FirstName = user.FirstName,
                     LastName = user.LastName,
                     Email = user.Email,
+                    EmailConfirmed = await IsHomeEmailConfirmedAsync(user),
                     SourceUserRequiresSecondFactor = requiresSecondFactor
                 };
             }
@@ -307,6 +309,44 @@ public class CrossTenantAuthenticationService(
     ///     chain the resolver cannot unwind to a local user (deleted tenant, ambiguous tenant prefix): the identity whose
     ///     second factor would decide is unknown, so the safe answer is "required". Before, such tiers added nothing.
     /// </remarks>
+    /// <summary>
+    ///     AB#10450: whether the e-mail of <paramref name="user" /> counts as confirmed across a tenant boundary. A home
+    ///     user decides by its own <c>EmailConfirmed</c>. For a shadow user (<c>xt_…</c>, e.g. the parent's shadow user
+    ///     of a tenant switch) the home user at the end of its name chain decides, and only for the same address: a shadow
+    ///     user's own flag may be stale (created before AB#10450 with <c>true</c>, or synced from an older address).
+    ///     Fails closed: a chain that cannot be unwound, a home user that cannot be read or no longer exists gives
+    ///     <c>false</c> — that only withholds e-mail domain group rules and the e-mail second factor, never the login.
+    /// </summary>
+    private async Task<bool> IsHomeEmailConfirmedAsync(RtUser user)
+    {
+        if (!CrossTenantShadowUserName.IsShadowUserName(user.UserName))
+        {
+            return user.EmailConfirmed;
+        }
+
+        var chain = await shadowUserChainResolver.GetSourceChainAsync(user.UserName);
+        if (chain.Count == 0 || CrossTenantShadowUserName.IsShadowUserName(chain[^1].UserName))
+        {
+            logger.LogWarning(
+                "E-mail of '{UserName}' treated as unconfirmed: its shadow-user chain cannot be unwound to a home user",
+                user.UserName);
+            return false;
+        }
+
+        var (homeTenantId, homeUserName) = chain[^1];
+        var (homeUser, failed) = await LookupUserByNameInTenantAsync(homeTenantId, homeUserName);
+        if (failed || homeUser == null)
+        {
+            logger.LogWarning(
+                "E-mail of '{UserName}' treated as unconfirmed: its home user '{HomeUserName}' in tenant '{TenantId}' {Reason}",
+                user.UserName, homeUserName, homeTenantId, failed ? "could not be read" : "does not exist");
+            return false;
+        }
+
+        return homeUser.EmailConfirmed &&
+               string.Equals(homeUser.Email, user.Email, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<bool> RequiresSecondFactorAsync(RtUser user)
     {
         if (user.TwoFactorEnabled)
