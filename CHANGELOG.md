@@ -31,6 +31,16 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `RoleChangeGuardSoleAdministratorTests`, `UserResetPasswordActingUserTests`, `PreferredChannelServiceTests`,
   `ExternalTenantUserMappingLookupTests`, `ShadowUserCleanupIntegrationTests`,
   `TenantAdministratorFileRoleGrantIntegrationTests`, `ScratchTenantCreatorGrantIntegrationTests`.
+
+- Fix (security): identity no longer writes the start of the incoming `Authorization` header into the log.
+  The bearer handler of identity's own API (`ConfigureJwtBearerOptions`, `OnMessageReceived`) wrote its first 20
+  characters at Debug, and a header of 20 characters or fewer (a short `Basic` credential) completely. It now writes one
+  Debug line with only whether the header is present and its scheme name, taken from a fixed list (`Bearer`, `Basic`,
+  `DPoP`, `Digest`, `Negotiate`, `NTLM`; `unrecognized` for anything else, `none` without a header), so no part of a
+  credential can reach a log line. A unit test pins it for `Authorization`, `Proxy-Authorization`, `Cookie` and
+  `X-Api-Key`, and for an unknown first word (`unrecognized`). Docs: `docs/openiddict-protocol.md`,
+  `docs/credential-security.md`.
+
 - Fix (security, AB#10683): identity no longer writes phone OTP codes into the service log. When a tenant has no
   Registered Signal channel and `SignalBridge:ApiUrl` is not set, the phone OTP send now fails closed
   (`OtpDeliveryUnavailableException`, `phone/start` answers `503`) instead of logging the code at Warning through
