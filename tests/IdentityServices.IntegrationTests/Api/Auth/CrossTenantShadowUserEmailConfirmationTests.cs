@@ -20,7 +20,7 @@ using Xunit;
 namespace IdentityServices.IntegrationTests.Api.Auth;
 
 /// <summary>
-///     AB#10450 — invariant: a shadow user's e-mail counts as confirmed only when the home-tenant user's e-mail is
+///     Invariant: a shadow user's e-mail counts as confirmed only when the home-tenant user's e-mail is
 ///     confirmed; e-mail domain group rules apply to a cross-tenant first login only then.
 /// </summary>
 /// <remarks>

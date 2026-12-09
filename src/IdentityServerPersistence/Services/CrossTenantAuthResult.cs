@@ -37,7 +37,7 @@ public class CrossTenantAuthResult
     public string? Email { get; init; }
 
     /// <summary>
-    /// <c>true</c> only when the HOME user's e-mail is confirmed and equals <see cref="Email" /> (AB#10450). For a source
+    /// <c>true</c> only when the HOME user's e-mail is confirmed and equals <see cref="Email" />. For a source
     /// that is itself a shadow user (<c>xt_…</c>) the home user at the end of its chain decides; a chain that cannot be
     /// unwound or read gives <c>false</c>. The shadow user stores this value as <c>EmailConfirmed</c>, so e-mail domain
     /// group rules (<c>LoginGroupAssignmentService</c>) apply to a cross-tenant first login only for a confirmed home

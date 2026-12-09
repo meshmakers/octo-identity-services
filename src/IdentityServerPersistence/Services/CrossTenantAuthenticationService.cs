@@ -298,25 +298,19 @@ public class CrossTenantAuthenticationService(
     }
 
     /// <summary>
-    ///     AB#7804: the source user needs a second factor when it has 2FA enabled itself, or — for a shadow user
-    ///     (<c>xt_…</c>) — when any identity of its name chain has. A shadow user never has 2FA of its own (it signs in
-    ///     through its home tenant), so judging only the immediate user would let every hop beyond the first skip the
-    ///     home user's second factor.
+    ///     Whether the e-mail of <paramref name="user" /> counts as confirmed across a tenant boundary. A home user decides
+    ///     by its own <c>EmailConfirmed</c>. For a shadow user (<c>xt_…</c>, e.g. the parent's shadow user of a tenant
+    ///     switch) the home user at the end of its name chain decides, and only for the same address: a shadow user's own
+    ///     flag may be stale (created by an older version with <c>true</c>, or synced from an older address). Fails
+    ///     closed: a chain that cannot be unwound, a home user that cannot be read or no longer exists gives <c>false</c>.
     /// </summary>
     /// <remarks>
-    ///     AB#7861 (review finding 6): every gap in the chain fails closed — the second factor is then required. A gap is
-    ///     a tier whose tenant cannot be read, a tier whose user no longer exists (root user renamed or deleted), and a
-    ///     chain the resolver cannot unwind to a local user (deleted tenant, ambiguous tenant prefix): the identity whose
-    ///     second factor would decide is unknown, so the safe answer is "required". Before, such tiers added nothing.
+    ///     The value becomes the shadow user's <c>EmailConfirmed</c>: it decides whether the e-mail domain group rules of
+    ///     a first login apply. The cross-tenant second factor does not read it (the verifier reads the source user in
+    ///     its own tenant). With <c>SignIn.RequireConfirmedEmail</c> set, a <c>false</c> synced onto an existing shadow
+    ///     user refuses its sign-in - also after a transient read failure of the home tenant, until the next login that
+    ///     reads the home user again.
     /// </remarks>
-    /// <summary>
-    ///     AB#10450: whether the e-mail of <paramref name="user" /> counts as confirmed across a tenant boundary. A home
-    ///     user decides by its own <c>EmailConfirmed</c>. For a shadow user (<c>xt_…</c>, e.g. the parent's shadow user
-    ///     of a tenant switch) the home user at the end of its name chain decides, and only for the same address: a shadow
-    ///     user's own flag may be stale (created before AB#10450 with <c>true</c>, or synced from an older address).
-    ///     Fails closed: a chain that cannot be unwound, a home user that cannot be read or no longer exists gives
-    ///     <c>false</c> — that only withholds e-mail domain group rules and the e-mail second factor, never the login.
-    /// </summary>
     private async Task<bool> IsHomeEmailConfirmedAsync(RtUser user)
     {
         if (!CrossTenantShadowUserName.IsShadowUserName(user.UserName))
@@ -347,6 +341,18 @@ public class CrossTenantAuthenticationService(
                string.Equals(homeUser.Email, user.Email, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    ///     AB#7804: the source user needs a second factor when it has 2FA enabled itself, or — for a shadow user
+    ///     (<c>xt_…</c>) — when any identity of its name chain has. A shadow user never has 2FA of its own (it signs in
+    ///     through its home tenant), so judging only the immediate user would let every hop beyond the first skip the
+    ///     home user's second factor.
+    /// </summary>
+    /// <remarks>
+    ///     AB#7861 (review finding 6): every gap in the chain fails closed — the second factor is then required. A gap is
+    ///     a tier whose tenant cannot be read, a tier whose user no longer exists (root user renamed or deleted), and a
+    ///     chain the resolver cannot unwind to a local user (deleted tenant, ambiguous tenant prefix): the identity whose
+    ///     second factor would decide is unknown, so the safe answer is "required". Before, such tiers added nothing.
+    /// </remarks>
     private async Task<bool> RequiresSecondFactorAsync(RtUser user)
     {
         if (user.TwoFactorEnabled)

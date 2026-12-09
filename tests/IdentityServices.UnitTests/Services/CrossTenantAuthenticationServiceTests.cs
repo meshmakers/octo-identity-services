@@ -523,7 +523,7 @@ public class CrossTenantAuthenticationServiceTests
         result!.SourceUserRequiresSecondFactor.Should().BeTrue();
     }
 
-    #region AB#10450 - the home user's e-mail confirmation crosses the boundary
+    #region The home user's e-mail confirmation crosses the boundary
 
     // Invariant: a shadow user's e-mail counts as confirmed only when the home-tenant user's e-mail is confirmed.
 
@@ -565,7 +565,7 @@ public class CrossTenantAuthenticationServiceTests
     [Fact]
     public async Task ValidateCrossTenantAccess_StaleConfirmedShadowUserOfAnUnconfirmedHomeUser_IsUnconfirmed()
     {
-        // Abuse case: a parent shadow user created before AB#10450 still carries EmailConfirmed = true; the home user's
+        // Abuse case: a parent shadow user created by an older version still carries EmailConfirmed = true; the home user's
         // e-mail was never confirmed. The next hop must not inherit the stale flag.
         SetupTenantWithProviders("target-tenant", [CreateTenantProvider("source-tenant", isEnabled: true)]);
         var shadow = CreateUser("xt_home-tenant_alice");

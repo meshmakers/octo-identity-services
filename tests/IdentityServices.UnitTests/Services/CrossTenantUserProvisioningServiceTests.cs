@@ -339,7 +339,7 @@ public class CrossTenantUserProvisioningServiceTests
     [InlineData(false)]
     public async Task FindOrCreate_NewShadowUser_TakesTheHomeUsersEmailConfirmation(bool homeEmailConfirmed)
     {
-        // AB#10450: the shadow user's e-mail counts as confirmed only when the home user's does (it was always true).
+        // The shadow user's e-mail counts as confirmed only when the home user's does (it was always true).
         var crossTenantResult = CreateCrossTenantResult(email: "victim@example.com", emailConfirmed: homeEmailConfirmed);
         _userManager.FindByNameAsync("xt_octosystem_admin@test.com").Returns((RtUser?)null);
         _userManager.CreateAsync(Arg.Any<RtUser>()).Returns(IdentityResult.Success);
@@ -357,7 +357,7 @@ public class CrossTenantUserProvisioningServiceTests
     [InlineData(false, true)]
     public async Task FindOrCreate_ExistingShadowUser_SyncsTheEmailConfirmation(bool stored, bool home)
     {
-        // AB#10450: synced on every login like the address - a shadow user created with true before the fix loses it.
+        // Synced on every login like the address - a shadow user created with true by an older version loses it.
         var crossTenantResult = CreateCrossTenantResult(email: "admin@test.com", emailConfirmed: home);
         var existingUser = new RtUser
         {
