@@ -133,7 +133,7 @@ public class NoSubjectInLogTests
 
         logger.AllText.Should().NotContain(Subject).And.NotContain(TargetUserRtId)
             .And.Contain("client octo-cli").And.Contain("StreamDataAdmin");
-        await audit.Received(1).StoreFailureAsync(RoleChangeProblems.AuditEventName,
+        await audit.Received(1).StoreRefusalAsync(RoleChangeProblems.AuditEventName,
             Arg.Is<string>(m => m.Contains(Subject) && m.Contains(TargetUserRtId)));
     }
 

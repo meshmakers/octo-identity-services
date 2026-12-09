@@ -567,6 +567,7 @@ public class GroupMethodTests(CustomWebApplicationFactory factory) : GroupMethod
         var written = AuditEvents().Single(e => e.Details["callerSubject"] == actor);
         written.Details.Should().Contain("outcome", "METHOD_FORBIDDEN").And.Contain("reason", "role-not-held")
             .And.Contain("roleNames", secret);
+        written.Level.Should().Be("Warning", "a refusal of the role change guard is no error");
         written.Details["rolesAfter"].Should().BeEmpty("a refused call changed nothing");
     }
 

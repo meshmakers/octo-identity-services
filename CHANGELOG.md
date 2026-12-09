@@ -5,6 +5,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
+  writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the
+  `Identity.Method` event of a refused method call. The tenant is unchanged (request tenant, system event log without
+  one). Real failures stay Error. Docs: `docs/role-guards.md`.
 - Fix (security): no identity log line names a subject (`sub`) any more - the user's id is no log field. The
   lines of consent, grants, logout, device authorization, grant redemption, authorize, JWT validation, the identity API
   role and tenant checks, the secret-management warn lines, delegation, agent exchange, confirm token, token exchange,

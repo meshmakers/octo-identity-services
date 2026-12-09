@@ -25,7 +25,7 @@ internal sealed class RoleChangeRefusals(IIdentityAuditService auditService, ILo
             $"Role change refused ({decision.Reason}): caller {callerText}, target {target}, roles [{string.Join(",", decision.RoleNames)}]{DetailText(decision)}, {http.Request.Method} {http.Request.Path.Value}";
         // The audit event keeps the subject; the log line names the caller's client and no user id.
         logger.LogWarning("{Message}", LogMessage(http, caller, decision, target));
-        await auditService.StoreFailureAsync(RoleChangeProblems.AuditEventName, message).ConfigureAwait(false);
+        await auditService.StoreRefusalAsync(RoleChangeProblems.AuditEventName, message).ConfigureAwait(false);
         return RoleChangeProblems.ToResult(decision);
     }
 

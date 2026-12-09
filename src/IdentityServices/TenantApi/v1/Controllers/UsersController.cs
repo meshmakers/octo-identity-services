@@ -912,7 +912,7 @@ public class UsersController : ControllerBase
         // The audit event keeps the subject and the target's rtId; the log line names neither.
         _logger.LogWarning("{Message}",
             RoleChangeRefusals.LogMessage(HttpContext, caller, decision, $"user {user.UserName}"));
-        await _identityAuditService.StoreFailureAsync(RoleChangeProblems.AuditEventName, message);
+        await _identityAuditService.StoreRefusalAsync(RoleChangeProblems.AuditEventName, message);
         return RoleChangeProblems.ToResult(decision);
     }
 

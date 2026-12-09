@@ -47,8 +47,10 @@ The role change guards on groups, mappings and role definitions (next section) a
   (section "Client-credentials callers are self for their own client" below). No exemption for services (none calls these endpoints).
 - **No CK change.** Error contract is `METHOD_FORBIDDEN` + `reason` (`CkMethodOutcome.Forbidden`); a new declared code would be a Major of System.Identity.
   REST answers `application/problem+json` (`RoleChangeProblems`, `code` extension, readable `title` that Studio shows). Hard switch, no warn mode.
-- **Audit.** Methods: the existing `Identity.Method` event carries `reason` (+ `roleNames`). REST: one failure event `Identity.RoleChangeRefused` through
-  `IIdentityAuditService` (caller, target rtId, reason, role names, request path; never a token or password) plus a WARN log.
+- **Audit.** Methods: the existing `Identity.Method` event carries `reason` (+ `roleNames`). REST: one warning event `Identity.RoleChangeRefused` through
+  `IIdentityAuditService.StoreRefusalAsync` (caller, target rtId, reason, role names, request path; never a token or password) plus a WARN log.
+  A refusal is stored at level Warning, never Error, like the `Identity.Method` event of a refused method call; it lands in the request
+  tenant's event log, in the system event log when the request has no tenant. Errors (`StoreFailureAsync`) stay for real failures.
 - **REST SetRoles** validates every role id first (404 changes nothing; it used to strip the direct roles first) and writes only the difference.
 - **Residual race:** two administrators removing each other's `UserManagement` in parallel can both pass the check (no cross-request lock); documented.
 - The last-administrator search is only run when the target loses `UserManagement`: direct holders, members of groups whose subtree carries the role, then (rare path) every `xt_` user
