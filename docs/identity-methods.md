@@ -367,8 +367,8 @@ are the Feature's `Tenant.ProvisionAdmin`.
   with back-off (10 attempts), then `TENANT_INITIALIZING`.
 - **`CreateMapping`** writes into the tenant of the call with the cross-tenant checks of the REST create (`ISourceTenantGrantAdmission`, duplicates,
   groups, `IRoleChangeGuard` with `RoleGraphChange.MappingRoles`); a guard refusal is `METHOD_FORBIDDEN` + `reason` (+ `roleNames`). A role id that
-  names no role of the tenant (a role name, a malformed or an unknown id) is `METHOD_VALIDATION_FAILED` on `roleIds` before the guard and nothing
-  is stored, as `ProvisionAdmin` does (`MappedRoleIdValidation`); `UpdateMapping` applies the same rule. It does not set
+  names no role of the tenant (a role name, a malformed or an unknown id) is `METHOD_VALIDATION_FAILED` on `roleIds` (parameter `invalidIndexes`:
+  the positions of the refused entries) before the guard and nothing is stored, as `ProvisionAdmin` does (`MappedRoleIdValidation`); `UpdateMapping` applies the same rule. It does not set
   `replacesGenericCreate` (a Major on the existing type, row M16; next major).
 - **Audit:** one `Identity.Method` event per call (`targetTenantId`, `sourceTenantId`, `mappingRtId`, `provisioningOutcome`, `reason`), plus the cross-tenant grant
   events (`Identity.CrossTenantGrantCreated/Changed/Removed`) as before, with the caller's stored user name (a service caller: its client id).

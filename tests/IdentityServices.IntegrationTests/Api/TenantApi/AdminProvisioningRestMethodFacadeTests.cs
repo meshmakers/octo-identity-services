@@ -596,6 +596,7 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
             refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed, roleIdThatNamesNoRole);
             refused.Error.Parameters.Should().Contain("field", "roleIds");
+            refused.Error.Parameters.Should().Contain("invalidIndexes", "0");
             rest.StatusCode.Should().Be(HttpStatusCode.BadRequest, roleIdThatNamesNoRole);
             (await MappingAsync(target, methodUser.RtId.ToString())).Should().BeNull(roleIdThatNamesNoRole);
             (await MappingAsync(target, restUser.RtId.ToString())).Should().BeNull(roleIdThatNamesNoRole);

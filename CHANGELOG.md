@@ -63,8 +63,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `ExternalTenantUserMapping.CreateMapping` / `UpdateMapping` (REST `POST` / `PUT externalTenantUserMappings`) refuse a
   role id that names no role - a role name in place of the id, a malformed id, an empty id or an unknown ObjectId - with
   `METHOD_VALIDATION_FAILED` on `roleIds` (REST 400) before the role change guard, and store nothing; the same fail-closed
-  rule as admin provisioning. Before, an unknown ObjectId was stored (it granted nothing), and a role id that was no
-  ObjectId failed with 500. Docs: `docs/identity-methods.md`, `docs/identity-rest-facades.md`.
+  rule as admin provisioning. The parameter `invalidIndexes` names the positions of the refused entries. Before, an
+  unknown ObjectId was stored (it granted nothing), and a role id that was no ObjectId failed with 500. A client that
+  reads a mapping and writes its role list back gets 400 when a role was deleted since: deleting a role does not
+  remove it from the mappings, so drop the entries at `invalidIndexes` and send the list again. Docs: `docs/identity-methods.md`, `docs/identity-rest-facades.md`.
 
 - Fix (authorization data): a system administrator is provisioned into a new child tenant deterministically again.
   The infrastructure migration 9→10 gave `TenantOwners` every role of the tenant; run by a second identity

@@ -463,7 +463,8 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     /// <summary>
     ///     A mapped role id that names no role of the tenant - a role name, a malformed id, an empty id, an unknown object id -
     ///     is refused before the role change guard (fail closed, as B6 of admin provisioning): <c>METHOD_VALIDATION_FAILED</c>
-    ///     on <c>roleIds</c>, REST 400, the mapping unchanged.
+    ///     on <c>roleIds</c> with the refused position in <c>invalidIndexes</c>, REST 400, the mapping unchanged (also its valid
+    ///     role).
     /// </summary>
     [Fact]
     public async Task MappingUpdate_WithARoleIdThatNamesNoRole_IsAValidationError_AndTheMappingIsUnchanged()
@@ -477,7 +478,7 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
         {
             var restMapping = await NewMappingAsync();
             var methodMapping = await NewMappingAsync();
-            var roleIds = new List<string> { roleIdThatNamesNoRole };
+            var roleIds = new List<string> { await NewCustomRoleIdAsync(), roleIdThatNamesNoRole };
 
             var restResponse = await client.PutAsJsonAsync(TenantApiUrl($"externalTenantUserMappings/{restMapping.RtId}"),
                 new UpdateExternalTenantUserMappingDto { RoleIds = roleIds }, ct);
@@ -489,6 +490,8 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
             restResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest, roleIdThatNamesNoRole);
             methodResponse.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed, roleIdThatNamesNoRole);
             methodResponse.Error.Parameters.Should().Contain("field", "roleIds");
+            methodResponse.Error.Parameters.Should().Contain("invalidIndexes", "1", "the custom role at index 0 names a role");
+            (await restResponse.Content.ReadAsStringAsync(ct)).Should().Contain("\"invalidIndexes\":\"1\"");
             foreach (var mapping in new[] { restMapping, methodMapping })
             {
                 var stored = await WithStoreAsync<IExternalTenantUserMappingStore, RtExternalTenantUserMapping?>(s =>
