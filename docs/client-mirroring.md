@@ -460,10 +460,13 @@ the normalized value.
 
 The identity migration 23 → 24 (`ClientMirrorTenantIdMigration`, run in every tenant setup) lower-cases
 `ChildTenantId` and `ParentTenantId` of the existing rows. Rows that collide afterwards (same parent client and child)
-are merged into one: the highest `SecretHashVersion` stays, then the newest `ProvisionedAt`; the others are erased
-before the kept row is rewritten. The role tracking of the erased rows is merged into the kept row: declined roles are
-the union of all rows (a role the child's administrator removed stays removed), managed roles the union minus the
-declined ones. It is idempotent and logs the number of changed, merged and failed rows per tenant;
+are merged into one: the highest `SecretHashVersion` stays, then the newest `ProvisionedAt`. The role tracking of the
+other rows is merged into the kept row: declined roles are the union of all rows (a role the child's administrator
+removed stays removed), managed roles the union minus the declined ones. The merged kept row is written **before** any
+other row is erased, so a failed write erases nothing and the next run merges again. The unique index on (client,
+child) allows the new spelling only once no other row holds it: when one of the erased rows already has the
+lower-case spelling, the merged role tracking is written first in the old spelling, the other rows are erased, and then
+the kept row gets the new spelling. It is idempotent and logs the number of changed, merged and failed rows per tenant;
 a row that cannot be written is logged and does not stop the others. Afterwards a row provisioned as `TENANT-A` is
 removed by `UnprovisionClientFromTenant -ctid tenant-a` and by `-ctid TENANT-A`, and deleting tenant `tenant-a` drops its rows.
 The migration is forward-only; an older identity image works with lower-case rows as long as callers pass the

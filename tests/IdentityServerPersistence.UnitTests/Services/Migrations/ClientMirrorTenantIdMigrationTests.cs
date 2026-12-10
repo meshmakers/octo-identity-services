@@ -129,6 +129,63 @@ public class ClientMirrorTenantIdMigrationTests
     }
 
     [Fact]
+    public async Task ADuplicateHoldingTheLowerCaseSpelling_WithADeclinedRole_RolesFirstThenEraseThenRespell()
+    {
+        // The unique index (client, child) forbids the new spelling while the duplicate holds it: the merged role
+        // tracking (declined X) is written in the old spelling, the duplicate erased, the kept row re-read and respelled.
+        var keep = Row("ci", "Tenant-A", version: 2);
+        var duplicate = Row("ci", "tenant-a", version: 1);
+        duplicate.DeclinedRoleNames = new AttributeStringValueList(["X"]);
+        var stored = Row("ci", "Tenant-A", version: 2);
+        stored.RtId = keep.RtId;
+        stored.RtVersion = 3;
+        stored.DeclinedRoleNames = new AttributeStringValueList(["X"]);
+        _repo.GetRtEntityByRtIdAsync<RtClientMirror>(_session, keep.RtId).Returns(stored);
+
+        var result = await _sut.NormalizeAsync(_repo, [keep, duplicate], "provider");
+
+        result.Should().Be(new ClientMirrorTenantIdMigration.NormalizeResult(1, 1, 0));
+        Received.InOrder(() =>
+        {
+            _repo.ReplaceOneRtEntityByIdAsync(_session, keep.RtId,
+                Arg.Is<RtClientMirror>(r => ReferenceEquals(r, keep) && r.ChildTenantId == "Tenant-A" &&
+                                            r.DeclinedRoleNames!.SequenceEqual(new[] { "X" })), keep.RtVersion);
+            _repo.DeleteOneRtEntityByRtIdAsync<RtClientMirror>(_session, duplicate.RtId, DeleteOptions.Erase);
+            _repo.GetRtEntityByRtIdAsync<RtClientMirror>(_session, keep.RtId);
+            _repo.ReplaceOneRtEntityByIdAsync(_session, keep.RtId,
+                Arg.Is<RtClientMirror>(r => ReferenceEquals(r, stored) && r.ChildTenantId == "tenant-a" &&
+                                            r.ParentTenantId == "provider"), 3UL);
+        });
+    }
+
+    [Fact]
+    public async Task ADuplicateHoldingTheLowerCaseSpelling_AFailedRespell_KeepsTheMergedDeclinedRole()
+    {
+        var keep = Row("ci", "Tenant-A", version: 2);
+        var duplicate = Row("ci", "tenant-a", version: 1);
+        duplicate.DeclinedRoleNames = new AttributeStringValueList(["X"]);
+        var stored = Row("ci", "Tenant-A", version: 2);
+        stored.RtId = keep.RtId;
+        stored.RtVersion = 3;
+        _repo.GetRtEntityByRtIdAsync<RtClientMirror>(_session, keep.RtId).Returns(stored);
+        _repo.ReplaceOneRtEntityByIdAsync(_session, keep.RtId, Arg.Is<RtClientMirror>(r => ReferenceEquals(r, stored)),
+                Arg.Any<ulong>())
+            .ThrowsAsync(new InvalidOperationException("version conflict"));
+
+        var result = await _sut.NormalizeAsync(_repo, [keep, duplicate], "provider");
+
+        result.Should().Be(new ClientMirrorTenantIdMigration.NormalizeResult(0, 1, 1));
+        Received.InOrder(() =>
+        {
+            // The declined role was stored on the kept row before the duplicate was erased.
+            _repo.ReplaceOneRtEntityByIdAsync(_session, keep.RtId,
+                Arg.Is<RtClientMirror>(r => ReferenceEquals(r, keep) && r.DeclinedRoleNames!.SequenceEqual(new[] { "X" })),
+                Arg.Any<ulong>());
+            _repo.DeleteOneRtEntityByRtIdAsync<RtClientMirror>(_session, duplicate.RtId, DeleteOptions.Erase);
+        });
+    }
+
+    [Fact]
     public void MergeRoleTracking_NothingNew_LeavesTheKeptRowUnchanged()
     {
         var keep = Row("ci", "tenant-a");
