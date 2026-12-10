@@ -42,12 +42,15 @@ public class ClientMirrorTenantIdMigrationTests
     }
 
     [Fact]
-    public async Task CollidingRows_AreMergedIntoOne_HighestVersionThenNewestStays_DuplicatesErasedFirst()
+    public async Task CollidingRows_AreMergedIntoOne_HighestVersionThenNewestStays_SpellingTakenByADuplicate_ErasedFirst()
     {
+        // A duplicate already holds the lower-case spelling: the unique index allows the kept row's new spelling only
+        // after the duplicates are erased (no role tracking to merge, so nothing is written before).
         var old = Row("ci", "TENANT-A", version: 3, provisionedAt: DateTime.UtcNow.AddDays(-10));
         var newestOfLower = Row("ci", "tenant-a", version: 1, provisionedAt: DateTime.UtcNow);
         var sameVersionNewer = Row("ci", "Tenant-A", version: 3, provisionedAt: DateTime.UtcNow.AddDays(-1));
         var otherClient = Row("other", "tenant-a");
+        _repo.GetRtEntityByRtIdAsync<RtClientMirror>(_session, sameVersionNewer.RtId).Returns(sameVersionNewer);
 
         var result = await _sut.NormalizeAsync(_repo, [old, newestOfLower, sameVersionNewer, otherClient], "provider");
 
@@ -87,6 +90,42 @@ public class ClientMirrorTenantIdMigrationTests
                                         r.DeclinedRoleNames!.SequenceEqual(new[] { "X" }) &&
                                         r.ManagedRoleNames!.OrderBy(n => n).SequenceEqual(new[] { "Reader", "Y" })),
             Arg.Any<ulong>());
+    }
+
+    [Fact]
+    public async Task AFailedWriteOfTheMergedKeptRow_ErasesNoDuplicate()
+    {
+        // The merged role tracking (declined X) is written before any duplicate is erased; when that write fails, the
+        // duplicate and its declined role survive for the next run.
+        var keep = Row("ci", "Tenant-A", version: 2);
+        var erased = Row("ci", "TENANT-A", version: 1);
+        erased.DeclinedRoleNames = new AttributeStringValueList(["X"]);
+        _repo.ReplaceOneRtEntityByIdAsync(_session, keep.RtId, Arg.Any<RtClientMirror>(), Arg.Any<ulong>())
+            .ThrowsAsync(new InvalidOperationException("version conflict"));
+
+        var result = await _sut.NormalizeAsync(_repo, [keep, erased], "provider");
+
+        result.Should().Be(new ClientMirrorTenantIdMigration.NormalizeResult(0, 0, 1));
+        await _repo.DidNotReceiveWithAnyArgs()
+            .DeleteOneRtEntityByRtIdAsync<RtClientMirror>(default!, default, default!);
+    }
+
+    [Fact]
+    public async Task CollidingRows_WithRoleTracking_WriteTheMergedRowBeforeErasing()
+    {
+        var keep = Row("ci", "Tenant-A", version: 2);
+        var erased = Row("ci", "TENANT-A", version: 1);
+        erased.DeclinedRoleNames = new AttributeStringValueList(["X"]);
+
+        var result = await _sut.NormalizeAsync(_repo, [keep, erased], "provider");
+
+        result.Should().Be(new ClientMirrorTenantIdMigration.NormalizeResult(1, 1, 0));
+        Received.InOrder(() =>
+        {
+            _repo.ReplaceOneRtEntityByIdAsync(_session, keep.RtId,
+                Arg.Is<RtClientMirror>(r => r.ChildTenantId == "tenant-a"), Arg.Any<ulong>());
+            _repo.DeleteOneRtEntityByRtIdAsync<RtClientMirror>(_session, erased.RtId, DeleteOptions.Erase);
+        });
     }
 
     [Fact]

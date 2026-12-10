@@ -410,8 +410,8 @@ The Warning reads `Client mirror outside the provider's subtree: clientId='…' 
 remove it with Client.RemoveMirror-1` and names ids only, never a secret or hash. Dashboards and alerts that list the
 outcomes of `identity.client_mirror.reconciled` should add `out_of_subtree`.
 
-**Narrowing writes still run outside the subtree.** Restricting access is right wherever the child lies, so a faulty
-topology read can never widen access:
+**Two narrowing writes still run outside the subtree**, and only these two (a faulty topology read can never widen
+access through them):
 
 - A secret the provider client no longer holds is removed from the mirror; an inherited secret the provider gave an
   earlier expiry gets that expiry. A rotation at the provider therefore removes the old secret from the mirror and does
@@ -423,6 +423,10 @@ topology read can never widen access:
   missing in two consecutive passes is removed by the reconciliation as well, except while the subtree is unknown.
 - Roles (`Client.SetMirrorRoles-1` and the role reconciliation) are never written into a child outside the subtree; the
   role-list method reports that child as `Skipped`.
+- Nothing else reaches an out-of-subtree mirror. Disabling the provider's client (`Enabled`), removing scopes, grant
+  types, redirect URIs or CORS origins at the provider is **not** passed on: the mirror keeps its last values. To revoke
+  such a mirror, remove it (`Client.RemoveMirror-1`, below), delete the provider's client, or rotate or remove the
+  provider's secret (which removes the inherited secret from the mirror).
 
 **Removing a stale mirror.**
 
@@ -442,8 +446,8 @@ topology read can never widen access:
   sync, and the next pass drops the provider's row.
 - `Client.RotateMirrorSecret-1`, provisioning and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
 
-**Residual risk.** An out-of-subtree mirror keeps its current, unrevoked secrets and roles until it is removed; only
-narrowing changes reach it. The Warning and the metric make it visible, and the tenant move refuses to move a tenant
+**Residual risk.** An out-of-subtree mirror keeps its current, unrevoked secrets, roles, `Enabled` state,
+scopes, grant types and URIs until it is removed; only the secret removal and the client deletion above reach it. The Warning and the metric make it visible, and the tenant move refuses to move a tenant
 while a former ancestor tracks mirrors in it, so the guarded move path does not create such mirrors.
 
 ## Tenant ids of mirrors are normalized

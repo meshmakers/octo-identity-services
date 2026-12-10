@@ -468,7 +468,7 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
     [Fact]
     public async Task AStaleMirrorOutsideTheSubtree_IsRemovedOverRest_UnderRoleEnforcementEnforce()
     {
-        // The REST route keeps the scope filter; it passes the tracked pair on to the handler (AB#10714, AC B).
+        // The REST route keeps the scope filter; it passes the tracked pair on to the handler.
         var host = Host(true);
         var ct = TestContext.Current.CancellationToken;
         var (provider, sibling, client) = await StaleMirrorAsync();

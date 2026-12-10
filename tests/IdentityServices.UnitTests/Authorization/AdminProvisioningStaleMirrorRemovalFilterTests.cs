@@ -19,7 +19,7 @@ using Xunit;
 namespace IdentityServices.UnitTests.Authorization;
 
 /// <summary>
-///     AB#10714: the scope filter lets the mirror removal (and only it) through to its handler for a child outside the
+///     The scope filter lets the mirror removal (and only it) through to its handler for a child outside the
 ///     caller's subtree, and only while the caller's own tenant tracks the mirror of exactly that client in exactly that
 ///     child. Invariant: no other tenant, no other child, no other client id and no request without the marker passes;
 ///     every check runs with <c>RoleEnforcement=Enforce</c>.

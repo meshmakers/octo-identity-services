@@ -20,7 +20,8 @@ namespace IdentityServerPersistence.Services.Migrations;
 ///     <para>
 ///         Rows that collide after the change (same parent client and child) are merged into one: the row with the highest
 ///         <c>SecretHashVersion</c>, then the newest <c>ProvisionedAt</c>, then the lowest rtId stays; the others are erased
-///         before it is rewritten, so the unique index never sees two rows of the pair. The role tracking of the erased rows is
+///         only after the merged kept row was written, so a failed write erases nothing; the new spelling is written after
+///         the duplicates are gone when one of them holds it (the unique index never sees two rows of the pair). The role tracking of the erased rows is
 ///         merged into the kept row: <c>DeclinedRoleNames</c> is the union of all rows (a role the child admin removed stays
 ///         removed), <c>ManagedRoleNames</c> the union minus the declined roles (a managed role of an erased row is still
 ///         removed when the provider drops it).
@@ -81,10 +82,39 @@ internal class ClientMirrorTenantIdMigration(ILogger<ClientMirrorTenantIdMigrati
                 .ThenBy(r => r.RtId)
                 .ToList();
             var keep = ordered[0];
+            var duplicates = ordered.Skip(1).ToList();
             try
             {
                 using var session = await repository.GetSessionAsync();
-                foreach (var duplicate in ordered.Skip(1))
+                var rolesMerged = duplicates.Count > 0 && MergeRoleTracking(keep, duplicates);
+                var child = group.Key.Child;
+                var parent = string.IsNullOrWhiteSpace(keep.ParentTenantId)
+                    ? keep.ParentTenantId
+                    : ClientMirrorProvisioningService.NormalizeTenantId(keep.ParentTenantId);
+                var respelled = !string.Equals(keep.ChildTenantId, child, StringComparison.Ordinal) ||
+                                !string.Equals(keep.ParentTenantId, parent, StringComparison.Ordinal);
+                if (!rolesMerged && !respelled && duplicates.Count == 0)
+                {
+                    continue;
+                }
+
+                // The merged kept row is written before any duplicate is erased, so a failed write loses nothing: the
+                // duplicates and their role tracking stay and the next run merges again. The unique index on (client,
+                // child) only allows the new spelling once no duplicate holds it any more; in that case the merged role
+                // tracking is written first in the old spelling and the spelling after the duplicates are gone.
+                var spellingTaken = duplicates.Any(d => string.Equals(d.ChildTenantId, child, StringComparison.Ordinal));
+                if (!spellingTaken)
+                {
+                    keep.ChildTenantId = child;
+                    keep.ParentTenantId = parent;
+                }
+
+                if (rolesMerged || !spellingTaken && respelled)
+                {
+                    await repository.ReplaceOneRtEntityByIdAsync(session, keep.RtId, keep, keep.RtVersion);
+                }
+
+                foreach (var duplicate in duplicates)
                 {
                     try
                     {
@@ -99,22 +129,19 @@ internal class ClientMirrorTenantIdMigration(ILogger<ClientMirrorTenantIdMigrati
                     merged++;
                 }
 
-                var rolesMerged = ordered.Count > 1 && MergeRoleTracking(keep, ordered.Skip(1));
-                var child = group.Key.Child;
-                var parent = string.IsNullOrWhiteSpace(keep.ParentTenantId)
-                    ? keep.ParentTenantId
-                    : ClientMirrorProvisioningService.NormalizeTenantId(keep.ParentTenantId);
-                if (!rolesMerged &&
-                    string.Equals(keep.ChildTenantId, child, StringComparison.Ordinal) &&
-                    string.Equals(keep.ParentTenantId, parent, StringComparison.Ordinal))
+                if (spellingTaken && respelled)
                 {
-                    continue;
+                    var stored = await repository.GetRtEntityByRtIdAsync<RtClientMirror>(session, keep.RtId)
+                                 ?? throw new InvalidOperationException("The kept tracking row disappeared.");
+                    stored.ChildTenantId = child;
+                    stored.ParentTenantId = parent;
+                    await repository.ReplaceOneRtEntityByIdAsync(session, stored.RtId, stored, stored.RtVersion);
                 }
 
-                keep.ChildTenantId = child;
-                keep.ParentTenantId = parent;
-                await repository.ReplaceOneRtEntityByIdAsync(session, keep.RtId, keep, keep.RtVersion);
-                changed++;
+                if (rolesMerged || respelled)
+                {
+                    changed++;
+                }
             }
             catch (Exception e)
             {

@@ -24,7 +24,7 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Authorization;
 ///     </para>
 ///     <para>
 ///         Also guards the client mirror actions that name a child tenant (<c>childTenantId</c> in the route
-///         or the query, AB#6758). One exception (AB#10714): the mirror removal, marked
+///         or the query). One exception: the mirror removal, marked
 ///         <see cref="AllowTrackedStaleMirrorRemovalAttribute" />, passes to its handler for a child outside the subtree
 ///         while the caller's tenant tracks the mirror of exactly that client in exactly that child, so a provider can
 ///         remove a stale mirror.
@@ -60,7 +60,7 @@ internal sealed class AdminProvisioningTargetScopeFilter(
         if (await IsTrackedStaleMirrorRemovalAsync(context, callerTenantId, targets))
         {
             logger.LogInformation(
-                "Mirror removal outside the caller's tenant subtree passed to the handler: the caller tenant {CallerTenantId} tracks the mirror of client {ClientId} in tenant {TargetTenantId} (AB#10714)",
+                "Mirror removal outside the caller's tenant subtree passed to the handler: the caller tenant {CallerTenantId} tracks the mirror of client {ClientId} in tenant {TargetTenantId}",
                 callerTenantId, context.RouteData.Values[ClientIdRouteValue], targetTenantId);
             await next();
             return;
@@ -115,7 +115,7 @@ internal sealed class AdminProvisioningTargetScopeFilter(
     internal const string ChildTenantIdRouteValue = "childTenantId";
 
     /// <summary>
-    ///     AB#10714: the one exception to the subtree rule. An action marked
+    ///     The one exception to the subtree rule. An action marked
     ///     <see cref="AllowTrackedStaleMirrorRemovalAttribute" /> (only the mirror removal) passes on to its handler for a
     ///     child outside the caller's subtree when the caller removes a mirror its own tenant still tracks: the caller's
     ///     tenant is the route tenant, the request names exactly one target - the <c>childTenantId</c> of the route, none
@@ -168,7 +168,7 @@ internal sealed class AdminProvisioningTargetScopeFilter(
         catch (Exception e) when (e is not OperationCanceledException)
         {
             logger.LogWarning(e,
-                "Tracking row lookup for a mirror removal outside the caller's tenant subtree failed; refused (AB#10714)");
+                "Tracking row lookup for a mirror removal outside the caller's tenant subtree failed; refused");
             return false;
         }
     }
