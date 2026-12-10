@@ -56,7 +56,8 @@ internal static class MappingGrantAudit
 
 /// <summary>
 ///     Handler of <c>System.Identity/ExternalTenantUserMapping.UpdateMapping-1</c> (System.Identity 3.8.0): replaces the roles of
-///     a mapping, as <c>PUT {tenant}/v1/externalTenantUserMappings/{rtId}</c> did. The role change guard refuses a role
+///     a mapping, as <c>PUT {tenant}/v1/externalTenantUserMappings/{rtId}</c> did. A role id that names no role of the tenant
+///     is <c>METHOD_VALIDATION_FAILED</c> on <c>roleIds</c> (<see cref="MappedRoleIdValidation" />). The role change guard refuses a role
 ///     the caller does not hold or a grant to the caller itself (<c>METHOD_FORBIDDEN</c>), and the groups the mapped
 ///     person's first login joins are judged (<see cref="AutoGroupAssignmentRules.CheckMappingFirstLoginGroupsAsync" />);
 ///     the grant audit records <c>GrantChanged</c>.
@@ -76,6 +77,12 @@ internal sealed class ExternalTenantUserMappingUpdateMappingHandler(IServiceProv
 
         call.Details["sourceTenantId"] = existing.SourceTenantId;
         var roleIds = parameters.RoleIds?.ToList();
+        if (await MappedRoleIdValidation.RefuseRoleIdsThatNameNoRoleAsync(call.Services, roleIds)
+                .ConfigureAwait(false) is { } roleIdsThatNameNoRole)
+        {
+            return CkMethodOutcome.Fail(roleIdsThatNameNoRole);
+        }
+
         var decision = await call.Services.GetRequiredService<IRoleChangeGuard>().EvaluateAsync(call.Caller,
             new RoleGraphChange.MappingRoles(targetRtId.ToString(), null, null, roleIds ?? []), cancellationToken)
             .ConfigureAwait(false);
