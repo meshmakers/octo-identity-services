@@ -435,9 +435,9 @@ public class ClientMirrorSubtreeTests
     // ----- tenant ids -------------------------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("MVSA-D", "mvsa-d")]
-    [InlineData("  Mvsa-D ", "mvsa-d")]
-    [InlineData("mvsa-d", "mvsa-d")]
+    [InlineData("TENANT-A", "tenant-a")]
+    [InlineData("  Tenant-A ", "tenant-a")]
+    [InlineData("tenant-a", "tenant-a")]
     public void NormalizeTenantId_TrimsAndLowerCases(string input, string expected) =>
         ClientMirrorProvisioningService.NormalizeTenantId(input).Should().Be(expected);
 

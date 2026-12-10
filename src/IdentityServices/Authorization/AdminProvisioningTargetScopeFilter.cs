@@ -24,7 +24,10 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Authorization;
 ///     </para>
 ///     <para>
 ///         Also guards the client mirror actions that name a child tenant (<c>childTenantId</c> in the route
-///         or the query, AB#6758).
+///         or the query, AB#6758). One exception (AB#10714): the mirror removal, marked
+///         <see cref="AllowTrackedStaleMirrorRemovalAttribute" />, passes to its handler for a child outside the subtree
+///         while the caller's tenant tracks the mirror of exactly that client in exactly that child, so a provider can
+///         remove a stale mirror.
 ///     </para>
 ///     <para>
 ///         Follows <see cref="IdentityApiAuthorizationOptions.RoleEnforcement" />: <c>Warn</c> logs and
@@ -50,6 +53,15 @@ internal sealed class AdminProvisioningTargetScopeFilter(
 
         if (await AreAllInCallerScopeAsync(callerTenantId, targets))
         {
+            await next();
+            return;
+        }
+
+        if (await IsTrackedStaleMirrorRemovalAsync(context, callerTenantId, targets))
+        {
+            logger.LogInformation(
+                "Mirror removal outside the caller's tenant subtree passed to the handler: the caller tenant {CallerTenantId} tracks the mirror of client {ClientId} in tenant {TargetTenantId} (AB#10714)",
+                callerTenantId, context.RouteData.Values[ClientIdRouteValue], targetTenantId);
             await next();
             return;
         }
@@ -97,6 +109,71 @@ internal sealed class AdminProvisioningTargetScopeFilter(
 
         return targets;
     }
+
+    internal const string TenantIdRouteValue = "tenantId";
+    internal const string ClientIdRouteValue = "clientId";
+    internal const string ChildTenantIdRouteValue = "childTenantId";
+
+    /// <summary>
+    ///     AB#10714: the one exception to the subtree rule. An action marked
+    ///     <see cref="AllowTrackedStaleMirrorRemovalAttribute" /> (only the mirror removal) passes on to its handler for a
+    ///     child outside the caller's subtree when the caller removes a mirror its own tenant still tracks: the caller's
+    ///     tenant is the route tenant, the request names exactly one target - the <c>childTenantId</c> of the route, none
+    ///     in the query - and the route tenant holds a tracking row for exactly the route's client id (ordinal) and that
+    ///     child (tenant ids compared in their normalised form, trimmed and lower-cased). The handler checks again and
+    ///     removes only clients carrying the provider's mirror marker. Any other request, and any failing lookup, is
+    ///     refused as before.
+    /// </summary>
+    private async Task<bool> IsTrackedStaleMirrorRemovalAsync(ActionExecutingContext context, string? callerTenantId,
+        IReadOnlyList<string> targets)
+    {
+        if (!context.ActionDescriptor.EndpointMetadata.OfType<AllowTrackedStaleMirrorRemovalAttribute>().Any())
+        {
+            return false;
+        }
+
+        var routeValues = context.RouteData.Values;
+        if (targets.Count != 1 ||
+            context.HttpContext.Request.Query.ContainsKey(ChildTenantIdRouteValue) ||
+            context.HttpContext.Request.Query.ContainsKey("targetTenantId") ||
+            routeValues.GetValueOrDefault(ChildTenantIdRouteValue) is not string childTenantId ||
+            routeValues.GetValueOrDefault(ClientIdRouteValue) is not string clientId ||
+            routeValues.GetValueOrDefault(TenantIdRouteValue) is not string routeTenantId ||
+            string.IsNullOrWhiteSpace(callerTenantId) || string.IsNullOrWhiteSpace(childTenantId) ||
+            string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(routeTenantId))
+        {
+            return false;
+        }
+
+        if (!string.Equals(Normalize(callerTenantId), Normalize(routeTenantId), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var mirrorService = context.HttpContext.RequestServices?.GetService<IClientMirrorProvisioningService>();
+        if (mirrorService == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var child = Normalize(childTenantId);
+            var rows = await mirrorService.GetMirrorsAsync(Normalize(routeTenantId), clientId);
+            return rows.Any(row =>
+                string.Equals(row.ParentClientId, clientId, StringComparison.Ordinal) &&
+                row.ChildTenantId != null &&
+                string.Equals(Normalize(row.ChildTenantId), child, StringComparison.Ordinal));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogWarning(e,
+                "Tracking row lookup for a mirror removal outside the caller's tenant subtree failed; refused (AB#10714)");
+            return false;
+        }
+    }
+
+    private static string Normalize(string tenantId) => tenantId.Trim().ToLowerInvariant();
 
     private async Task<bool> AreAllInCallerScopeAsync(string? callerTenantId, IReadOnlyList<string> targets)
     {

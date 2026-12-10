@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
@@ -12,15 +13,17 @@ namespace IdentityServerPersistence.Services.Migrations;
 ///     Migration 23→24: lower-cases (and trims) <c>ChildTenantId</c> and <c>ParentTenantId</c> of every
 ///     <c>System.Identity/ClientMirror</c> tracking row of the tenant, the form the mirror service writes and looks up since
 ///     then (<see cref="ClientMirrorProvisioningService.NormalizeTenantId" />). The MongoDB <c>Equals</c> filter is
-///     case-sensitive, so a row stored as <c>MVSA-D</c> could not be removed, rotated or cleaned up on tenant delete with
-///     <c>mvsa-d</c> before.
+///     case-sensitive, so a row stored as <c>TENANT-A</c> could not be removed, rotated or cleaned up on tenant delete with
+///     <c>tenant-a</c> before.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         Rows that collide after the change (same parent client and child) are merged into one: the row with the highest
 ///         <c>SecretHashVersion</c>, then the newest <c>ProvisionedAt</c>, then the lowest rtId stays; the others are erased
-///         before it is rewritten, so the unique index never sees two rows of the pair. The mirror role tracking of the kept
-///         row stays as it is; the next role reconciliation converges it.
+///         before it is rewritten, so the unique index never sees two rows of the pair. The role tracking of the erased rows is
+///         merged into the kept row: <c>DeclinedRoleNames</c> is the union of all rows (a role the child admin removed stays
+///         removed), <c>ManagedRoleNames</c> the union minus the declined roles (a managed role of an erased row is still
+///         removed when the provider drops it).
 ///     </para>
 ///     <para>
 ///         Idempotent: a second run finds every row normalized and changes nothing. It logs the number of changed and
@@ -96,11 +99,13 @@ internal class ClientMirrorTenantIdMigration(ILogger<ClientMirrorTenantIdMigrati
                     merged++;
                 }
 
+                var rolesMerged = ordered.Count > 1 && MergeRoleTracking(keep, ordered.Skip(1));
                 var child = group.Key.Child;
                 var parent = string.IsNullOrWhiteSpace(keep.ParentTenantId)
                     ? keep.ParentTenantId
                     : ClientMirrorProvisioningService.NormalizeTenantId(keep.ParentTenantId);
-                if (string.Equals(keep.ChildTenantId, child, StringComparison.Ordinal) &&
+                if (!rolesMerged &&
+                    string.Equals(keep.ChildTenantId, child, StringComparison.Ordinal) &&
                     string.Equals(keep.ParentTenantId, parent, StringComparison.Ordinal))
                 {
                     continue;
@@ -121,5 +126,38 @@ internal class ClientMirrorTenantIdMigration(ILogger<ClientMirrorTenantIdMigrati
         }
 
         return new NormalizeResult(changed, merged, failed);
+    }
+
+    /// <summary>
+    ///     Merges the role tracking of the erased rows into <paramref name="keep" />: declined roles are the union of all rows,
+    ///     managed roles the union minus the declined ones. Returns <c>true</c> when <paramref name="keep" /> changed.
+    /// </summary>
+    internal static bool MergeRoleTracking(RtClientMirror keep, IEnumerable<RtClientMirror> erased)
+    {
+        var erasedRows = erased.ToList();
+        var declined = (keep.DeclinedRoleNames ?? Enumerable.Empty<string>())
+            .Concat(erasedRows.SelectMany(r => r.DeclinedRoleNames ?? Enumerable.Empty<string>()))
+            .Where(n => !string.IsNullOrEmpty(n))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var managed = (keep.ManagedRoleNames ?? Enumerable.Empty<string>())
+            .Concat(erasedRows.SelectMany(r => r.ManagedRoleNames ?? Enumerable.Empty<string>()))
+            .Where(n => !string.IsNullOrEmpty(n) && !declined.Contains(n, StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (SameSet(declined, keep.DeclinedRoleNames) && SameSet(managed, keep.ManagedRoleNames))
+        {
+            return false;
+        }
+
+        keep.DeclinedRoleNames = new AttributeStringValueList(declined);
+        keep.ManagedRoleNames = new AttributeStringValueList(managed);
+        return true;
+    }
+
+    private static bool SameSet(IReadOnlyCollection<string> left, IEnumerable<string>? right)
+    {
+        var rightSet = (right ?? Enumerable.Empty<string>()).ToHashSet(StringComparer.Ordinal);
+        return left.Count == rightSet.Count && left.All(rightSet.Contains);
     }
 }

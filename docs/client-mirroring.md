@@ -432,6 +432,12 @@ topology read can never widen access:
   the provider's mirror marker, then the row. The `Identity.Method` audit carries the detail `staleOutOfSubtree=true`,
   and an Information line records the stale removal. Without a tracking row the call stays `OUT_OF_SCOPE` (never
   `MIRROR_NOT_FOUND`), so the method reveals nothing about tenants outside the caller's subtree.
+  On the REST route the target scope filter (`AdminProvisioningTargetScopeFilter`) stays in place and is the first
+  check: for a child outside the caller's subtree it passes the request on to the method only when the route is the
+  mirror removal (marked `AllowTrackedStaleMirrorRemoval`), the caller's tenant is the route tenant, the request names
+  exactly that one child (none in the query), and the caller's tenant tracks a mirror of exactly the route's client id
+  (compared exactly) in that child (tenant ids compared trimmed and lower-cased). Every other request, and a failing
+  lookup, is answered `403` as before, also with `RoleEnforcement=Enforce`.
 - The child's administrator deletes the mirror client in their own tenant. It is not re-created by any later pass or
   sync, and the next pass drops the provider's row.
 - `Client.RotateMirrorSecret-1`, provisioning and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
@@ -451,13 +457,15 @@ the normalized value.
 The identity migration 23 → 24 (`ClientMirrorTenantIdMigration`, run in every tenant setup) lower-cases
 `ChildTenantId` and `ParentTenantId` of the existing rows. Rows that collide afterwards (same parent client and child)
 are merged into one: the highest `SecretHashVersion` stays, then the newest `ProvisionedAt`; the others are erased
-before the kept row is rewritten. It is idempotent and logs the number of changed, merged and failed rows per tenant;
-a row that cannot be written is logged and does not stop the others. Afterwards a row provisioned as `MVSA-D` is
-removed by `UnprovisionClientFromTenant -ctid mvsa-d` and by `-ctid MVSA-D`, and deleting tenant `mvsa-d` drops its rows.
+before the kept row is rewritten. The role tracking of the erased rows is merged into the kept row: declined roles are
+the union of all rows (a role the child's administrator removed stays removed), managed roles the union minus the
+declined ones. It is idempotent and logs the number of changed, merged and failed rows per tenant;
+a row that cannot be written is logged and does not stop the others. Afterwards a row provisioned as `TENANT-A` is
+removed by `UnprovisionClientFromTenant -ctid tenant-a` and by `-ctid TENANT-A`, and deleting tenant `tenant-a` drops its rows.
 The migration is forward-only; an older identity image works with lower-case rows as long as callers pass the
 lower-case id.
 
 Tests: `ClientMirrorSubtreeTests` and `ClientMirrorTenantIdMigrationTests` (unit) and
-`ClientMirrorSubtreeIntegrationTests` (real host and MongoDB: stale removal by the provider, `OUT_OF_SCOPE` without a
+`ClientMirrorRestMethodFacadeTests` (real host and MongoDB: stale removal over REST under `RoleEnforcement=Enforce`, stale removal by the provider, `OUT_OF_SCOPE` without a
 row, the unmarked client of the same id survives, mixed-case rows before and after the migration, tenant delete
 cleanup, and the reconciliation narrowing an out-of-subtree mirror).

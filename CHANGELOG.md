@@ -15,10 +15,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   widening write and nothing deleted, the next pass decides. `Client.SetMirrorRoles-1` skips such children. The
   provider can remove a stale mirror with `Client.RemoveMirror-1` while it tracks exactly that client and child (only
   clients carrying its mirror marker are erased; audit detail `staleOutOfSubtree`); without that row the call stays
-  `OUT_OF_SCOPE`. Deleting the provider's client keeps removing all its tracked mirrors. Tenant ids of mirrors are
+  `OUT_OF_SCOPE`; the REST route (`DELETE {tenant}/v1/clients/{clientId}/mirrors/{childTenantId}`) keeps its target
+  scope filter, which passes exactly such a tracked pair of the caller's own tenant on to the method. Deleting the
+  provider's client keeps removing all its tracked mirrors. Tenant ids of mirrors are
   trimmed and lower-cased on every entry and row write, and the identity migration 23 -> 24
   (`ClientMirrorTenantIdMigration`) lower-cases the existing `System.Identity/ClientMirror` rows and merges the rows
-  that then collide, so a row stored in another spelling can be removed, rotated and cleaned up on tenant delete. No CK
+  that then collide (their role tracking merged, declined roles stay declined), so a row stored in another spelling
+  can be removed, rotated and cleaned up on tenant delete. No CK
   model change. Docs: `docs/client-mirroring.md`.
 - Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the

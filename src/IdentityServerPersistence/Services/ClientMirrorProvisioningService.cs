@@ -1592,9 +1592,20 @@ public class ClientMirrorProvisioningService(
             }
 
             // Roles are never written into a child outside the parent's subtree (or with an unknown subtree).
-            if (membershipOf(row.ChildTenantId) != SubtreeMembership.Inside)
+            var membership = membershipOf(row.ChildTenantId);
+            if (membership != SubtreeMembership.Inside)
             {
-                LogOutOfSubtree(parentClientId, parentTenantId, row.ChildTenantId);
+                if (membership == SubtreeMembership.Outside)
+                {
+                    LogOutOfSubtree(parentClientId, parentTenantId, row.ChildTenantId);
+                }
+                else
+                {
+                    logger.LogWarning(
+                        "Client mirror roles not set, the provider's subtree could not be read: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
+                        parentClientId, parentTenantId, row.ChildTenantId);
+                }
+
                 tenants.Add(MirrorRoleTenantResult.Empty(row.ChildTenantId, MirrorRoleOutcome.Skipped));
                 continue;
             }

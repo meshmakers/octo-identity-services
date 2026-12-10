@@ -4,6 +4,7 @@ using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -31,22 +32,22 @@ public class ClientMirrorTenantIdMigrationTests
     [Fact]
     public async Task MixedCaseRow_IsLowerCased_ChildAndParent()
     {
-        var row = Row("ci", " MVSA-D ", parent: "Provider");
+        var row = Row("ci", " TENANT-A ", parent: "Provider");
 
         var result = await _sut.NormalizeAsync(_repo, [row], "provider");
 
         result.Should().Be(new ClientMirrorTenantIdMigration.NormalizeResult(1, 0, 0));
         await _repo.Received(1).ReplaceOneRtEntityByIdAsync(_session, row.RtId,
-            Arg.Is<RtClientMirror>(r => r.ChildTenantId == "mvsa-d" && r.ParentTenantId == "provider"), row.RtVersion);
+            Arg.Is<RtClientMirror>(r => r.ChildTenantId == "tenant-a" && r.ParentTenantId == "provider"), row.RtVersion);
     }
 
     [Fact]
     public async Task CollidingRows_AreMergedIntoOne_HighestVersionThenNewestStays_DuplicatesErasedFirst()
     {
-        var old = Row("ci", "MVSA-D", version: 3, provisionedAt: DateTime.UtcNow.AddDays(-10));
-        var newestOfLower = Row("ci", "mvsa-d", version: 1, provisionedAt: DateTime.UtcNow);
-        var sameVersionNewer = Row("ci", "Mvsa-D", version: 3, provisionedAt: DateTime.UtcNow.AddDays(-1));
-        var otherClient = Row("other", "mvsa-d");
+        var old = Row("ci", "TENANT-A", version: 3, provisionedAt: DateTime.UtcNow.AddDays(-10));
+        var newestOfLower = Row("ci", "tenant-a", version: 1, provisionedAt: DateTime.UtcNow);
+        var sameVersionNewer = Row("ci", "Tenant-A", version: 3, provisionedAt: DateTime.UtcNow.AddDays(-1));
+        var otherClient = Row("other", "tenant-a");
 
         var result = await _sut.NormalizeAsync(_repo, [old, newestOfLower, sameVersionNewer, otherClient], "provider");
 
@@ -55,7 +56,7 @@ public class ClientMirrorTenantIdMigrationTests
         await _repo.Received(1)
             .DeleteOneRtEntityByRtIdAsync<RtClientMirror>(_session, newestOfLower.RtId, DeleteOptions.Erase);
         await _repo.Received(1).ReplaceOneRtEntityByIdAsync(_session, sameVersionNewer.RtId,
-            Arg.Is<RtClientMirror>(r => r.ChildTenantId == "mvsa-d"), Arg.Any<ulong>());
+            Arg.Is<RtClientMirror>(r => r.ChildTenantId == "tenant-a"), Arg.Any<ulong>());
         await _repo.DidNotReceive()
             .DeleteOneRtEntityByRtIdAsync<RtClientMirror>(_session, otherClient.RtId, Arg.Any<DeleteOptions>());
         Received.InOrder(() =>
@@ -67,9 +68,42 @@ public class ClientMirrorTenantIdMigrationTests
     }
 
     [Fact]
+    public async Task CollidingRows_MergeTheirRoleTracking_DeclinedStaysDeclined_IntoTheKeptRow()
+    {
+        // The kept row is already normalized; only the erased row knows that the child admin declined role X and that the
+        // provider manages role Y. Both survive the merge, and X is not managed any more.
+        var keep = Row("ci", "tenant-a", version: 2);
+        keep.ManagedRoleNames = new AttributeStringValueList(["Reader", "X"]);
+        var erased = Row("ci", "TENANT-A", version: 1);
+        erased.ManagedRoleNames = new AttributeStringValueList(["Y"]);
+        erased.DeclinedRoleNames = new AttributeStringValueList(["X"]);
+
+        var result = await _sut.NormalizeAsync(_repo, [keep, erased], "provider");
+
+        result.Should().Be(new ClientMirrorTenantIdMigration.NormalizeResult(1, 1, 0));
+        await _repo.Received(1).DeleteOneRtEntityByRtIdAsync<RtClientMirror>(_session, erased.RtId, DeleteOptions.Erase);
+        await _repo.Received(1).ReplaceOneRtEntityByIdAsync(_session, keep.RtId,
+            Arg.Is<RtClientMirror>(r => r.ChildTenantId == "tenant-a" &&
+                                        r.DeclinedRoleNames!.SequenceEqual(new[] { "X" }) &&
+                                        r.ManagedRoleNames!.OrderBy(n => n).SequenceEqual(new[] { "Reader", "Y" })),
+            Arg.Any<ulong>());
+    }
+
+    [Fact]
+    public void MergeRoleTracking_NothingNew_LeavesTheKeptRowUnchanged()
+    {
+        var keep = Row("ci", "tenant-a");
+        keep.ManagedRoleNames = new AttributeStringValueList(["Reader"]);
+        var erased = Row("ci", "TENANT-A");
+        erased.ManagedRoleNames = new AttributeStringValueList(["Reader"]);
+
+        ClientMirrorTenantIdMigration.MergeRoleTracking(keep, [erased]).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task SecondRun_OnNormalizedRows_ChangesNothing()
     {
-        var rows = new[] { Row("ci", "mvsa-d"), Row("ci", "other") };
+        var rows = new[] { Row("ci", "tenant-a"), Row("ci", "other") };
 
         var result = await _sut.NormalizeAsync(_repo, rows, "provider");
 

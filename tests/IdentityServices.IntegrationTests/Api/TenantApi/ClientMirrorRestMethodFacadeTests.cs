@@ -466,6 +466,43 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
     }
 
     [Fact]
+    public async Task AStaleMirrorOutsideTheSubtree_IsRemovedOverRest_UnderRoleEnforcementEnforce()
+    {
+        // The REST route keeps the scope filter; it passes the tracked pair on to the handler (AB#10714, AC B).
+        var host = Host(true);
+        var ct = TestContext.Current.CancellationToken;
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        using var http = (FacadeCaller.User(TenantManagement) with { TokenTenant = provider }).Client(host);
+
+        var response = await http.DeleteAsync(MirrorsUrl(client, sibling.ToUpperInvariant(), provider), ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().BeNull("the provider's stale mirror is gone");
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task OverRest_AnUntrackedChildOrAnotherTenantsCaller_StaysForbidden_AndNothingIsTouched()
+    {
+        var host = Host(true);
+        var ct = TestContext.Current.CancellationToken;
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        var untracked = await CreateChildTenantAsync();
+        await InsertChildClientAsync(untracked, client.ClientId!, markedBy: provider);
+
+        using var own = (FacadeCaller.User(TenantManagement) with { TokenTenant = provider }).Client(host);
+        (await own.DeleteAsync(MirrorsUrl(client, untracked, provider), ct)).StatusCode.Should()
+            .Be(HttpStatusCode.Forbidden, "no tracking row for that child");
+        using var foreign = (FacadeCaller.User(TenantManagement) with { TokenTenant = untracked }).Client(host);
+        (await foreign.DeleteAsync(MirrorsUrl(client, sibling, provider), ct)).StatusCode.Should()
+            .Be(HttpStatusCode.Forbidden, "the caller's tenant is not the provider");
+
+        (await FindMirrorAsync(untracked, client.ClientId!)).Should().NotBeNull();
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().NotBeNull();
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task AChildOutsideTheSubtree_WithoutATrackingRow_StaysOutOfScope_AndItsClientSurvives()
     {
         var host = Host(true);
