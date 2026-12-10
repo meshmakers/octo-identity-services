@@ -54,7 +54,9 @@ public class ClientMirrorScopeGuardTests
             await call.Should().ThrowAsync<ClientMirrorScopeException>();
         }
 
-        _ = _systemContext.DidNotReceive().TryFindTenantRepositoryAsync(Arg.Any<string>());
+        // The removal looks for the parent's own tracking row of exactly that pair (a stale mirror is removable); without
+        // one it refuses, and the child tenant is never touched by any entry point.
+        _ = _systemContext.DidNotReceive().TryFindTenantRepositoryAsync(Arg.Is<string>(t => t != Parent));
     }
 
     [Theory]

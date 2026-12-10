@@ -5,6 +5,21 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (security): client mirrors of a child that left its provider's subtree (by a path the tenant move does not
+  guard, a restore or a stale row) are no longer re-created or widened. The mirror reconciliation and the sync after a
+  client change write nothing widening there (no insert, no added secret, role or CORS origin) and only narrow: a
+  secret the provider no longer holds is removed (a rotation removes the old secret and does not add the new one).
+  Each such mirror is reported with a Warning per pass and counted by `identity.client_mirror.reconciled` with the new
+  label value `outcome=out_of_subtree`; its tracking row is dropped once the mirror is gone in the child, and a mirror
+  deleted by the child's administrator is not re-created. A subtree that cannot be read is never treated as inside: no
+  widening write and nothing deleted, the next pass decides. `Client.SetMirrorRoles-1` skips such children. The
+  provider can remove a stale mirror with `Client.RemoveMirror-1` while it tracks exactly that client and child (only
+  clients carrying its mirror marker are erased; audit detail `staleOutOfSubtree`); without that row the call stays
+  `OUT_OF_SCOPE`. Deleting the provider's client keeps removing all its tracked mirrors. Tenant ids of mirrors are
+  trimmed and lower-cased on every entry and row write, and the identity migration 23 -> 24
+  (`ClientMirrorTenantIdMigration`) lower-cases the existing `System.Identity/ClientMirror` rows and merges the rows
+  that then collide, so a row stored in another spelling can be removed, rotated and cleaned up on tenant delete. No CK
+  model change. Docs: `docs/client-mirroring.md`.
 - Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the
   `Identity.Method` event of a refused method call. The tenant is unchanged (request tenant, system event log without

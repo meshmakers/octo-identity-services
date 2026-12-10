@@ -385,3 +385,79 @@ write losing to a concurrent bump, public client, failing write retried, rotatio
 `ClientSetMirrorRolesMethodTests` (real host: caller rule, deny-list, public client, role not held, a role that exists only in a
 child (`MIRROR_ROLE_NOT_FOUND`), a custom role of the original's tenant against a built-in role of a child, self-grant, child
 administrator, mirror as target, dry run, audit, and real client-credentials tokens per tenant through the method authorization).
+
+## Mirrors outside the provider's subtree
+
+A mirror is created only in a tenant of its provider's subtree (the system tenant reaches every tenant). A child can
+still leave that subtree later by a path the tenant move does not guard (re-parenting by other means, a restore, a stale
+tracking row). Such a mirror keeps a working client of its former ancestor. **Invariant: the reconciliation and the
+mirror sync never write a widening change into a child outside the provider's subtree, and never delete there on the
+strength of a topology read.**
+
+`ClientMirrorProvisioningService` reads the provider's subtree once per reconciliation pass, sync and role-list change
+(`GetScopeDescendantsAsync`) and classifies each tracked child as **inside**, **outside** or **unknown** (the lookup
+failed or returned nothing). An unknown subtree is never treated as inside.
+
+| Tracked child | Reconciliation pass | Sync after a client change |
+|---|---|---|
+| inside (or provider = system tenant) | repaired, re-created, synced as before | synced as before |
+| outside, mirror present | nothing widening written (no insert, no added secret, role or CORS origin, no other attribute); narrowing only (below); row kept; one Warning per row and pass; metric `identity.client_mirror.reconciled{outcome="out_of_subtree"}` | same writes; counted as skipped (`ClientMirrorSyncResult.MirrorsSkipped`) |
+| outside, no mirror of this provider in the child | the provider's tracking row is dropped (Information log, `outcome="removed"`); nothing is created | nothing is created |
+| unknown subtree | skipped (`outcome="skipped"`): nothing created, nothing deleted (no row, no client), one Warning per provider and pass; narrowing of secrets only | skipped; narrowing of secrets only |
+| child tenant does not exist | skipped, row kept for the tenant-delete cleanup (unchanged) | failed, row kept (unchanged) |
+
+The Warning reads `Client mirror outside the provider's subtree: clientId='…' parent='…' child='…'; not reconciled,
+remove it with Client.RemoveMirror-1` and names ids only, never a secret or hash. Dashboards and alerts that list the
+outcomes of `identity.client_mirror.reconciled` should add `out_of_subtree`.
+
+**Narrowing writes still run outside the subtree.** Restricting access is right wherever the child lies, so a faulty
+topology read can never widen access:
+
+- A secret the provider client no longer holds is removed from the mirror; an inherited secret the provider gave an
+  earlier expiry gets that expiry. A rotation at the provider therefore removes the old secret from the mirror and does
+  not add the new one. The mirror's own secret stays. Only clients carrying the provider's mirror marker
+  (`ProvisionedByParentTenantId`) are written, version-checked like every mirror writer. An inside mirror whose subtree
+  could not be read misses a new secret until the next pass that reads the subtree.
+- Deleting the provider's client removes every mirror it tracks, inside or outside the subtree, through the client
+  delete cleanup (`RemoveMirrorsForClientAsync`), which reads no topology. A tracked mirror whose provider client is
+  missing in two consecutive passes is removed by the reconciliation as well, except while the subtree is unknown.
+- Roles (`Client.SetMirrorRoles-1` and the role reconciliation) are never written into a child outside the subtree; the
+  role-list method reports that child as `Skipped`.
+
+**Removing a stale mirror.**
+
+- The provider's administrator calls `Client.RemoveMirror-1` (REST `DELETE {tenant}/v1/clients/{clientId}/mirrors/{childTenantId}`,
+  CLI `UnprovisionClientFromTenant`). For a child outside the caller's or the provider's subtree it succeeds only while
+  the provider's tracking row for exactly that client and child exists; it erases only clients of the child that carry
+  the provider's mirror marker, then the row. The `Identity.Method` audit carries the detail `staleOutOfSubtree=true`,
+  and an Information line records the stale removal. Without a tracking row the call stays `OUT_OF_SCOPE` (never
+  `MIRROR_NOT_FOUND`), so the method reveals nothing about tenants outside the caller's subtree.
+- The child's administrator deletes the mirror client in their own tenant. It is not re-created by any later pass or
+  sync, and the next pass drops the provider's row.
+- `Client.RotateMirrorSecret-1`, provisioning and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
+
+**Residual risk.** An out-of-subtree mirror keeps its current, unrevoked secrets and roles until it is removed; only
+narrowing changes reach it. The Warning and the metric make it visible, and the tenant move refuses to move a tenant
+while a former ancestor tracks mirrors in it, so the guarded move path does not create such mirrors.
+
+## Tenant ids of mirrors are normalized
+
+Tenant ids are case-insensitive on the platform, but the MongoDB `Equals` filter is not. Every entry of the mirror
+service (provision, provision in tenant, backfill, sync, reconcile, remove, remove for a child tenant, rotate, set roles,
+get mirrors) and every write of a `System.Identity/ClientMirror` tracking row therefore uses the trimmed, lower-cased
+(invariant) form (`ClientMirrorProvisioningService.NormalizeTenantId`). There is no tolerant match: a lookup filters on
+the normalized value.
+
+The identity migration 23 → 24 (`ClientMirrorTenantIdMigration`, run in every tenant setup) lower-cases
+`ChildTenantId` and `ParentTenantId` of the existing rows. Rows that collide afterwards (same parent client and child)
+are merged into one: the highest `SecretHashVersion` stays, then the newest `ProvisionedAt`; the others are erased
+before the kept row is rewritten. It is idempotent and logs the number of changed, merged and failed rows per tenant;
+a row that cannot be written is logged and does not stop the others. Afterwards a row provisioned as `MVSA-D` is
+removed by `UnprovisionClientFromTenant -ctid mvsa-d` and by `-ctid MVSA-D`, and deleting tenant `mvsa-d` drops its rows.
+The migration is forward-only; an older identity image works with lower-case rows as long as callers pass the
+lower-case id.
+
+Tests: `ClientMirrorSubtreeTests` and `ClientMirrorTenantIdMigrationTests` (unit) and
+`ClientMirrorSubtreeIntegrationTests` (real host and MongoDB: stale removal by the provider, `OUT_OF_SCOPE` without a
+row, the unmarked client of the same id survives, mixed-case rows before and after the migration, tenant delete
+cleanup, and the reconciliation narrowing an out-of-subtree mirror).

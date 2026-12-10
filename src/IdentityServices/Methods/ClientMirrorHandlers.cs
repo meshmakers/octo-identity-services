@@ -36,6 +36,9 @@ internal static class ClientMirrorMethodErrors
 
     /// <summary>Audit detail and error parameter: the child tenant of the call.</summary>
     public const string ChildTenantIdDetail = "childTenantId";
+
+    /// <summary>Audit detail of <c>Client.RemoveMirror</c>: the removed mirror was a stale one outside the caller's subtree.</summary>
+    public const string StaleOutOfSubtreeDetail = "staleOutOfSubtree";
 }
 
 /// <summary>
@@ -375,7 +378,9 @@ internal sealed class ClientRotateMirrorSecretHandler(IServiceProvider services)
 /// <summary>
 ///     Handler of <c>System.Identity/Client.RemoveMirror-1</c>: removes the mirror of the client in one child tenant (the
 ///     client there and the tracking row). REST facade: <c>DELETE {tenant}/v1/clients/{clientId}/mirrors/{childTenantId}</c>.
-///     An untracked pair is <c>MIRROR_NOT_FOUND</c>.
+///     An untracked pair is <c>MIRROR_NOT_FOUND</c>. A child outside the caller's subtree is <c>OUT_OF_SCOPE</c>, except a
+///     stale mirror the tenant still tracks for exactly this client and child: that one is removed (audit detail
+///     <c>staleOutOfSubtree</c>).
 /// </summary>
 internal sealed class ClientRemoveMirrorHandler(IServiceProvider services)
     : ClientMirrorVoidHandlerBase<ClientRemoveMirrorParameters>(services)
@@ -386,7 +391,23 @@ internal sealed class ClientRemoveMirrorHandler(IServiceProvider services)
         if (await CheckChildTenantAsync(call, SystemIdentityCkIds.ClientRemoveMirrorMethodId, parameters.ChildTenantId)
                 .ConfigureAwait(false) is { } refused)
         {
-            return CkMethodOutcome.Fail(refused);
+            if (string.IsNullOrWhiteSpace(parameters.ChildTenantId))
+            {
+                return CkMethodOutcome.Fail(refused);
+            }
+
+            // A child outside the caller's subtree: the provider's own stale mirror is removable when its tracking row
+            // for exactly this client and tenant exists (removing only narrows access, and only clients carrying the
+            // provider's mirror marker are erased). Without that row the refusal stands, so the call reveals nothing
+            // about tenants outside the caller's subtree.
+            if (!await MirrorService.RemoveStaleMirrorAsync(tenantId, client.ClientId!, parameters.ChildTenantId)
+                    .ConfigureAwait(false))
+            {
+                return CkMethodOutcome.Fail(refused);
+            }
+
+            call.Details[ClientMirrorMethodErrors.StaleOutOfSubtreeDetail] = "true";
+            return CkMethodOutcome.Ok();
         }
 
         bool removed;

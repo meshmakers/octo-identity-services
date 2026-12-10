@@ -62,13 +62,14 @@ public class ClientMirrorReconciliationJob(
         }
 
         ClientMirrorReconciliationMetrics.Record(total, failedTenants);
-        if (total.MirrorsRepaired + total.MirrorsRemoved + total.MirrorsFailed + failedTenants > 0)
+        if (total.MirrorsRepaired + total.MirrorsRemoved + total.MirrorsFailed + total.MirrorsOutOfSubtree +
+            failedTenants > 0)
         {
             logger.LogInformation(
                 "Client mirror reconciliation: checked={Checked} inSync={InSync} repaired={Repaired} removed={Removed} "
-                + "skipped={Skipped} failed={Failed} failedTenants={FailedTenants}",
+                + "skipped={Skipped} failed={Failed} outOfSubtree={OutOfSubtree} failedTenants={FailedTenants}",
                 total.MirrorsChecked, total.MirrorsInSync, total.MirrorsRepaired, total.MirrorsRemoved,
-                total.MirrorsSkipped, total.MirrorsFailed, failedTenants);
+                total.MirrorsSkipped, total.MirrorsFailed, total.MirrorsOutOfSubtree, failedTenants);
         }
         else
         {
@@ -121,11 +122,12 @@ public static class ClientMirrorReconciliationMetrics
 
     /// <summary>
     ///     <c>identity.client_mirror.reconciled</c>: mirrors per pass by <c>outcome</c> = <c>repaired</c>, <c>removed</c>,
-    ///     <c>skipped</c>, <c>failed</c> (mirrors in sync are not counted).
+    ///     <c>skipped</c>, <c>failed</c>, <c>out_of_subtree</c> (a mirror whose child is outside its provider's subtree:
+    ///     not reconciled, only narrowed; mirrors in sync are not counted).
     /// </summary>
     internal static readonly Counter<long> Reconciled = Meter.CreateCounter<long>(
         "identity.client_mirror.reconciled", "{mirror}",
-        "Client mirrors the periodic reconciliation repaired, removed, skipped or failed on");
+        "Client mirrors the periodic reconciliation repaired, removed, skipped, failed on or found outside their provider's subtree");
 
     /// <summary><c>identity.client_mirror.reconcile.runs</c>: passes by <c>outcome</c> = <c>ok</c> or <c>tenant_failed</c>.</summary>
     internal static readonly Counter<long> Runs = Meter.CreateCounter<long>(
@@ -137,6 +139,7 @@ public static class ClientMirrorReconciliationMetrics
         Add("removed", result.MirrorsRemoved);
         Add("skipped", result.MirrorsSkipped);
         Add("failed", result.MirrorsFailed);
+        Add("out_of_subtree", result.MirrorsOutOfSubtree);
         Runs.Add(1, new KeyValuePair<string, object?>("outcome", failedTenants > 0 ? "tenant_failed" : "ok"));
     }
 

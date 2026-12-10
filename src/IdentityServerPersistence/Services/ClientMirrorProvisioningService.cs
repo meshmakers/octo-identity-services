@@ -86,10 +86,192 @@ public class ClientMirrorProvisioningService(
         throw new ClientMirrorScopeException(parentTenantId, childTenantId);
     }
 
+    /// <summary>
+    ///     The one form of a tenant id in the mirror service and its tracking rows: trimmed and lower-cased (invariant),
+    ///     the form the platform uses for tenant ids. The MongoDB <c>Equals</c> filter is case-sensitive, so every input and
+    ///     every row write uses this form; existing rows are lower-cased by <c>ClientMirrorTenantIdMigration</c>.
+    /// </summary>
+    internal static string NormalizeTenantId(string tenantId) => tenantId.Trim().ToLowerInvariant();
+
+    /// <summary>Where the child of a tracking row lies relative to the subtree of its parent tenant.</summary>
+    internal enum SubtreeMembership
+    {
+        /// <summary>In the parent's subtree (or the parent is the system tenant): the mirror follows its parent client.</summary>
+        Inside,
+
+        /// <summary>Outside the parent's subtree: no widening write, only narrowing ones (secret removal, deletion).</summary>
+        Outside,
+
+        /// <summary>The subtree could not be read: treated like <see cref="Outside" /> for writes, but nothing is dropped.</summary>
+        Unknown
+    }
+
+    /// <summary>
+    ///     Reads the subtree of <paramref name="parentTenantId" /> once and returns the classification of a child tenant
+    ///     against it. The system tenant as parent reaches every tenant. A failing or empty-handed lookup (<c>null</c>)
+    ///     classifies every child as <see cref="SubtreeMembership.Unknown" />, never as inside.
+    /// </summary>
+    private async Task<Func<string, SubtreeMembership>> GetSubtreeClassifierAsync(string parentTenantId)
+    {
+        if (string.Equals(parentTenantId.Trim(), systemContext.TenantId?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return _ => SubtreeMembership.Inside;
+        }
+
+        IReadOnlySet<string>? descendants;
+        try
+        {
+            descendants = await tenantDiscoveryService.GetScopeDescendantsAsync(parentTenantId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Client mirror: the subtree of tenant '{ParentTenantId}' could not be read",
+                parentTenantId);
+            descendants = null;
+        }
+
+        if (descendants == null)
+        {
+            // Fail-closed: no widening write and nothing deleted for any mirror of this parent until a pass reads it.
+            logger.LogWarning(
+                "Client mirror: the subtree of tenant '{ParentTenantId}' is unknown; its mirrors are not reconciled in this pass (secrets the parent removed are still removed)",
+                parentTenantId);
+            return _ => SubtreeMembership.Unknown;
+        }
+
+        var normalized = descendants.Select(NormalizeTenantId).ToHashSet(StringComparer.Ordinal);
+        return child => normalized.Contains(NormalizeTenantId(child))
+            ? SubtreeMembership.Inside
+            : SubtreeMembership.Outside;
+    }
+
+    private void LogOutOfSubtree(string clientId, string parentTenantId, string childTenantId) =>
+        logger.LogWarning(
+            "Client mirror outside the provider's subtree: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'; not reconciled, remove it with Client.RemoveMirror-1",
+            clientId, parentTenantId, childTenantId);
+
+    /// <summary>
+    ///     The narrowing write for a mirror whose child is not (known to be) in the parent's subtree: every inherited secret
+    ///     the parent client no longer holds is removed from the mirror, and an inherited secret the parent gave an earlier
+    ///     expiry gets that expiry. Nothing is added: no secret, no role, no CORS origin, no other attribute. The mirror's
+    ///     own secret stays. Only clients carrying this parent's mirror marker are written, version-checked like every
+    ///     mirror writer.
+    /// </summary>
+    /// <returns>The number of mirror clients written.</returns>
+    private async Task<int> NarrowOutOfSubtreeMirrorAsync(ITenantRepository childRepo, IOctoSession childSession,
+        string parentTenantId, string clientId, RtClient parentClient)
+    {
+        var written = 0;
+        for (var attempt = 1;; attempt++)
+        {
+            var marked = (await GetChildClientsAsync(childRepo, childSession, clientId))
+                .Where(c => IsMarkedBy(c, parentTenantId)).ToList();
+            try
+            {
+                foreach (var mirror in marked)
+                {
+                    var narrowed = NarrowSecrets(mirror.ClientSecrets, parentClient.ClientSecrets);
+                    if (narrowed == null)
+                    {
+                        continue;
+                    }
+
+                    mirror.ClientSecrets = narrowed;
+                    await childRepo.ReplaceOneRtEntityByIdAsync(childSession, mirror.RtId, mirror, mirror.RtVersion);
+                    written++;
+                    // Names only: never a secret value or hash.
+                    logger.LogInformation(
+                        "Removed secrets the provider no longer holds from the client mirror outside its subtree: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
+                        clientId, parentTenantId, childRepo.TenantId);
+                }
+
+                return written;
+            }
+            catch (Exception ex) when (ex is RtVersionConflictException or EntityNotFoundException &&
+                                       attempt < MaxMirrorWriteAttempts)
+            {
+                // Another writer changed or erased the mirror after our read: read it again and narrow that state.
+            }
+        }
+    }
+
+    /// <summary>
+    ///     The secrets of a mirror after the narrowing of <see cref="NarrowOutOfSubtreeMirrorAsync" />, or <c>null</c> when
+    ///     nothing changes. An inherited secret is kept only while the parent holds a secret of the same type and value; it
+    ///     takes the earlier of both expiries. The mirror's own secret is kept as it is.
+    /// </summary>
+    internal static AttributeRecordValueList<RtSecretRecord>? NarrowSecrets(
+        IAttributeValueList<RtSecretRecord>? mirrorSecrets, IAttributeValueList<RtSecretRecord>? parentSecrets)
+    {
+        if (mirrorSecrets == null || !mirrorSecrets.Any())
+        {
+            return null;
+        }
+
+        var parent = parentSecrets?.ToList() ?? [];
+        var changed = false;
+        var result = new AttributeRecordValueList<RtSecretRecord>();
+        foreach (var secret in mirrorSecrets)
+        {
+            if (ClientMirrorSecrets.IsOwnSecret(secret))
+            {
+                result.Add(secret);
+                continue;
+            }
+
+            var source = parent.FirstOrDefault(p => string.Equals(p.Type, secret.Type, StringComparison.Ordinal) &&
+                                                    string.Equals(p.Value, secret.Value, StringComparison.Ordinal));
+            if (source == null)
+            {
+                changed = true;
+                continue;
+            }
+
+            var expiry = EarlierExpiry(secret.ExpirationDateTime, source.ExpirationDateTime);
+            if (expiry != secret.ExpirationDateTime)
+            {
+                changed = true;
+                result.Add(new RtSecretRecord
+                {
+                    Type = secret.Type,
+                    Value = secret.Value,
+                    Description = secret.Description,
+                    ExpirationDateTime = expiry
+                });
+                continue;
+            }
+
+            result.Add(secret);
+        }
+
+        return changed ? result : null;
+    }
+
+    private static DateTime? EarlierExpiry(DateTime? current, DateTime? source)
+    {
+        if (source == null)
+        {
+            return current;
+        }
+
+        if (current == null)
+        {
+            return source;
+        }
+
+        return source.Value.ToUniversalTime() < current.Value.ToUniversalTime() ? source : current;
+    }
+
+    private static bool IsMarkedBy(RtClient client, string parentTenantId) =>
+        string.Equals(client.ProvisionedByParentTenantId?.Trim(), parentTenantId.Trim(),
+            StringComparison.OrdinalIgnoreCase);
+
     public async Task<ClientMirrorProvisioningResult> ProvisionForChildTenantAsync(
         string parentTenantId, string childTenantId)
     {
         ValidateTenantIds(parentTenantId, childTenantId);
+        parentTenantId = NormalizeTenantId(parentTenantId);
+        childTenantId = NormalizeTenantId(childTenantId);
         if (!string.Equals(parentTenantId, childTenantId, StringComparison.OrdinalIgnoreCase))
         {
             await EnsureChildInParentSubtreeAsync(parentTenantId, childTenantId);
@@ -153,6 +335,10 @@ public class ClientMirrorProvisioningService(
         {
             throw new ArgumentException("Child tenant id is required.", nameof(childTenantId));
         }
+
+        // Every caller (tenant setup, backfill, dynamic registration) reaches the row writes below in one form.
+        parentTenantId = NormalizeTenantId(parentTenantId);
+        childTenantId = NormalizeTenantId(childTenantId);
 
         if (string.Equals(parentTenantId, childTenantId, StringComparison.OrdinalIgnoreCase))
         {
@@ -364,6 +550,7 @@ public class ClientMirrorProvisioningService(
             throw new ArgumentException("Parent client must have a ClientId.", nameof(parentClient));
         }
 
+        parentTenantId = NormalizeTenantId(parentTenantId);
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
         if (parentRepo == null)
         {
@@ -383,6 +570,8 @@ public class ClientMirrorProvisioningService(
 
         var synced = 0;
         var failed = 0;
+        var skipped = 0;
+        var membershipOf = await GetSubtreeClassifierAsync(parentTenantId);
 
         foreach (var mirror in mirrors)
         {
@@ -409,6 +598,22 @@ public class ClientMirrorProvisioningService(
                     logger.LogDebug(
                         "Mirror sync skipped clientId='{ClientId}' child='{ChildTenantId}': tracking row removed concurrently",
                         clientId, mirror.ChildTenantId);
+                    continue;
+                }
+
+                // A child outside the parent's subtree (or a subtree that cannot be read) gets no widening write: no
+                // insert, no added secret, role or CORS origin. A secret the parent removed is still removed there.
+                var membership = membershipOf(mirror.ChildTenantId);
+                if (membership != SubtreeMembership.Inside)
+                {
+                    if (membership == SubtreeMembership.Outside)
+                    {
+                        LogOutOfSubtree(clientId, parentTenantId, mirror.ChildTenantId);
+                    }
+
+                    var currentParent = await FindParentClientAsync(parentRepo, parentSession, clientId) ?? parentClient;
+                    await NarrowOutOfSubtreeMirrorAsync(childRepo, childSession, parentTenantId, clientId, currentParent);
+                    skipped++;
                     continue;
                 }
 
@@ -443,7 +648,7 @@ public class ClientMirrorProvisioningService(
             }
         }
 
-        return new ClientMirrorSyncResult(synced, failed);
+        return new ClientMirrorSyncResult(synced, failed, skipped);
     }
 
     public async Task<ClientMirrorReconciliationResult> ReconcileMirrorsAsync(string parentTenantId,
@@ -454,6 +659,7 @@ public class ClientMirrorProvisioningService(
             throw new ArgumentException("Parent tenant id is required.", nameof(parentTenantId));
         }
 
+        parentTenantId = NormalizeTenantId(parentTenantId);
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
         if (parentRepo == null)
         {
@@ -468,16 +674,21 @@ public class ClientMirrorProvisioningService(
             return ClientMirrorReconciliationResult.Empty;
         }
 
-        // One repository lookup per child tenant and pass, not per row.
+        // One repository lookup per child tenant and pass, not per row; one subtree read per parent and pass.
         var childRepos = new Dictionary<string, ITenantRepository?>(StringComparer.OrdinalIgnoreCase);
-        int inSync = 0, repaired = 0, removed = 0, skipped = 0, failed = 0;
+        var membershipOf = await GetSubtreeClassifierAsync(parentTenantId);
+        int inSync = 0, repaired = 0, removed = 0, skipped = 0, failed = 0, outOfSubtree = 0;
         foreach (var row in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                switch (await ReconcileMirrorAsync(parentRepo, parentSession, parentTenantId, row, childRepos))
+                switch (await ReconcileMirrorAsync(parentRepo, parentSession, parentTenantId, row, childRepos,
+                            membershipOf))
                 {
+                    case MirrorReconcileOutcome.OutOfSubtree:
+                        outOfSubtree++;
+                        break;
                     case MirrorReconcileOutcome.InSync:
                         inSync++;
                         break;
@@ -518,7 +729,8 @@ public class ClientMirrorProvisioningService(
             }
         }
 
-        return new ClientMirrorReconciliationResult(rows.Count, inSync, repaired, removed, skipped, failed);
+        return new ClientMirrorReconciliationResult(rows.Count, inSync, repaired, removed, skipped, failed,
+            outOfSubtree);
     }
 
     private enum MirrorReconcileOutcome
@@ -526,7 +738,8 @@ public class ClientMirrorProvisioningService(
         InSync,
         Repaired,
         Removed,
-        Skipped
+        Skipped,
+        OutOfSubtree
     }
 
     /// <summary>
@@ -583,7 +796,7 @@ public class ClientMirrorProvisioningService(
     /// </remarks>
     private async Task<MirrorReconcileOutcome> ReconcileMirrorAsync(ITenantRepository parentRepo,
         IOctoSession parentSession, string parentTenantId, RtClientMirror row,
-        Dictionary<string, ITenantRepository?> childRepos)
+        Dictionary<string, ITenantRepository?> childRepos, Func<string, SubtreeMembership> membershipOf)
     {
         if (string.IsNullOrWhiteSpace(row.ParentClientId) || string.IsNullOrWhiteSpace(row.ChildTenantId))
         {
@@ -607,6 +820,13 @@ public class ClientMirrorProvisioningService(
 
         using var childSession = await childRepo.GetSessionAsync();
         var missingKey = $"{parentTenantId}|{row.ParentClientId}|{row.ChildTenantId}";
+
+        var membership = membershipOf(row.ChildTenantId);
+        if (membership != SubtreeMembership.Inside)
+        {
+            return await ReconcileOutsideSubtreeAsync(parentRepo, parentSession, parentTenantId, row, childRepo,
+                childSession, missingKey, membership);
+        }
 
         // The missing-mirror path inserts; everything else is a version-checked replace.
         var childClients = await GetChildClientsAsync(childRepo, childSession, row.ParentClientId);
@@ -674,6 +894,63 @@ public class ClientMirrorProvisioningService(
             "Reconciled client mirror: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}' version={Version}",
             row.ParentClientId, parentTenantId, row.ChildTenantId, row.SecretHashVersion);
         return MirrorReconcileOutcome.Repaired;
+    }
+
+    /// <summary>
+    ///     A tracked mirror whose child is outside the parent's subtree (<see cref="SubtreeMembership.Outside" />) or whose
+    ///     subtree could not be read (<see cref="SubtreeMembership.Unknown" />). Nothing widening is written into the child:
+    ///     no insert, no re-create, no added secret, role or CORS origin. Narrowing writes still run: a secret the parent no
+    ///     longer holds is removed (<see cref="NarrowOutOfSubtreeMirrorAsync" />), and the mirror of a parent client that is
+    ///     gone is removed as for every tracked mirror outside the subtree. Only clients carrying this parent's mirror marker
+    ///     count as the mirror. Outside the subtree with no mirror left in the child, the parent's own tracking row is
+    ///     dropped (it grants and protects nothing any more). With an unknown subtree nothing is deleted (no row, no
+    ///     client): the pass skips the row and the next pass decides.
+    /// </summary>
+    private async Task<MirrorReconcileOutcome> ReconcileOutsideSubtreeAsync(ITenantRepository parentRepo,
+        IOctoSession parentSession, string parentTenantId, RtClientMirror row, ITenantRepository childRepo,
+        IOctoSession childSession, string missingKey, SubtreeMembership membership)
+    {
+        var marked = (await GetChildClientsAsync(childRepo, childSession, row.ParentClientId))
+            .Where(c => IsMarkedBy(c, parentTenantId)).ToList();
+        if (marked.Count == 0)
+        {
+            MissingParentPasses.TryRemove(missingKey, out _);
+            if (membership == SubtreeMembership.Unknown)
+            {
+                return MirrorReconcileOutcome.Skipped;
+            }
+
+            await parentRepo.DeleteOneRtEntityByRtIdAsync<RtClientMirror>(parentSession, row.RtId, DeleteOptions.Erase);
+            logger.LogInformation(
+                "Dropped the tracking row of a client mirror outside the provider's subtree whose mirror is gone: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
+                row.ParentClientId, parentTenantId, row.ChildTenantId);
+            return MirrorReconcileOutcome.Removed;
+        }
+
+        var parent = await FindParentClientAsync(parentRepo, parentSession, row.ParentClientId);
+        if (parent == null)
+        {
+            if (membership == SubtreeMembership.Unknown)
+            {
+                // Nothing is deleted on an unread subtree; the next pass with a readable subtree decides.
+                return MirrorReconcileOutcome.Skipped;
+            }
+
+            // Removing the mirror of a deleted parent client only narrows access; it erases marked clients only.
+            return await RemoveOrphanedMirrorAsync(parentRepo, parentSession, parentTenantId, row, childRepo,
+                childSession, missingKey);
+        }
+
+        MissingParentPasses.TryRemove(missingKey, out _);
+        if (membership == SubtreeMembership.Outside)
+        {
+            LogOutOfSubtree(row.ParentClientId, parentTenantId, row.ChildTenantId);
+        }
+
+        await NarrowOutOfSubtreeMirrorAsync(childRepo, childSession, parentTenantId, row.ParentClientId, parent);
+        return membership == SubtreeMembership.Outside
+            ? MirrorReconcileOutcome.OutOfSubtree
+            : MirrorReconcileOutcome.Skipped;
     }
 
     private async Task<MirrorReconcileOutcome> ReconcileMissingMirrorAsync(ITenantRepository parentRepo,
@@ -916,7 +1193,8 @@ public class ClientMirrorProvisioningService(
         IOctoSession parentSession, string parentClientId, string childTenantId) =>
         (await parentRepo.GetRtEntitiesByTypeAsync<RtClientMirror>(parentSession, RtEntityQueryOptions.Create()
             .FieldFilter(nameof(RtClientMirror.ParentClientId), FieldFilterOperator.Equals, parentClientId)
-            .FieldFilter(nameof(RtClientMirror.ChildTenantId), FieldFilterOperator.Equals, childTenantId)))
+            .FieldFilter(nameof(RtClientMirror.ChildTenantId), FieldFilterOperator.Equals,
+                NormalizeTenantId(childTenantId))))
         .Items.FirstOrDefault(r => string.Equals(r.ParentClientId, parentClientId, StringComparison.Ordinal) &&
                                    string.Equals(r.ChildTenantId, childTenantId, StringComparison.OrdinalIgnoreCase));
 
@@ -1010,6 +1288,9 @@ public class ClientMirrorProvisioningService(
             throw new ArgumentException("Parent client id is required.", nameof(parentClientId));
         }
 
+        // Every tracked mirror of the deleted client goes, inside or outside the parent's subtree: removing a mirror
+        // only narrows access, and only clients carrying this parent's mirror marker are erased.
+        parentTenantId = NormalizeTenantId(parentTenantId);
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
         if (parentRepo == null)
         {
@@ -1078,6 +1359,8 @@ public class ClientMirrorProvisioningService(
             throw new ArgumentException("Child tenant id is required.", nameof(childTenantId));
         }
 
+        parentTenantId = NormalizeTenantId(parentTenantId);
+        childTenantId = NormalizeTenantId(childTenantId);
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
         if (parentRepo == null)
         {
@@ -1154,6 +1437,7 @@ public class ClientMirrorProvisioningService(
             throw new ArgumentException("Parent client id is required.", nameof(parentClientId));
         }
 
+        parentTenantId = NormalizeTenantId(parentTenantId);
         var parentContext = await systemContext.TryFindTenantContextAsync(parentTenantId);
         if (parentContext == null)
         {
@@ -1245,6 +1529,7 @@ public class ClientMirrorProvisioningService(
         }
 
         ArgumentNullException.ThrowIfNull(roleNames);
+        parentTenantId = NormalizeTenantId(parentTenantId);
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
         if (parentRepo == null)
         {
@@ -1297,11 +1582,20 @@ public class ClientMirrorProvisioningService(
         var rows = await GetMirrorsForClientAsync(parentRepo, parentSession, parentClientId);
         var childRepos = new Dictionary<string, ITenantRepository?>(StringComparer.OrdinalIgnoreCase);
         var tenants = new List<MirrorRoleTenantResult>();
+        var membershipOf = await GetSubtreeClassifierAsync(parentTenantId);
         foreach (var row in rows.OrderBy(r => r.ChildTenantId, StringComparer.OrdinalIgnoreCase))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(row.ChildTenantId))
             {
+                continue;
+            }
+
+            // Roles are never written into a child outside the parent's subtree (or with an unknown subtree).
+            if (membershipOf(row.ChildTenantId) != SubtreeMembership.Inside)
+            {
+                LogOutOfSubtree(parentClientId, parentTenantId, row.ChildTenantId);
+                tenants.Add(MirrorRoleTenantResult.Empty(row.ChildTenantId, MirrorRoleOutcome.Skipped));
                 continue;
             }
 
@@ -1333,6 +1627,7 @@ public class ClientMirrorProvisioningService(
             throw new ArgumentException("Parent client id is required.", nameof(parentClientId));
         }
 
+        parentTenantId = NormalizeTenantId(parentTenantId);
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
         if (parentRepo == null)
         {
@@ -1357,6 +1652,39 @@ public class ClientMirrorProvisioningService(
     public async Task<bool> RemoveMirrorAsync(
         string parentTenantId, string parentClientId, string childTenantId)
     {
+        ValidateRemoveArguments(parentTenantId, parentClientId, childTenantId);
+        parentTenantId = NormalizeTenantId(parentTenantId);
+        childTenantId = NormalizeTenantId(childTenantId);
+
+        try
+        {
+            await EnsureChildInParentSubtreeAsync(parentTenantId, childTenantId);
+        }
+        catch (ClientMirrorScopeException)
+        {
+            // A child that left the parent's subtree: its stale mirror is removable when the parent tracks exactly this
+            // pair; without a tracking row the refusal stands, so the call reveals nothing about that tenant.
+            if (!await RemoveTrackedMirrorAsync(parentTenantId, parentClientId, childTenantId, stale: true))
+            {
+                throw;
+            }
+
+            return true;
+        }
+
+        return await RemoveTrackedMirrorAsync(parentTenantId, parentClientId, childTenantId, stale: false);
+    }
+
+    public async Task<bool> RemoveStaleMirrorAsync(
+        string parentTenantId, string parentClientId, string childTenantId)
+    {
+        ValidateRemoveArguments(parentTenantId, parentClientId, childTenantId);
+        return await RemoveTrackedMirrorAsync(NormalizeTenantId(parentTenantId), parentClientId,
+            NormalizeTenantId(childTenantId), stale: true);
+    }
+
+    private static void ValidateRemoveArguments(string parentTenantId, string parentClientId, string childTenantId)
+    {
         if (string.IsNullOrWhiteSpace(parentTenantId))
         {
             throw new ArgumentException("Parent tenant id is required.", nameof(parentTenantId));
@@ -1371,9 +1699,17 @@ public class ClientMirrorProvisioningService(
         {
             throw new ArgumentException("Child tenant id is required.", nameof(childTenantId));
         }
+    }
 
-        await EnsureChildInParentSubtreeAsync(parentTenantId, childTenantId);
-
+    /// <summary>
+    ///     Removes the mirror of exactly the tracked pair: the clients of the child that carry this parent's mirror marker
+    ///     (never an unmarked client of the child, never one of another parent) and the tracking row. Removing only narrows
+    ///     access, so it needs no subtree check once the parent's own tracking row proves the pair.
+    /// </summary>
+    /// <returns><c>false</c> when the parent tracks no mirror of that client in that tenant.</returns>
+    private async Task<bool> RemoveTrackedMirrorAsync(string parentTenantId, string parentClientId,
+        string childTenantId, bool stale)
+    {
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
         if (parentRepo == null)
         {
@@ -1381,18 +1717,7 @@ public class ClientMirrorProvisioningService(
         }
 
         using var parentSession = await parentRepo.GetSessionAsync();
-        var lookup = await parentRepo.GetRtEntitiesByTypeAsync<RtClientMirror>(
-            parentSession,
-            RtEntityQueryOptions.Create()
-                .FieldFilter(
-                    nameof(RtClientMirror.ParentClientId),
-                    FieldFilterOperator.Equals,
-                    parentClientId)
-                .FieldFilter(
-                    nameof(RtClientMirror.ChildTenantId),
-                    FieldFilterOperator.Equals,
-                    childTenantId));
-        var mirror = lookup.Items.FirstOrDefault();
+        var mirror = await FindTrackingRowAsync(parentRepo, parentSession, parentClientId, childTenantId);
         if (mirror == null)
         {
             return false;
@@ -1405,14 +1730,31 @@ public class ClientMirrorProvisioningService(
             await DeleteClientFromChildAsync(childRepo, childSession, parentTenantId, parentClientId);
         }
 
-        await parentRepo.DeleteOneRtEntityByRtIdAsync<RtClientMirror>(
-            parentSession, mirror.RtId, DeleteOptions.Erase);
+        try
+        {
+            await parentRepo.DeleteOneRtEntityByRtIdAsync<RtClientMirror>(
+                parentSession, mirror.RtId, DeleteOptions.Erase);
+        }
+        catch (EntityNotFoundException)
+        {
+            // Removed concurrently (another removal, the reconciliation, the tenant delete cleanup): gone as intended.
+        }
 
         await PublishCorsClientsUpdateAsync(childTenantId);
 
-        logger.LogInformation(
-            "Removed client mirror manually: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
-            parentClientId, parentTenantId, childTenantId);
+        if (stale)
+        {
+            logger.LogInformation(
+                "Removed a stale client mirror outside the provider's subtree: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
+                parentClientId, parentTenantId, childTenantId);
+        }
+        else
+        {
+            logger.LogInformation(
+                "Removed client mirror manually: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
+                parentClientId, parentTenantId, childTenantId);
+        }
+
         return true;
     }
 
@@ -1434,6 +1776,8 @@ public class ClientMirrorProvisioningService(
             throw new ArgumentException("Child tenant id is required.", nameof(childTenantId));
         }
 
+        parentTenantId = NormalizeTenantId(parentTenantId);
+        childTenantId = NormalizeTenantId(childTenantId);
         await EnsureChildInParentSubtreeAsync(parentTenantId, childTenantId);
 
         var parentRepo = await systemContext.TryFindTenantRepositoryAsync(parentTenantId);
@@ -1447,18 +1791,7 @@ public class ClientMirrorProvisioningService(
         // The tracking row is the authority on "this client is mirrored into that tenant". Rotating
         // against an untracked pair would mint a secret on some unrelated client that happens to
         // share the id in the child tenant.
-        var lookup = await parentRepo.GetRtEntitiesByTypeAsync<RtClientMirror>(
-            parentSession,
-            RtEntityQueryOptions.Create()
-                .FieldFilter(
-                    nameof(RtClientMirror.ParentClientId),
-                    FieldFilterOperator.Equals,
-                    parentClientId)
-                .FieldFilter(
-                    nameof(RtClientMirror.ChildTenantId),
-                    FieldFilterOperator.Equals,
-                    childTenantId));
-        var mirrorRow = lookup.Items.FirstOrDefault();
+        var mirrorRow = await FindTrackingRowAsync(parentRepo, parentSession, parentClientId, childTenantId);
         if (mirrorRow == null)
         {
             return null;

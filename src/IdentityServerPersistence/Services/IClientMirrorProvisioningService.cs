@@ -41,7 +41,10 @@ public interface IClientMirrorProvisioningService
     /// <remarks>
     /// Idempotent: replaying it produces the same end state, only with a higher version
     /// counter on each mirror. Failures on individual child tenants do not abort the loop —
-    /// each failure is recorded in the result.
+    /// each failure is recorded in the result. A mirror whose child is outside the parent's
+    /// subtree (or whose subtree cannot be read) gets no widening write — no insert, no added
+    /// secret, role or CORS origin — only the removal of secrets the parent no longer holds;
+    /// it is counted as skipped.
     /// </remarks>
     Task<ClientMirrorSyncResult> SyncMirrorsForClientAsync(
         string parentTenantId, RtClient parentClient);
@@ -51,6 +54,9 @@ public interface IClientMirrorProvisioningService
     /// <paramref name="parentTenantId"/> with its parent client and repairs the ones that differ (secrets incl. expiry,
     /// enabled state, grant types, scopes, URIs, every other client attribute). A tracked mirror whose parent client is
     /// missing in two consecutive passes is removed; a missing mirror is re-created while its tracking row exists.
+    /// A mirror whose child is outside the parent's subtree is never re-created or widened: it is reported
+    /// (<see cref="ClientMirrorReconciliationResult.MirrorsOutOfSubtree" />) and only narrowed (secrets the parent no longer
+    /// holds are removed); its tracking row is dropped once the mirror is gone in the child.
     /// Called periodically by the mirror reconciliation job.
     /// </summary>
     /// <remarks>
@@ -131,9 +137,19 @@ public interface IClientMirrorProvisioningService
 
     /// <summary>
     /// Removes a single mirror (drops the child-side <c>RtClient</c> and the
-    /// parent's tracking row). Returns false if no mirror was tracked for that pair.
+    /// parent's tracking row). Returns false if no mirror was tracked for that pair. A child outside the
+    /// parent's subtree is removable only while the parent tracks exactly that pair; otherwise
+    /// <see cref="ClientMirrorScopeException" />.
     /// </summary>
     Task<bool> RemoveMirrorAsync(
+        string parentTenantId, string parentClientId, string childTenantId);
+
+    /// <summary>
+    /// Removes the mirror of a pair the parent tracks, whatever the subtree says: the clients of the child that carry the
+    /// parent's mirror marker and the tracking row. For a child outside the caller's or the parent's subtree (a stale
+    /// mirror). Returns false, and touches nothing, when the parent tracks no mirror of that client in that tenant.
+    /// </summary>
+    Task<bool> RemoveStaleMirrorAsync(
         string parentTenantId, string parentClientId, string childTenantId);
 
     /// <summary>
@@ -194,9 +210,13 @@ public sealed record ClientMirrorProvisioningResult(
     int AlreadyPresent);
 
 /// <summary>Summary of one sync run.</summary>
+/// <param name="MirrorsSynced">Mirrors written from the parent client.</param>
+/// <param name="MirrorsFailed">Mirrors whose sync failed; the reconciliation repairs them.</param>
+/// <param name="MirrorsSkipped">Mirrors outside the parent's subtree (or with an unknown subtree): only narrowed.</param>
 public sealed record ClientMirrorSyncResult(
     int MirrorsSynced,
-    int MirrorsFailed);
+    int MirrorsFailed,
+    int MirrorsSkipped = 0);
 
 /// <summary>Summary of one reconciliation pass over the mirrors tracked in one parent tenant (AB#8019).</summary>
 /// <param name="MirrorsChecked">Tracking rows looked at.</param>
@@ -205,13 +225,17 @@ public sealed record ClientMirrorSyncResult(
 /// <param name="MirrorsRemoved">Mirrors removed because their parent client no longer exists.</param>
 /// <param name="MirrorsSkipped">Child tenant not reachable, or the mirror changed concurrently; the next pass retries.</param>
 /// <param name="MirrorsFailed">Mirrors whose reconciliation threw; logged, the next pass retries.</param>
+/// <param name="MirrorsOutOfSubtree">
+///     Mirrors whose child is outside the parent's subtree: not reconciled (only narrowed), reported with a Warning.
+/// </param>
 public sealed record ClientMirrorReconciliationResult(
     int MirrorsChecked,
     int MirrorsInSync,
     int MirrorsRepaired,
     int MirrorsRemoved,
     int MirrorsSkipped,
-    int MirrorsFailed)
+    int MirrorsFailed,
+    int MirrorsOutOfSubtree = 0)
 {
     /// <summary>Nothing tracked.</summary>
     public static ClientMirrorReconciliationResult Empty { get; } = new(0, 0, 0, 0, 0, 0);
@@ -220,7 +244,8 @@ public sealed record ClientMirrorReconciliationResult(
     public ClientMirrorReconciliationResult Add(ClientMirrorReconciliationResult other) => new(
         MirrorsChecked + other.MirrorsChecked, MirrorsInSync + other.MirrorsInSync,
         MirrorsRepaired + other.MirrorsRepaired, MirrorsRemoved + other.MirrorsRemoved,
-        MirrorsSkipped + other.MirrorsSkipped, MirrorsFailed + other.MirrorsFailed);
+        MirrorsSkipped + other.MirrorsSkipped, MirrorsFailed + other.MirrorsFailed,
+        MirrorsOutOfSubtree + other.MirrorsOutOfSubtree);
 }
 
 /// <summary>Summary of one cleanup run.</summary>
