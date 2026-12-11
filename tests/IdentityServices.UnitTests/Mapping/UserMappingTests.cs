@@ -134,10 +134,12 @@ public class UserMappingTests
     public void ApplyTo_ChangedAddress_OfAnUnconfirmedUser_StaysUnconfirmed()
     {
         var user = MappingSampleFactory.UserWithLogins();
+        user.Email = "jane@example.com";
         user.EmailConfirmed = false;
 
-        new UserDto { Name = user.UserName!, Email = user.Email }.ApplyTo(user);
+        new UserDto { Name = user.UserName!, Email = "other@example.com" }.ApplyTo(user);
 
-        user.EmailConfirmed.Should().BeFalse("an unchanged address never confirms anything");
+        user.Email.Should().Be("other@example.com");
+        user.EmailConfirmed.Should().BeFalse("an address change never confirms anything");
     }
 }
