@@ -444,7 +444,9 @@ access through them):
   lookup, is answered `403` as before, also with `RoleEnforcement=Enforce`.
 - The child's administrator deletes the mirror client in their own tenant. It is not re-created by any later pass or
   sync, and the next pass drops the provider's row.
-- `Client.RotateMirrorSecret-1`, provisioning and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
+- `Client.RotateMirrorSecret-1`, provisioning (including the backfill `Client.ProvisionMirrors-1` and dynamic client
+  registration, which check every listed child against the subtree and skip a child outside it or an unreadable subtree)
+  and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
 
 **Residual risk.** An out-of-subtree mirror keeps its current, unrevoked secrets, roles, `Enabled` state,
 scopes, grant types and URIs until it is removed; only the secret removal and the client deletion above reach it. The Warning and the metric make it visible, and the tenant move refuses to move a tenant
@@ -463,11 +465,16 @@ The identity migration 23 → 24 (`ClientMirrorTenantIdMigration`, run in every 
 are merged into one: the highest `SecretHashVersion` stays, then the newest `ProvisionedAt`. The role tracking of the
 other rows is merged into the kept row: declined roles are the union of all rows (a role the child's administrator
 removed stays removed), managed roles the union minus the declined ones. The merged kept row is written **before** any
-other row is erased, so a failed write erases nothing and the next run merges again. The unique index on (client,
+other row is erased, so a failed write erases nothing and the rows stay as they were (see below). The unique index on (client,
 child) allows the new spelling only once no other row holds it: when one of the erased rows already has the
 lower-case spelling, the merged role tracking is written first in the old spelling, the other rows are erased, and then
 the kept row gets the new spelling. It is idempotent and logs the number of changed, merged and failed rows per tenant;
-a row that cannot be written is logged and does not stop the others. Afterwards a row provisioned as `TENANT-A` is
+a row that cannot be written is logged (an Error per row with its client id and child, and a Warning with the
+number of failed rows) and does not stop the others. The migration still counts as done (version 24): a failed row is
+**not** retried automatically, because a failed migration would stop the tenant's setup on every start. Such a row
+stays fail-closed: the subtree check compares the normalized form of its child, so a row of a child outside the subtree
+gets no re-created mirror and no widening write; only a lookup by the normalized id (removal, tenant delete cleanup)
+does not find it until it is fixed by hand or by a later write. Afterwards a row provisioned as `TENANT-A` is
 removed by `UnprovisionClientFromTenant -ctid tenant-a` and by `-ctid TENANT-A`, and deleting tenant `tenant-a` drops its rows.
 The migration is forward-only; an older identity image works with lower-case rows as long as callers pass the
 lower-case id.

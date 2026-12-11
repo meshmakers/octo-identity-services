@@ -1479,6 +1479,13 @@ public class ClientMirrorProvisioningService(
             ? await systemContext.GetAllTenantsAsync(adminSession)
             : await parentContext.GetChildTenantsAsync(adminSession);
 
+        // The child list of an ordinary parent comes from raw child rows (its own database plus registry rows stamped
+        // with it), which can name a tenant the registry no longer attributes to it. Every listed child is checked
+        // against the subtree before anything is written there: a child outside it, or a subtree that cannot be read,
+        // gets no insert and no re-convergence of a tracked mirror; its tracking row stays. The system tenant as parent
+        // reaches every tenant, so its classifier answers inside without a lookup.
+        var membershipOf = await GetSubtreeClassifierAsync(parentTenantId);
+
         var considered = 0;
         var newly = 0;
         var present = 0;
@@ -1488,6 +1495,17 @@ public class ClientMirrorProvisioningService(
             cancellationToken.ThrowIfCancellationRequested();
             if (onlyNamedClient && string.Equals(parentTenantId, child.TenantId, StringComparison.OrdinalIgnoreCase))
             {
+                continue;
+            }
+
+            var membership = membershipOf(child.TenantId);
+            if (membership != SubtreeMembership.Inside)
+            {
+                if (membership == SubtreeMembership.Outside)
+                {
+                    LogOutOfSubtree(parentClientId, parentTenantId, child.TenantId);
+                }
+
                 continue;
             }
 

@@ -29,7 +29,7 @@ namespace IdentityServerPersistence.Services.Migrations;
 ///     <para>
 ///         Idempotent: a second run finds every row normalized and changes nothing. It logs the number of changed and
 ///         merged rows. The migration runs per tenant (tenant setup); a row that cannot be written is logged and counted
-///         and does not stop the other rows; a tenant whose rows cannot be read fails like every other migration, which
+///         (a Warning when any failed), does not stop the other rows and is not retried; a tenant whose rows cannot be read fails like every other migration, which
 ///         does not touch the other tenants.
 ///     </para>
 /// </remarks>
@@ -57,7 +57,9 @@ internal class ClientMirrorTenantIdMigration(ILogger<ClientMirrorTenantIdMigrati
         }
 
         var result = await NormalizeAsync(repository, rows, tenantContext.TenantId);
-        logger.LogInformation(
+        // A failed row is not retried (the version is still advanced): a failing migration would stop the tenant's setup on
+        // every start. The row stays fail-closed, the subtree check compares the normalized form of its child.
+        logger.Log(result.Failed > 0 ? LogLevel.Warning : LogLevel.Information,
             "Client mirror tenant id normalization for tenant {TenantId}: {Changed} row(s) changed, {Merged} row(s) merged, {Failed} row(s) failed",
             tenantContext.TenantId, result.Changed, result.Merged, result.Failed);
         return MigrationResult.Success();

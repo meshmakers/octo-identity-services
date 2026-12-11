@@ -12,7 +12,9 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   Each such mirror is reported with a Warning per pass and counted by `identity.client_mirror.reconciled` with the new
   label value `outcome=out_of_subtree`; its tracking row is dropped once the mirror is gone in the child, and a mirror
   deleted by the child's administrator is not re-created. A subtree that cannot be read is never treated as inside: no
-  widening write and nothing deleted, the next pass decides. `Client.SetMirrorRoles-1` skips such children. The
+  widening write and nothing deleted, the next pass decides. `Client.SetMirrorRoles-1` skips such children, and the
+  backfill `Client.ProvisionMirrors-1` and dynamic client registration check every listed child against the provider's
+  subtree and write nothing into a child outside it (or when the subtree cannot be read). The
   provider can remove a stale mirror with `Client.RemoveMirror-1` while it tracks exactly that client and child (only
   clients carrying its mirror marker are erased; audit detail `staleOutOfSubtree`); without that row the call stays
   `OUT_OF_SCOPE`; the REST route (`DELETE {tenant}/v1/clients/{clientId}/mirrors/{childTenantId}`) keeps its target
@@ -21,7 +23,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   trimmed and lower-cased on every entry and row write, and the identity migration 23 -> 24
   (`ClientMirrorTenantIdMigration`) lower-cases the existing `System.Identity/ClientMirror` rows and merges the rows
   that then collide (their role tracking merged, declined roles stay declined), so a row stored in another spelling
-  can be removed, rotated and cleaned up on tenant delete. No CK
+  can be removed, rotated and cleaned up on tenant delete; a row it cannot write is logged and not retried, and stays
+  fail-closed (the subtree check compares its normalized child). No CK
   model change. Docs: `docs/client-mirroring.md`.
 - Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the

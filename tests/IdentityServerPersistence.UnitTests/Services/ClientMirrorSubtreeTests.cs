@@ -30,6 +30,7 @@ public class ClientMirrorSubtreeTests
     private const string Provider = "provider";
     private const string Child = "moved";
     private const string ClientId = "ci-deploy";
+    private const string InsideChild = "inside";
     private const string OutOfSubtreeText = "Client mirror outside the provider's subtree";
 
     private readonly ISystemContext _systemContext = Substitute.For<ISystemContext>();
@@ -38,6 +39,8 @@ public class ClientMirrorSubtreeTests
     private readonly ITenantRepository _childRepo = Substitute.For<ITenantRepository>();
     private readonly IOctoSession _parentSession = Substitute.For<IOctoSession>();
     private readonly IOctoSession _childSession = Substitute.For<IOctoSession>();
+    private readonly ITenantRepository _insideRepo = Substitute.For<ITenantRepository>();
+    private readonly IOctoSession _insideSession = Substitute.For<IOctoSession>();
     private readonly ILogger<ClientMirrorProvisioningService> _logger =
         Substitute.For<ILogger<ClientMirrorProvisioningService>>();
     private readonly ClientMirrorProvisioningService _sut;
@@ -483,6 +486,116 @@ public class ClientMirrorSubtreeTests
         ClientMirrorProvisioningService.NarrowSecrets(mirror.ClientSecrets, parent.ClientSecrets).Should().BeNull();
     }
 
+    // ----- a row the tenant id migration could not normalize ------------------------------------------------------------
+
+    private const string UnmigratedChild = " MOVED";
+
+    private RtClientMirror UnmigratedRow()
+    {
+        // The migration logs such a row and does not retry it; the subtree check compares the normalized form, so the
+        // row is still judged by the child it names.
+        _systemContext.TryFindTenantRepositoryAsync(UnmigratedChild).Returns(_childRepo);
+        var row = Row();
+        row.ChildTenantId = UnmigratedChild;
+        return row;
+    }
+
+    [Fact]
+    public async Task Reconcile_AnUnmigratedRowOutsideTheSubtree_MirrorMissing_IsNotReCreated()
+    {
+        ChildIsOutside();
+        SetupRows(UnmigratedRow());
+        SetupParentClients(Client(("SharedSecret", "h1", null)));
+        SetupChildClients();
+
+        var result = await _sut.ReconcileMirrorsAsync(Provider, Ct);
+
+        result.MirrorsRepaired.Should().Be(0);
+        await AssertNothingWrittenInTheChildAsync();
+    }
+
+    [Fact]
+    public async Task Sync_AnUnmigratedRowOutsideTheSubtree_AddsNothingWidening()
+    {
+        ChildIsOutside();
+        SetupRows(UnmigratedRow());
+        var parent = Client(("SharedSecret", "h1", null), ("SharedSecret", "h-new", null));
+        parent.AllowedScopes = new AttributeStringValueList { "octo_api", "extra" };
+        SetupParentClients(parent);
+        SetupChildClients(Mirror(("SharedSecret", "h1", null)));
+
+        var result = await _sut.SyncMirrorsForClientAsync(Provider, parent);
+
+        result.MirrorsSynced.Should().Be(0);
+        await AssertNothingWrittenInTheChildAsync();
+        WarningsContaining(OutOfSubtreeText).Should().ContainSingle();
+    }
+
+    // ----- backfill (Client.ProvisionMirrors-1, dynamic registration) ---------------------------------------------------
+
+    [Fact]
+    public async Task Backfill_AListedChildOutsideTheSubtree_WithoutATrackingRow_GetsNothing_TheChildInsideIsProvisioned()
+    {
+        // The provider's own child rows still name the moved tenant; the registry walk no longer does.
+        SetupBackfill(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { InsideChild });
+        SetupRows();
+
+        var result = await _sut.ProvisionForAllChildTenantsAsync(Provider, ClientId);
+
+        result.Should().NotBeNull();
+        result!.ChildTenantsConsidered.Should().Be(1, "only the child inside the subtree is considered");
+        await AssertNothingWrittenInTheChildAsync();
+        await _systemContext.DidNotReceive().TryFindTenantRepositoryAsync(Child);
+        await _parentRepo.DidNotReceive().InsertOneRtEntityAsync(_parentSession,
+            Arg.Is<RtClientMirror>(r => r.ChildTenantId == Child));
+        await _insideRepo.Received(1).InsertOneRtEntityAsync(_insideSession, Arg.Any<RtClient>());
+        await _parentRepo.Received(1).InsertOneRtEntityAsync(_parentSession,
+            Arg.Is<RtClientMirror>(r => r.ChildTenantId == InsideChild));
+        WarningsContaining(OutOfSubtreeText).Should().ContainSingle().Which.Should().Contain($"child='{Child}'");
+    }
+
+    [Fact]
+    public async Task Backfill_ATrackedMirrorOutsideTheSubtree_DeletedInTheChild_IsNotReCreated_TheRowStays()
+    {
+        // Only the moved child is listed: the tracking row query answers this row for any child of the test.
+        SetupBackfill(new HashSet<string>(StringComparer.OrdinalIgnoreCase), withInsideChild: false);
+        SetupRows(Row());
+
+        await _sut.ProvisionForAllChildTenantsAsync(Provider, ClientId);
+
+        await AssertNothingWrittenInTheChildAsync();
+        await _parentRepo.DidNotReceiveWithAnyArgs()
+            .DeleteOneRtEntityByRtIdAsync<RtClientMirror>(default!, default, default!);
+        await _parentRepo.DidNotReceiveWithAnyArgs()
+            .ReplaceOneRtEntityByIdAsync(default!, default, default(RtClientMirror)!, default);
+    }
+
+    [Fact]
+    public async Task Backfill_AnUnknownSubtree_WritesIntoNoChild()
+    {
+        SetupBackfill(descendants: null);
+        SetupRows();
+
+        var result = await _sut.ProvisionForAllChildTenantsAsync(Provider, ClientId);
+
+        result!.ChildTenantsConsidered.Should().Be(0);
+        await AssertNothingWrittenInTheChildAsync();
+        await _insideRepo.DidNotReceiveWithAnyArgs().InsertOneRtEntityAsync(default!, default(RtClient)!);
+        await _parentRepo.DidNotReceiveWithAnyArgs().InsertOneRtEntityAsync(default!, default(RtClientMirror)!);
+    }
+
+    [Fact]
+    public async Task DynamicRegistration_AListedChildOutsideTheSubtree_GetsNothing()
+    {
+        SetupBackfill(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { InsideChild });
+        SetupRows();
+
+        await _sut.ProvisionSingleClientAcrossTenantsAsync(Provider, ClientId, Ct);
+
+        await AssertNothingWrittenInTheChildAsync();
+        await _insideRepo.Received(1).InsertOneRtEntityAsync(_insideSession, Arg.Any<RtClient>());
+    }
+
     // ----- metric -----------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -516,6 +629,44 @@ public class ClientMirrorSubtreeTests
     }
 
     // ----- helpers ----------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    ///     A provider (not the system tenant) with a flagged client whose own child rows list the moved tenant
+    ///     (<see cref="Child" />) and, unless <paramref name="withInsideChild" /> is false, <see cref="InsideChild" />; the
+    ///     subtree read answers <paramref name="descendants" />. Neither child holds a client yet.
+    /// </summary>
+    private void SetupBackfill(IReadOnlySet<string>? descendants, bool withInsideChild = true)
+    {
+        var context = Substitute.For<ITenantContext>();
+        context.TenantId.Returns(Provider);
+        context.GetTenantRepositoryAsAdmin().Returns(_parentRepo);
+        var adminSession = Substitute.For<IOctoAdminSession>();
+        context.GetAdminSessionAsync().Returns(adminSession);
+        var listed = new List<OctoTenant> { new(Child, "db-" + Child, Provider) };
+        if (withInsideChild)
+        {
+            listed.Add(new OctoTenant(InsideChild, "db-" + InsideChild, Provider));
+        }
+
+        var children = Substitute.For<IResultSet<OctoTenant>>();
+        children.Items.Returns(listed);
+        context.GetChildTenantsAsync(Arg.Any<IOctoAdminSession>(), Arg.Any<int?>(), Arg.Any<int?>()).Returns(children);
+        _systemContext.TryFindTenantContextAsync(Provider).Returns(context);
+        _discovery.GetScopeDescendantsAsync(Provider).Returns(descendants);
+
+        _insideRepo.GetSessionAsync().Returns(_insideSession);
+        _insideRepo.TenantId.Returns(InsideChild);
+        _systemContext.TryFindTenantRepositoryAsync(InsideChild).Returns(_insideRepo);
+        var noClients = Substitute.For<IResultSet<RtClient>>();
+        noClients.Items.Returns(Array.Empty<RtClient>());
+        _insideRepo.GetRtEntitiesByTypeAsync<RtClient>(_insideSession, Arg.Any<RtEntityQueryOptions>())
+            .Returns(noClients);
+
+        var parent = Client(("SharedSecret", "h1", null));
+        parent.AutoProvisionInChildTenants = true;
+        SetupParentClients(parent);
+        SetupChildClients();
+    }
 
     private void UnknownSubtree(bool throws)
     {
