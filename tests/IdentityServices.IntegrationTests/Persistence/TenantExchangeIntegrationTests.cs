@@ -415,7 +415,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
             CrossTenantShadowUserName.Build(homeTenantId, homeUserName), exactUserName: true);
 
         var result = await (await CreateExchangeProcessorAsync(systemContext, targetTenantId))
-            .ResolveExchangeSourceAsync(targetTenantId, siblingTenantId, shadowUserId.ToString());
+            .ResolveExchangeSourceAsync(targetTenantId, siblingTenantId, shadowUserId.ToString(),
+                subjectIsFromVerifiedHome: true);
 
         result.Should().NotBeNull("the home identity is an ancestor of the target and mapped there");
         result!.SourceTenantId.Should().Be(homeTenantId);
@@ -727,7 +728,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var fromHome = await processor.ExchangeAsync(
             nested.RootTenantId, nested.UserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false);
         var fromShadow = await processor.ExchangeAsync(
-            nested.IntermediateTenantId, nested.ShadowUserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false);
+            nested.IntermediateTenantId, nested.ShadowUserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false,
+            subjectIsFromVerifiedHome: true);
 
         fromHome.Error.Should().BeNull("the home token of the same person reaches B");
         fromShadow.Error.Should().BeNull("the A-scoped token reaches B through the home mapping");

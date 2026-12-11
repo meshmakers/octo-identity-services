@@ -165,6 +165,42 @@ public class CrossTenantLoginTests
         result.Value!.Token.Should().NotBeNullOrEmpty();
     }
 
+    [Theory]
+    [InlineData("pwd", false)]
+    [InlineData("external", false)]
+    [InlineData(null, false)]
+    [InlineData(CrossTenantSignIn.AuthenticationMethod, true)]
+    public async Task GetCrossTenantToken_ForAShadowUser_NeedsASessionFromItsHomeIdentity(
+        string? sessionAuthenticationMethod, bool expectToken)
+    {
+        var userId = Guid.NewGuid().ToString("N");
+        var sessionClaims = CreateAuthenticatedUser(userId, "xt_home_victim").Claims.ToList();
+        if (sessionAuthenticationMethod != null)
+        {
+            sessionClaims.Add(new Claim("amr", sessionAuthenticationMethod));
+        }
+
+        SetupControllerContext("sibling", new ClaimsPrincipal(new ClaimsIdentity(sessionClaims, "TestAuth")));
+        _crossTenantAuthService.ValidateCrossTenantAccessAsync("meshtest", "sibling", userId)
+            .Returns(new CrossTenantAuthResult
+            {
+                SourceTenantId = "sibling",
+                SourceUserId = userId,
+                SourceUserName = "xt_home_victim"
+            });
+
+        var result = await _sut.GetCrossTenantToken(new CrossTenantTokenRequestDto { TargetTenantId = "meshtest" });
+
+        if (expectToken)
+        {
+            result.Value!.Token.Should().NotBeNullOrEmpty();
+        }
+        else
+        {
+            result.Result.Should().BeOfType<ForbidResult>();
+        }
+    }
+
     [Fact]
     public async Task GetCrossTenantToken_WithUnauthenticatedUser_ReturnsUnauthorized()
     {
@@ -348,7 +384,7 @@ public class CrossTenantLoginTests
         result.Value.Should().NotBeNull();
         result.Value!.Success.Should().BeTrue();
         result.Value.RedirectUrl.Should().Be("/meshtest/manage");
-        await _signInManager.Received(1).SignInAsync(localUser, false);
+        await _signInManager.Received(1).SignInWithClaimsAsync(localUser, false, Arg.Is(CarriesCrossTenantProvenance()));
     }
 
     [Fact]
@@ -491,7 +527,7 @@ public class CrossTenantLoginTests
         result.Value.Should().NotBeNull();
         result.Value!.Success.Should().BeFalse();
         result.Value.ErrorMessage.Should().Contain("Self-registration");
-        await _signInManager.DidNotReceive().SignInAsync(Arg.Any<RtUser>(), Arg.Any<bool>());
+        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
     }
 
     [Fact]
@@ -526,7 +562,7 @@ public class CrossTenantLoginTests
         // Assert
         result.Value.Should().NotBeNull();
         result.Value!.Success.Should().BeTrue();
-        await _signInManager.Received(1).SignInAsync(localUser, false);
+        await _signInManager.Received(1).SignInWithClaimsAsync(localUser, false, Arg.Is(CarriesCrossTenantProvenance()));
     }
 
     [Fact]
@@ -559,7 +595,7 @@ public class CrossTenantLoginTests
             new CrossTenantLoginRequestDto { Token = token });
 
         result.Value!.Success.Should().BeTrue();
-        await _signInManager.Received(1).SignInAsync(existingShadow, false);
+        await _signInManager.Received(1).SignInWithClaimsAsync(existingShadow, false, Arg.Is(CarriesCrossTenantProvenance()));
         await _loginGroupAssignmentService.DidNotReceive()
             .AssignGroupsAsync(Arg.Any<RtUser>(), Arg.Any<RtIdentityProvider?>());
     }
@@ -640,9 +676,16 @@ public class CrossTenantLoginTests
     ///     Arranges a tenant switch in <c>meshtest</c> by the caller <c>xt_OctoSystem_admin</c>, whose source identity
     ///     in <c>OctoSystem</c> is <paramref name="sourceUserId" />.
     /// </summary>
-    private void SetupTenantSwitch(string sourceUserId, RtUser caller)
+    private void SetupTenantSwitch(string sourceUserId, RtUser caller,
+        string? sessionAuthenticationMethod = CrossTenantSignIn.AuthenticationMethod)
     {
-        SetupControllerContext("meshtest", CreateAuthenticatedUser(caller.RtId.ToString(), caller.UserName!));
+        var sessionClaims = CreateAuthenticatedUser(caller.RtId.ToString(), caller.UserName!).Claims.ToList();
+        if (sessionAuthenticationMethod != null)
+        {
+            sessionClaims.Add(new Claim("amr", sessionAuthenticationMethod));
+        }
+
+        SetupControllerContext("meshtest", new ClaimsPrincipal(new ClaimsIdentity(sessionClaims, "TestAuth")));
         _userManager.FindByIdAsync(caller.RtId.ToString()).Returns(caller);
         _userManager.GetRolesAsync(Arg.Any<RtUser>()).Returns(new List<string>());
         _crossTenantAuthService.FindUserIdByNameInTenantAsync("OctoSystem", "admin").Returns(sourceUserId);
@@ -694,7 +737,7 @@ public class CrossTenantLoginTests
         result.Value.ErrorMessage.Should().Contain("Self-registration");
         await _crossTenantUserProvisioningService.DidNotReceiveWithAnyArgs()
             .FindOrCreateCrossTenantUserAsync(default!, default!, default);
-        await _signInManager.DidNotReceive().SignInAsync(Arg.Any<RtUser>(), Arg.Any<bool>());
+        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
     }
 
     [Fact]
@@ -716,8 +759,47 @@ public class CrossTenantLoginTests
         var result = await _sut.SwitchTenant(new TenantSwitchRequestDto { SourceTenantId = "OctoSystem" });
 
         result.Value!.Success.Should().BeTrue(result.Value.ErrorMessage);
-        await _signInManager.Received(1).SignInAsync(shadow, false);
+        await _signInManager.Received(1).SignInWithClaimsAsync(shadow, false, Arg.Is(CarriesCrossTenantProvenance()));
     }
+
+    [Theory]
+    [InlineData("pwd")]
+    [InlineData("impersonation")]
+    [InlineData(null)]
+    public async Task TenantSwitch_ShadowUserSessionNotFromItsHomeIdentity_IsRefused(string? sessionAuthenticationMethod)
+    {
+        var sourceUserId = Guid.NewGuid().ToString("N");
+        var caller = new RtUser { RtId = OctoObjectId.GenerateNewId(), UserName = "xt_OctoSystem_admin" };
+        SetupTenantSwitch(sourceUserId, caller, sessionAuthenticationMethod);
+
+        var result = await _sut.SwitchTenant(new TenantSwitchRequestDto { SourceTenantId = "OctoSystem" });
+
+        result.Value!.Success.Should().BeFalse();
+        await _crossTenantAuthService.DidNotReceiveWithAnyArgs()
+            .ValidateCrossTenantAccessAsync(default!, default!, default!);
+        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
+    }
+
+    [Fact]
+    public async Task TenantSwitch_SessionFromAnExchange_IsJudgedAsItsHomeIdentity()
+    {
+        var sourceUserId = Guid.NewGuid().ToString("N");
+        var caller = new RtUser { RtId = OctoObjectId.GenerateNewId(), UserName = "xt_OctoSystem_admin" };
+        SetupTenantSwitch(sourceUserId, caller, CrossTenantSignIn.ExchangeAuthenticationMethod);
+        _crossTenantUserProvisioningService.FindCrossTenantUserAsync(Arg.Any<CrossTenantAuthResult>()).Returns(caller);
+        _crossTenantUserProvisioningService.FindOrCreateCrossTenantUserAsync(
+                Arg.Any<CrossTenantAuthResult>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns(caller);
+
+        var result = await _sut.SwitchTenant(new TenantSwitchRequestDto { SourceTenantId = "OctoSystem" });
+
+        result.Value!.Success.Should().BeTrue(result.Value.ErrorMessage);
+        await _signInManager.Received(1)
+            .SignInWithClaimsAsync(caller, false, Arg.Is(CarriesCrossTenantProvenance()));
+    }
+
+    private static System.Linq.Expressions.Expression<Predicate<IEnumerable<Claim>>> CarriesCrossTenantProvenance() =>
+        claims => claims.Any(claim => claim.Type == "amr" && claim.Value == CrossTenantSignIn.AuthenticationMethod);
 
     #endregion
 }

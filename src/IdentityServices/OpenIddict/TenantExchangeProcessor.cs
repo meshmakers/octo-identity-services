@@ -81,7 +81,7 @@ public class TenantExchangeProcessor(
     private const string AccessTokenTypeIdentifier = "urn:ietf:params:oauth:token-type:access_token";
 
     /// <summary>The <c>amr</c> value recorded on exchanged tokens for auditability.</summary>
-    public const string AuthenticationMethod = "token_exchange";
+    public const string AuthenticationMethod = CrossTenantSignIn.ExchangeAuthenticationMethod;
 
     /// <summary>
     ///     Stable, machine-readable prefix of the <c>error_description</c> of the denial that is returned
@@ -381,7 +381,8 @@ public class TenantExchangeProcessor(
         }
 
         return await ExchangeAsync(sourceTenantId, sourceUserId!, targetTenantId,
-            subjectHasSecondFactor: SecondFactorEvidence.IsPresent(claims));
+            subjectHasSecondFactor: SecondFactorEvidence.IsPresent(claims),
+            subjectIsFromVerifiedHome: CrossTenantSignIn.IsFromVerifiedHomeIdentity(claims));
     }
 
     /// <summary>
@@ -394,11 +395,17 @@ public class TenantExchangeProcessor(
     /// <param name="sourceUserId">Subject of the subject token.</param>
     /// <param name="targetTenantId">The tenant the token is exchanged into.</param>
     /// <param name="subjectHasSecondFactor">The subject token carries <c>amr=mfa</c> (AB#7804).</param>
+    /// <param name="subjectIsFromVerifiedHome">
+    ///     The subject token comes from a session identity established from the verified home identity
+    ///     (<see cref="CrossTenantSignIn" />); only then is an <c>xt_</c> subject also judged as its home identity.
+    /// </param>
     internal async Task<ExchangeOutcome> ExchangeAsync(
-        string sourceTenantId, string sourceUserId, string targetTenantId, bool subjectHasSecondFactor)
+        string sourceTenantId, string sourceUserId, string targetTenantId, bool subjectHasSecondFactor,
+        bool subjectIsFromVerifiedHome = false)
     {
         // (b2)+(c) Pick the source identity and run the B-authorization gate on it.
-        var crossTenantResult = await ResolveExchangeSourceAsync(targetTenantId, sourceTenantId, sourceUserId);
+        var crossTenantResult = await ResolveExchangeSourceAsync(targetTenantId, sourceTenantId, sourceUserId,
+            subjectIsFromVerifiedHome);
         if (crossTenantResult == null)
         {
             logger.LogWarning(
@@ -409,7 +416,8 @@ public class TenantExchangeProcessor(
             // role left, or it was removed after the user switched in (tenant_not_provisioned). Nothing is created in T
             // either way (AB#8304). Every candidate the gate judged counts: for an xt_ source the grant may be held by
             // its home identity.
-            switch (await FindSiblingGrantRefusalAsync(targetTenantId, sourceTenantId, sourceUserId))
+            switch (await FindSiblingGrantRefusalAsync(targetTenantId, sourceTenantId, sourceUserId,
+                        subjectIsFromVerifiedHome))
             {
                 case SiblingGrantRefusal.NotPermitted:
                     await RaiseExchangeFailureAsync(sourceUserId, sourceTenantId, targetTenantId,
@@ -745,11 +753,12 @@ public class TenantExchangeProcessor(
     ///     reach the target.
     /// </summary>
     internal async Task<CrossTenantAuthResult?> ResolveExchangeSourceAsync(
-        string targetTenantId, string sourceTenantId, string sourceUserId)
+        string targetTenantId, string sourceTenantId, string sourceUserId, bool subjectIsFromVerifiedHome = false)
     {
         CrossTenantAuthResult? authorizedWithoutMapping = null;
 
-        foreach (var (candidateTenantId, candidateUserId) in await GetSourceCandidatesAsync(sourceTenantId, sourceUserId))
+        var candidates = await GetSourceCandidatesAsync(sourceTenantId, sourceUserId, subjectIsFromVerifiedHome);
+        foreach (var (candidateTenantId, candidateUserId) in candidates)
         {
             var candidateResult = await crossTenantAuthService.ValidateCrossTenantAccessAsync(
                 targetTenantId, candidateTenantId, candidateUserId);
@@ -777,9 +786,10 @@ public class TenantExchangeProcessor(
     ///     judges), or <see cref="SiblingGrantRefusal.None" />.
     /// </summary>
     private async Task<SiblingGrantRefusal> FindSiblingGrantRefusalAsync(string targetTenantId, string sourceTenantId,
-        string sourceUserId)
+        string sourceUserId, bool subjectIsFromVerifiedHome)
     {
-        foreach (var (candidateTenantId, candidateUserId) in await GetSourceCandidatesAsync(sourceTenantId, sourceUserId))
+        var candidates = await GetSourceCandidatesAsync(sourceTenantId, sourceUserId, subjectIsFromVerifiedHome);
+        foreach (var (candidateTenantId, candidateUserId) in candidates)
         {
             var refusal = await crossTenantAuthService.GetSiblingGrantRefusalAsync(targetTenantId, candidateTenantId,
                 candidateUserId);
@@ -794,15 +804,25 @@ public class TenantExchangeProcessor(
 
     /// <summary>
     ///     The source identities an exchange is judged for: the immediate source, plus — for an <c>xt_</c> shadow user —
-    ///     its home identity when that can be resolved (AB#4966).
+    ///     its home identity when that can be resolved (AB#4966). A shadow user whose session does not come from the verified
+    ///     home identity has no candidate at all: its name is data of the source tenant's database and proves nothing, and
+    ///     a shadow user created in the target from it would inherit the roles mapped to every tier of that name.
     /// </summary>
     private async Task<IReadOnlyList<(string TenantId, string UserId)>> GetSourceCandidatesAsync(
-        string sourceTenantId, string sourceUserId)
+        string sourceTenantId, string sourceUserId, bool subjectIsFromVerifiedHome)
     {
         var sourceUserName = await crossTenantAuthService.FindUserNameByIdInTenantAsync(
             sourceTenantId, sourceUserId);
 
         var candidates = new List<(string TenantId, string UserId)> { (sourceTenantId, sourceUserId) };
+
+        if (CrossTenantShadowUserName.IsShadowUserName(sourceUserName) && !subjectIsFromVerifiedHome)
+        {
+            logger.LogWarning(
+                "Token exchange refused: the session of shadow user '{SourceUserId}' in tenant '{SourceTenantId}' was not established from its home identity",
+                sourceUserId, sourceTenantId);
+            return [];
+        }
 
         if (CrossTenantShadowUserName.IsShadowUserName(sourceUserName))
         {

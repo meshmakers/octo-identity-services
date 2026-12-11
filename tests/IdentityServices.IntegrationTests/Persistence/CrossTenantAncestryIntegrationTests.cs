@@ -100,7 +100,7 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
         var auth = await CreateAuthServiceAsync(CrossTenantAncestryMode.Enforce, h.Target);
 
         var result = await (await CreateExchangeProcessorAsync(auth, h.Target))
-            .ResolveExchangeSourceAsync(h.Target, sibling, shadow.Id.ToString());
+            .ResolveExchangeSourceAsync(h.Target, sibling, shadow.Id.ToString(), subjectIsFromVerifiedHome: true);
 
         result.Should().NotBeNull();
         result!.SourceTenantId.Should().Be(h.Parent);

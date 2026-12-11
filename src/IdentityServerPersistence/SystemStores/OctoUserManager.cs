@@ -49,6 +49,24 @@ public class OctoUserManager(
     : UserManager<RtUser>(store, optionsAccessor, passwordHasher, userValidators, passwordValidators, keyNormalizer,
         errors, services, logger)
 {
+    /// <summary>
+    ///     A cross-tenant shadow user signs in through its home tenant only, so a password stored on it by any means
+    ///     (a restore writes the tenant database directly) never signs it in.
+    /// </summary>
+    public override async Task<bool> CheckPasswordAsync(RtUser user, string password)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        if (CrossTenantShadowUserName.IsShadowUserName(user.UserName))
+        {
+            Logger.LogWarning(
+                "Password sign-in refused for cross-tenant shadow user '{UserId}': shadow users sign in through their home tenant",
+                user.RtId.ToString());
+            return false;
+        }
+
+        return await base.CheckPasswordAsync(user, password).ConfigureAwait(false);
+    }
+
     public override async Task<IdentityResult> AccessFailedAsync(RtUser user)
     {
         ThrowIfDisposed();

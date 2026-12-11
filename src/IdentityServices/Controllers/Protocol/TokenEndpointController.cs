@@ -910,7 +910,7 @@ public class TokenEndpointController(
     private static ClaimsIdentity CreateIdentity() => new(
         TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role);
 
-    private static void CopySessionClaims(ClaimsPrincipal source, ClaimsIdentity target)
+    internal static void CopySessionClaims(ClaimsPrincipal source, ClaimsIdentity target)
     {
         foreach (var type in (string[])
                  [

@@ -73,6 +73,20 @@ claims are never returned by `OctoUserStore.GetClaimsAsync`. The unreachable cro
 `DeviceVerificationController` is gone — a session whose subject is not a user of the device code's tenant gets
 `access_denied`; the session's `amr` is still passed on to the device token.
 
+**Provenance of a shadow user's session:** the `xt_` name of a shadow user is data of the tenant database (a restore
+writes users directly), so it proves nothing on its own. A shadow user is judged as its home identity (the home candidate
+of the token exchange, the source identity of `tenant-switch`) only when its session or subject token carries
+`amr=cross_tenant` (set by `cross-tenant-login`, the 2FA completion of the password fallback and `tenant-switch`) or
+`amr=token_exchange` (`CrossTenantSignIn`). `amr` is never read from stored user claims and survives refresh and the
+security-stamp revalidation. A shadow user signed in any other way (password, external IdP, LDAP, impersonation) crosses
+no tenant boundary: the exchange, `cross-tenant-token` and `tenant-switch` refuse it and log a WARN with the user id
+(judging it as itself would not help: a shadow user created from it in the target gets the roles mapped to every tier
+of its name). `OctoUserManager.CheckPasswordAsync`
+returns `false` for every `xt_` user (prefix in any case), and the parent-tenant password walk of `CrossTenantAuthenticationService`
+skips them, so no stored password signs a shadow user in. Sessions issued
+before this change carry no such `amr` and lose the home fallback until the next sign-in. Tests
+`TenantExchangeShadowUserProvenanceTests`, `OctoUserManagerShadowUserPasswordTests`, `CrossTenantSignInTests`.
+
 **Locked-out or disabled source users:** `ValidateCrossTenantAccessAsync` (every crossing) also refuses a
 locked-out source user and one the `IdentityOptions.SignIn` rules refuse ("disabled"; no separate flag on `RtUser`),
 including every tier of its `xt_` chain.

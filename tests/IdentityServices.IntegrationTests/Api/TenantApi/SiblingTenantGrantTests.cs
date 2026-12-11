@@ -153,11 +153,11 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         (await CreateAsync(target, source, bob, groupIds: [group.Id.ToString()])).StatusCode.Should()
             .Be(HttpStatusCode.Created);
 
-        (await ExchangeAsync(target, other, shadowInOther.Id.ToString())).Outcome.Error.Should()
+        (await ExchangeAsync(target, other, shadowInOther.Id.ToString(), subjectIsFromVerifiedHome: true)).Outcome.Error.Should()
             .BeNull("the home identity holds a permitted grant");
 
         await SetAllowListAsync(source, []);
-        var (refused, _) = await ExchangeAsync(target, other, shadowInOther.Id.ToString());
+        var (refused, _) = await ExchangeAsync(target, other, shadowInOther.Id.ToString(), subjectIsFromVerifiedHome: true);
 
         refused.Error.Should().Be(Errors.AccessDenied);
         refused.ErrorDescription.Should().StartWith(TenantExchangeProcessor.GrantNotPermittedMarker);
@@ -529,7 +529,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
 
     /// <summary>The real exchange (after subject-token validation) with T wired into the request; the roles of the result.</summary>
     private async Task<(TenantExchangeProcessor.ExchangeOutcome Outcome, IList<string> Roles)> ExchangeAsync(
-        string target, string source, string sourceUserId)
+        string target, string source, string sourceUserId, bool subjectIsFromVerifiedHome = false)
     {
         var targetRepo = await RepositoryOfAsync(target);
         var accessor = Factory.Services.GetRequiredService<IHttpContextAccessor>();
@@ -541,7 +541,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         try
         {
             var outcome = await scope.ServiceProvider.GetRequiredService<TenantExchangeProcessor>()
-                .ExchangeAsync(source, sourceUserId, target, subjectHasSecondFactor: false);
+                .ExchangeAsync(source, sourceUserId, target, subjectHasSecondFactor: false, subjectIsFromVerifiedHome);
             IList<string> roles = outcome.ShadowUser == null ? [] : await RolesInAsync(targetRepo, outcome.ShadowUser);
             return (outcome, roles);
         }

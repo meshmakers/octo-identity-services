@@ -1511,6 +1511,15 @@ public class AuthApiController(
             return Forbid();
         }
 
+        if (CrossTenantShadowUserName.IsShadowUserName(crossTenantResult.SourceUserName) &&
+            !CrossTenantSignIn.IsFromVerifiedHomeIdentity(User.Claims))
+        {
+            logger.LogWarning(
+                "Cross-tenant token refused: the session of shadow user '{SourceUserId}' in tenant '{TenantId}' was not established from its home identity",
+                userId, currentTenantId);
+            return Forbid();
+        }
+
         // AB#7804: a user with 2FA crosses the tenant boundary only with a session that proved the second factor.
         // 403 makes the SPA send the user to this tenant's login, where the second factor is asked.
         var secondFactorVerified = SecondFactorEvidence.IsPresent(User.Claims);
@@ -1716,13 +1725,13 @@ public class AuthApiController(
     }
 
     /// <summary>
-    /// Signs the user in; with verified second-factor evidence the session carries <c>amr=mfa</c>, which
-    /// <c>AuthorizeController</c> copies into tokens — so the next hop (grandchild tenant, token exchange) sees it.
+    /// Signs the shadow user in after its home identity was verified. The session carries
+    /// <c>amr=</c><see cref="CrossTenantSignIn.AuthenticationMethod" />, and <c>amr=mfa</c> with verified second-factor
+    /// evidence; <c>AuthorizeController</c> copies both into tokens, so the next hop (grandchild tenant, token exchange,
+    /// tenant switch) sees them.
     /// </summary>
     private Task SignInWithEvidenceAsync(RtUser user, bool isPersistent, bool secondFactorVerified)
-        => secondFactorVerified
-            ? signInManager.SignInWithClaimsAsync(user, isPersistent, [SecondFactorEvidence.CreateClaim()])
-            : signInManager.SignInAsync(user, isPersistent);
+        => signInManager.SignInWithClaimsAsync(user, isPersistent, CrossTenantSignIn.SessionClaims(secondFactorVerified));
 
     private void IssueCrossTenantTwoFactorChallenge(CrossTenantAuthResult crossTenantResult, string targetTenantId,
         bool rememberLogin)
@@ -1952,7 +1961,15 @@ public class AuthApiController(
         // xt_ name chain — never the request body's. The body may only name the tier (tenant) and, optionally,
         // repeat the user id of that tier; any other user id is refused.
         var caller = await userManager.FindByIdAsync(currentUserId);
-        var source = caller == null
+        var sessionIsFromVerifiedHome = CrossTenantSignIn.IsFromVerifiedHomeIdentity(User.Claims);
+        if (caller != null && CrossTenantShadowUserName.IsShadowUserName(caller.UserName) && !sessionIsFromVerifiedHome)
+        {
+            logger.LogWarning(
+                "Tenant switch denied: the session of user '{CallerUserId}' in tenant '{TargetTenantId}' was not established from a home identity",
+                currentUserId, targetTenantId);
+        }
+
+        var source = caller == null || !sessionIsFromVerifiedHome
             ? null
             : await ResolveCallerSourceIdentityAsync(caller, request.SourceTenantId);
         if (source == null ||

@@ -116,7 +116,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns((RtExternalTenantUserMapping?)null);
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
@@ -134,12 +134,41 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
         result!.SourceTenantId.Should().Be(Home);
         result.SourceUserId.Should().Be(HomeUserId);
+    }
+
+    [Fact]
+    public async Task ShadowSource_SessionNotFromTheHomeIdentity_IsNeitherItsHomeNorItself()
+    {
+        SourceIsShadowUser();
+        GateAllows(Source, SourceUserId);
+        GateAllows(Home, HomeUserId);
+        _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
+        _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns(Mapping());
+
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: false);
+
+        result.Should().BeNull();
+        await _crossTenantAuth.DidNotReceive().FindUserIdByNameInTenantAsync(Home, Arg.Any<string>());
+        await _crossTenantAuth.DidNotReceiveWithAnyArgs().ValidateCrossTenantAccessAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task LocalSource_WithoutCrossTenantProvenance_IsJudgedAsItself()
+    {
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns("kbernkopf");
+        GateAllows(Source, SourceUserId);
+        _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
+
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: false);
+
+        result.Should().NotBeNull();
+        result!.SourceUserId.Should().Be(SourceUserId);
     }
 
     [Fact]
@@ -154,7 +183,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
@@ -172,7 +201,7 @@ public class TenantExchangeSourceSelectionTests
             .Returns((RtExternalTenantUserMapping?)null);
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
@@ -188,7 +217,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
@@ -205,7 +234,7 @@ public class TenantExchangeSourceSelectionTests
         GateDenies(Home, HomeUserId);
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().BeNull();
@@ -222,7 +251,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
@@ -244,7 +273,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync("home_tenant", HomeUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
@@ -269,7 +298,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync("acme", victimUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().BeNull("an ambiguous shadow name must not unwind to anybody's identity");
@@ -286,7 +315,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
 
         // Assert
         result.Should().NotBeNull();
