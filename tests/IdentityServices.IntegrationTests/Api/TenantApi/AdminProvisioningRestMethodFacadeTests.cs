@@ -561,6 +561,48 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
             .GetString().Should().Be("SourceTenantNotPermitted");
     }
 
+    /// <summary>
+    ///     A mapped role id that names no role of the target - a role name, a malformed id, an empty id, an unknown object id -
+    ///     fails closed, as B6: the create is <c>METHOD_VALIDATION_FAILED</c> on <c>roleIds</c> (REST 400) and nothing is
+    ///     stored, before the role change guard judges the grant.
+    /// </summary>
+    [Fact]
+    public async Task CreateMapping_WithARoleIdThatNamesNoRole_IsAValidationError_AndNothingIsStored()
+    {
+        var host = Host();
+        var target = await CreateChildTenantAsync();
+        var admin = new CkMethodPrincipal(OctoObjectId.GenerateNewId().ToString(), [UserManagement], ["octo_api"])
+            { TokenTenantId = target };
+        using var http = (FacadeCaller.User(UserManagement) with { Subject = OctoObjectId.GenerateNewId().ToString() })
+            .Client(host);
+
+        foreach (var roleIdThatNamesNoRole in new[] { UserManagement, "no-object-id", string.Empty, OctoObjectId.GenerateNewId().ToString() })
+        {
+            var methodUser = await CreateTestUserAsync(NewName("crm"));
+            var restUser = await CreateTestUserAsync(NewName("crr"));
+
+            var refused = await DispatchAsync(host, admin,
+                SystemIdentityCkIds.ExternalTenantUserMappingCreateMappingMethodId,
+                new ExternalTenantUserMappingCreateMappingParameters
+                {
+                    SourceTenantId = NormalizedSystemTenantId, SourceUserId = methodUser.RtId.ToString(),
+                    SourceUserName = methodUser.UserName!, RoleIds = [roleIdThatNamesNoRole]
+                }, target);
+            var rest = await http.PostAsJsonAsync(TenantApiUrl("ExternalTenantUserMappings", target), new
+            {
+                sourceTenantId = NormalizedSystemTenantId, sourceUserId = restUser.RtId.ToString(),
+                sourceUserName = restUser.UserName, roleIds = new[] { roleIdThatNamesNoRole }
+            }, TestContext.Current.CancellationToken);
+
+            refused.Error!.Code.Should().Be(CkMethodErrorCodes.MethodValidationFailed, roleIdThatNamesNoRole);
+            refused.Error.Parameters.Should().Contain("field", "roleIds");
+            refused.Error.Parameters.Should().Contain("invalidIndexes", "0");
+            rest.StatusCode.Should().Be(HttpStatusCode.BadRequest, roleIdThatNamesNoRole);
+            (await MappingAsync(target, methodUser.RtId.ToString())).Should().BeNull(roleIdThatNamesNoRole);
+            (await MappingAsync(target, restUser.RtId.ToString())).Should().BeNull(roleIdThatNamesNoRole);
+        }
+    }
+
     #endregion
 
     #region The mapping create judges the groups the mapped person's first login joins
@@ -983,8 +1025,8 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
     /// <summary>
     ///     B6 (decided by Odin: fail closed): a role id the target does not know - a random object id, no object
-    ///     id - is <c>METHOD_VALIDATION_FAILED</c> on <c>roleIds</c> (REST 400), even for a caller who holds every role. It used
-    ///     to be stored.
+    ///     id, a role name in place of the id - is <c>METHOD_VALIDATION_FAILED</c> on <c>roleIds</c> (REST 400), even for a
+    ///     caller who holds every role. It used to be stored.
     /// </summary>
     [Fact]
     public async Task B6_ProvisionAdmin_WithARoleIdTheTargetDoesNotKnow_IsAValidationError_AndNothingIsWritten()
@@ -994,7 +1036,7 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
         var user = await CreateTestUserAsync(NewName("b6"));
         using var http = FacadeCaller.User(_ownerRoles).Client(host);
 
-        foreach (var roleId in new[] { OctoObjectId.GenerateNewId().ToString(), "no-object-id" })
+        foreach (var roleId in new[] { OctoObjectId.GenerateNewId().ToString(), "no-object-id", TenantManagement })
         {
             var refused = await DispatchAsync(host, Admin(),
                 SystemIdentityCkIds.ExternalTenantUserMappingProvisionAdminMethodId,

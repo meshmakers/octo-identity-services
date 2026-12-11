@@ -181,7 +181,8 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   is compared before and after: refused (409) when holders existed and none is left. A tenant without holders is not blocked. Cost: one read of all groups,
   mappings and users per change (the 7914 check read the same data).
 - **Granted roles** = for `GroupRoles` the added role ids, for `MemberAdded` the effective roles (own + nested) of the group (for a child group: of the child), for
-  `MappingRoles` the added mapped role ids; a member that is already there grants nothing. **Self** = the caller is the added user, or the group whose roles
+  `MappingRoles` the added mapped role ids (`CreateMapping` and `UpdateMapping` refuse an id that names no role of the tenant before the guard:
+  `METHOD_VALIDATION_FAILED` on `roleIds`, positions in `invalidIndexes`); a member that is already there grants nothing. **Self** = the caller is the added user, or the group whose roles
   grow (or the group a child is added to) is reached by the caller (member directly, via a mapping that serves it, or a parent group of it), or the mapping serves the
   caller (for a new mapping its source identity is in the caller's `xt_` chain). A client-credentials caller is self the same way for its own client
   (the added client, or a group its client reaches directly or as a parent group). Self wins over `role-not-held`; roles are resolved to names and judged with
