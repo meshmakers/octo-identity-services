@@ -151,11 +151,12 @@ public class ClientMirrorProvisioningService(
             clientId, parentTenantId, childTenantId);
 
     /// <summary>
-    ///     The narrowing write for a mirror whose child is not (known to be) in the parent's subtree: every inherited secret
-    ///     the parent client no longer holds is removed from the mirror, and an inherited secret the parent gave an earlier
-    ///     expiry gets that expiry. Nothing is added: no secret, no role, no CORS origin, no other attribute. The mirror's
-    ///     own secret stays. Only clients carrying this parent's mirror marker are written, version-checked like every
-    ///     mirror writer.
+    ///     The narrowing write for a mirror whose child is not (known to be) in the parent's subtree: every narrowing change
+    ///     of the parent client is applied to the mirror (<see cref="NarrowMirror" />: disabled, flags towards less access,
+    ///     removed list entries, shorter lifetimes, removed secrets and earlier secret expiries). Nothing is added and
+    ///     nothing is widened: no secret, no role, no list entry, no longer lifetime, no flag towards more access. The
+    ///     mirror's own secret stays. Only clients carrying this parent's mirror marker are written, version-checked like
+    ///     every mirror writer.
     /// </summary>
     /// <returns>The number of mirror clients written.</returns>
     private async Task<int> NarrowOutOfSubtreeMirrorAsync(ITenantRepository childRepo, IOctoSession childSession,
@@ -170,19 +171,18 @@ public class ClientMirrorProvisioningService(
             {
                 foreach (var mirror in marked)
                 {
-                    var narrowed = NarrowSecrets(mirror.ClientSecrets, parentClient.ClientSecrets);
-                    if (narrowed == null)
+                    var changed = NarrowMirror(mirror, parentClient);
+                    if (changed.Count == 0)
                     {
                         continue;
                     }
 
-                    mirror.ClientSecrets = narrowed;
                     await childRepo.ReplaceOneRtEntityByIdAsync(childSession, mirror.RtId, mirror, mirror.RtVersion);
                     written++;
-                    // Names only: never a secret value or hash.
+                    // Attribute names only: never a secret value or hash.
                     logger.LogInformation(
-                        "Removed secrets the provider no longer holds from the client mirror outside its subtree: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
-                        clientId, parentTenantId, childRepo.TenantId);
+                        "Narrowed the client mirror outside its provider's subtree: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}' attributes='{Attributes}'",
+                        clientId, parentTenantId, childRepo.TenantId, string.Join(",", changed));
                 }
 
                 return written;
@@ -193,6 +193,174 @@ public class ClientMirrorProvisioningService(
                 // Another writer changed or erased the mirror after our read: read it again and narrow that state.
             }
         }
+    }
+
+    /// <summary>
+    ///     Applies every narrowing change of <paramref name="parent" /> to <paramref name="mirror" /> in place and never a
+    ///     widening one (AB#10714, invariant 4). Per attribute, only towards less access:
+    ///     <list type="bullet">
+    ///         <item><c>Enabled</c>, <c>AllowOfflineAccess</c>, <c>AllowAccessTokensViaBrowser</c>,
+    ///         <c>AllowPlainTextPkce</c>, <c>EnableLocalLogin</c>: set to <c>false</c> when the parent has <c>false</c>.</item>
+    ///         <item><c>RequireClientSecret</c>, <c>RequirePkce</c>, <c>RequireDPoP</c>, <c>RequireConsent</c>: set to
+    ///         <c>true</c> when the parent has <c>true</c>.</item>
+    ///         <item><c>AllowedScopes</c>, <c>AllowedGrantTypes</c>, <c>RedirectUris</c>, <c>PostLogoutRedirectUris</c>,
+    ///         <c>AllowedCorsOrigins</c>: an entry the parent no longer holds (ordinal, by its URI for the URI lists) is
+    ///         removed; nothing is added. An empty list allows nothing for each of them.</item>
+    ///         <item>Lifetimes (<c>AccessTokenLifetime</c>, <c>IdentityTokenLifetime</c>, <c>AuthorizationCodeLifetime</c>,
+    ///         <c>DeviceCodeLifetime</c>, <c>AbsoluteRefreshTokenLifetime</c>, <c>SlidingRefreshTokenLifetime</c>,
+    ///         <c>UserSsoLifetime</c>, <c>ConsentLifetime</c>): <see cref="ShorterLimit" />. The parent's value is taken
+    ///         only when it is set (&gt; 0) and shorter than the mirror's. A value of 0 or less means the server's
+    ///         default for the token lifetimes (the OpenIddict application store sets no per-client lifetime then), whose
+    ///         length is not known here, so it is neither replaced nor taken; only for <c>UserSsoLifetime</c> and
+    ///         <c>ConsentLifetime</c>, where <c>null</c> means "no expiration", a set parent value replaces a
+    ///         <c>null</c>.</item>
+    ///         <item>Secrets: <see cref="NarrowSecrets" />.</item>
+    ///     </list>
+    ///     Every other attribute (claims, identity provider restrictions, signing algorithms, refresh token mode, logout
+    ///     URIs, names) is not written: for those an empty list or another value does not mean less access.
+    /// </summary>
+    /// <returns>The names of the attributes that changed; empty when the mirror is already as narrow as the parent.</returns>
+    internal static IReadOnlyList<string> NarrowMirror(RtClient mirror, RtClient parent)
+    {
+        var changed = new List<string>();
+
+        // An unset flag counts as its default, false.
+        void Disallow(string name, bool? parentValue, bool? mirrorValue, Action clear)
+        {
+            if (parentValue != true && mirrorValue == true)
+            {
+                clear();
+                changed.Add(name);
+            }
+        }
+
+        void Require(string name, bool? parentValue, bool? mirrorValue, Action set)
+        {
+            if (parentValue == true && mirrorValue != true)
+            {
+                set();
+                changed.Add(name);
+            }
+        }
+
+        Disallow(nameof(RtClient.Enabled), parent.Enabled, mirror.Enabled, () => mirror.Enabled = false);
+        Disallow(nameof(RtClient.AllowOfflineAccess), parent.AllowOfflineAccess, mirror.AllowOfflineAccess,
+            () => mirror.AllowOfflineAccess = false);
+        Disallow(nameof(RtClient.AllowAccessTokensViaBrowser), parent.AllowAccessTokensViaBrowser,
+            mirror.AllowAccessTokensViaBrowser, () => mirror.AllowAccessTokensViaBrowser = false);
+        Disallow(nameof(RtClient.AllowPlainTextPkce), parent.AllowPlainTextPkce, mirror.AllowPlainTextPkce,
+            () => mirror.AllowPlainTextPkce = false);
+        Disallow(nameof(RtClient.EnableLocalLogin), parent.EnableLocalLogin, mirror.EnableLocalLogin,
+            () => mirror.EnableLocalLogin = false);
+        Require(nameof(RtClient.RequireClientSecret), parent.RequireClientSecret, mirror.RequireClientSecret,
+            () => mirror.RequireClientSecret = true);
+        Require(nameof(RtClient.RequirePkce), parent.RequirePkce, mirror.RequirePkce, () => mirror.RequirePkce = true);
+        Require(nameof(RtClient.RequireDPoP), parent.RequireDPoP, mirror.RequireDPoP, () => mirror.RequireDPoP = true);
+        Require(nameof(RtClient.RequireConsent), parent.RequireConsent, mirror.RequireConsent,
+            () => mirror.RequireConsent = true);
+
+        void Intersect(string name, IEnumerable<string>? parentValues, IEnumerable<string>? mirrorValues,
+            Action<AttributeStringValueList> set)
+        {
+            var held = new HashSet<string>(parentValues ?? [], StringComparer.Ordinal);
+            var current = mirrorValues?.ToList() ?? [];
+            var kept = current.Where(held.Contains).ToList();
+            if (kept.Count != current.Count)
+            {
+                set(new AttributeStringValueList(kept));
+                changed.Add(name);
+            }
+        }
+
+        Intersect(nameof(RtClient.AllowedScopes), parent.AllowedScopes, mirror.AllowedScopes,
+            v => mirror.AllowedScopes = v);
+        Intersect(nameof(RtClient.AllowedGrantTypes), parent.AllowedGrantTypes, mirror.AllowedGrantTypes,
+            v => mirror.AllowedGrantTypes = v);
+
+        // URI lists hold records: the entry's Uri is what the token server uses; its Source tag stays as it is.
+        void IntersectUris(string name, IEnumerable<RtClientUriEntryRecord>? parentValues,
+            IEnumerable<RtClientUriEntryRecord>? mirrorValues, Action<AttributeRecordValueList<RtClientUriEntryRecord>> set)
+        {
+            var held = new HashSet<string>((parentValues ?? []).Select(u => u.Uri ?? string.Empty),
+                StringComparer.Ordinal);
+            var current = mirrorValues?.ToList() ?? [];
+            var kept = current.Where(u => held.Contains(u.Uri ?? string.Empty)).ToList();
+            if (kept.Count != current.Count)
+            {
+                var list = new AttributeRecordValueList<RtClientUriEntryRecord>();
+                foreach (var entry in kept)
+                {
+                    list.Add(entry);
+                }
+
+                set(list);
+                changed.Add(name);
+            }
+        }
+
+        IntersectUris(nameof(RtClient.RedirectUris), parent.RedirectUris, mirror.RedirectUris,
+            v => mirror.RedirectUris = v);
+        IntersectUris(nameof(RtClient.PostLogoutRedirectUris), parent.PostLogoutRedirectUris,
+            mirror.PostLogoutRedirectUris, v => mirror.PostLogoutRedirectUris = v);
+        IntersectUris(nameof(RtClient.AllowedCorsOrigins), parent.AllowedCorsOrigins, mirror.AllowedCorsOrigins,
+            v => mirror.AllowedCorsOrigins = v);
+
+        void Shorten(string name, int? parentValue, int? mirrorValue, Action<int> set, bool nullIsUnlimited = false)
+        {
+            var shorter = ShorterLimit(mirrorValue, parentValue, nullIsUnlimited);
+            if (shorter != null)
+            {
+                set(shorter.Value);
+                changed.Add(name);
+            }
+        }
+
+        Shorten(nameof(RtClient.AccessTokenLifetime), parent.AccessTokenLifetime, mirror.AccessTokenLifetime,
+            v => mirror.AccessTokenLifetime = v);
+        Shorten(nameof(RtClient.IdentityTokenLifetime), parent.IdentityTokenLifetime, mirror.IdentityTokenLifetime,
+            v => mirror.IdentityTokenLifetime = v);
+        Shorten(nameof(RtClient.AuthorizationCodeLifetime), parent.AuthorizationCodeLifetime,
+            mirror.AuthorizationCodeLifetime, v => mirror.AuthorizationCodeLifetime = v);
+        Shorten(nameof(RtClient.DeviceCodeLifetime), parent.DeviceCodeLifetime, mirror.DeviceCodeLifetime,
+            v => mirror.DeviceCodeLifetime = v);
+        Shorten(nameof(RtClient.AbsoluteRefreshTokenLifetime), parent.AbsoluteRefreshTokenLifetime,
+            mirror.AbsoluteRefreshTokenLifetime, v => mirror.AbsoluteRefreshTokenLifetime = v);
+        Shorten(nameof(RtClient.SlidingRefreshTokenLifetime), parent.SlidingRefreshTokenLifetime,
+            mirror.SlidingRefreshTokenLifetime, v => mirror.SlidingRefreshTokenLifetime = v);
+        Shorten(nameof(RtClient.UserSsoLifetime), parent.UserSsoLifetime, mirror.UserSsoLifetime,
+            v => mirror.UserSsoLifetime = v, nullIsUnlimited: true);
+        Shorten(nameof(RtClient.ConsentLifetime), parent.ConsentLifetime, mirror.ConsentLifetime,
+            v => mirror.ConsentLifetime = v, nullIsUnlimited: true);
+
+        var secrets = NarrowSecrets(mirror.ClientSecrets, parent.ClientSecrets);
+        if (secrets != null)
+        {
+            mirror.ClientSecrets = secrets;
+            changed.Add(nameof(RtClient.ClientSecrets));
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    ///     The parent's lifetime when the mirror takes it, otherwise <c>null</c> (nothing to change): the parent's value
+    ///     is set (&gt; 0) and either shorter than the mirror's set value, or the mirror's value is <c>null</c> and
+    ///     <paramref name="nullIsUnlimited" />. A value of 0 or less (and <c>null</c> otherwise) stands for a server
+    ///     default of unknown length: never taken, never replaced, so the narrowing can never lengthen a lifetime.
+    /// </summary>
+    internal static int? ShorterLimit(int? mirrorValue, int? parentValue, bool nullIsUnlimited = false)
+    {
+        if (parentValue is not > 0)
+        {
+            return null;
+        }
+
+        if (mirrorValue is > 0)
+        {
+            return parentValue.Value < mirrorValue.Value ? parentValue : null;
+        }
+
+        return mirrorValue == null && nullIsUnlimited ? parentValue : null;
     }
 
     /// <summary>
@@ -602,7 +770,8 @@ public class ClientMirrorProvisioningService(
                 }
 
                 // A child outside the parent's subtree (or a subtree that cannot be read) gets no widening write: no
-                // insert, no added secret, role or CORS origin. A secret the parent removed is still removed there.
+                // insert, no added secret, role, scope, URI or CORS origin, no longer lifetime. Every narrowing change of
+                // the parent (disabled, removed entries, shorter lifetimes, removed secrets) still reaches it.
                 var membership = membershipOf(mirror.ChildTenantId);
                 if (membership != SubtreeMembership.Inside)
                 {
@@ -899,8 +1068,8 @@ public class ClientMirrorProvisioningService(
     /// <summary>
     ///     A tracked mirror whose child is outside the parent's subtree (<see cref="SubtreeMembership.Outside" />) or whose
     ///     subtree could not be read (<see cref="SubtreeMembership.Unknown" />). Nothing widening is written into the child:
-    ///     no insert, no re-create, no added secret, role or CORS origin. Narrowing writes still run: a secret the parent no
-    ///     longer holds is removed (<see cref="NarrowOutOfSubtreeMirrorAsync" />), and the mirror of a parent client that is
+    ///     no insert, no re-create, no added secret, role, list entry or longer lifetime. Narrowing writes still run: every
+    ///     narrowing change of the parent client is applied (<see cref="NarrowOutOfSubtreeMirrorAsync" />), and the mirror of a parent client that is
     ///     gone is removed as for every tracked mirror outside the subtree. Only clients carrying this parent's mirror marker
     ///     count as the mirror. Outside the subtree with no mirror left in the child, the parent's own tracking row is
     ///     dropped (it grants and protects nothing any more). With an unknown subtree nothing is deleted (no row, no

@@ -7,8 +7,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 - Fix (security): client mirrors of a child that left its provider's subtree (by a path the tenant move does not
   guard, a restore or a stale row) are no longer re-created or widened. The mirror reconciliation and the sync after a
-  client change write nothing widening there (no insert, no added secret, role or CORS origin) and only narrow: a
-  secret the provider no longer holds is removed (a rotation removes the old secret and does not add the new one).
+  client change write nothing widening there (no insert, no added secret, role, scope, grant type, URI or CORS origin,
+  no longer lifetime) and pass on every narrowing change of the provider client: disabling it disables the mirror,
+  flags towards less access, removed scopes, grant types, redirect and post-logout URIs and CORS origins, shorter
+  token, code, refresh and session lifetimes (never a longer one), and a secret the provider no longer holds
+  is removed (a rotation removes the old secret and does not add the new one).
   Each such mirror is reported with a Warning per pass and counted by `identity.client_mirror.reconciled` with the new
   label value `outcome=out_of_subtree`; its tracking row is dropped once the mirror is gone in the child, and a mirror
   deleted by the child's administrator is not re-created. A subtree that cannot be read is never treated as inside: no

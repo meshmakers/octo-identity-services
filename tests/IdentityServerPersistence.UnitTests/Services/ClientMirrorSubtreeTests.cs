@@ -20,8 +20,9 @@ namespace IdentityServerPersistence.UnitTests.Services;
 /// <summary>
 ///     Mirrors whose child tenant is outside the provider's subtree. Invariant: reconciliation and sync never write a
 ///     widening change (insert, re-create, added secret, roles, CORS) into such a child and never delete there on the
-///     strength of a topology read; narrowing writes (removing a secret the provider no longer holds, removing the mirror
-///     of a deleted provider client, an explicit removal of a tracked mirror) still run. An unknown subtree is never
+///     strength of a topology read; narrowing writes (every narrowing change of the provider client: disabled, flags
+///     towards less access, removed list entries, shorter lifetimes, removed secrets; removing the mirror of a deleted
+///     provider client; an explicit removal of a tracked mirror) still run. An unknown subtree is never
 ///     treated as inside and deletes nothing.
 /// </summary>
 public class ClientMirrorSubtreeTests
@@ -114,6 +115,7 @@ public class ClientMirrorSubtreeTests
         var parent = Client(("SharedSecret", "h1", null), ("SharedSecret", "h-new", null));
         parent.AllowedScopes = new AttributeStringValueList { "octo_api", "extra" };
         var mirror = Mirror(("SharedSecret", "h1", null));
+        mirror.AccessTokenLifetime = 3600;
         parent.AccessTokenLifetime = mirror.AccessTokenLifetime + 86400;
         SetupParentClients(parent);
         SetupChildClients(mirror);
@@ -488,6 +490,286 @@ public class ClientMirrorSubtreeTests
 
         ClientMirrorProvisioningService.NarrowSecrets(mirror.ClientSecrets, parent.ClientSecrets).Should().BeNull();
     }
+
+    // ----- every narrowing change reaches an out-of-subtree mirror, no widening one (AB#10714, invariant 4) ----------
+
+    /// <summary>
+    ///     One case per attribute and direction: <c>Arrange</c> gives mirror and parent the same starting state and then
+    ///     changes the parent; <c>Narrowed</c> checks the mirror after a narrowing pass (only for narrowing cases).
+    /// </summary>
+    private sealed record ChangeCase(Action<RtClient, RtClient> Arrange, Action<RtClient>? Narrowed = null);
+
+    private static AttributeRecordValueList<RtClientUriEntryRecord> Uris(params string[] uris)
+    {
+        var list = new AttributeRecordValueList<RtClientUriEntryRecord>();
+        foreach (var uri in uris)
+        {
+            list.Add(new RtClientUriEntryRecord { Uri = uri, Source = "base" });
+        }
+
+        return list;
+    }
+
+    private static void Both(RtClient mirror, RtClient parent, Action<RtClient> set)
+    {
+        set(mirror);
+        set(parent);
+    }
+
+    private static readonly IReadOnlyDictionary<string, ChangeCase> NarrowingCases = new Dictionary<string, ChangeCase>
+    {
+        ["Enabled=false"] = new((m, p) => { Both(m, p, c => c.Enabled = true); p.Enabled = false; },
+            m => m.Enabled.Should().BeFalse()),
+        ["AllowOfflineAccess=false"] = new((m, p) => { Both(m, p, c => c.AllowOfflineAccess = true); p.AllowOfflineAccess = false; },
+            m => m.AllowOfflineAccess.Should().BeFalse()),
+        ["AllowAccessTokensViaBrowser=false"] = new(
+            (m, p) => { Both(m, p, c => c.AllowAccessTokensViaBrowser = true); p.AllowAccessTokensViaBrowser = false; },
+            m => m.AllowAccessTokensViaBrowser.Should().BeFalse()),
+        ["AllowPlainTextPkce=false"] = new((m, p) => { Both(m, p, c => c.AllowPlainTextPkce = true); p.AllowPlainTextPkce = false; },
+            m => m.AllowPlainTextPkce.Should().BeFalse()),
+        ["EnableLocalLogin=false"] = new((m, p) => { Both(m, p, c => c.EnableLocalLogin = true); p.EnableLocalLogin = false; },
+            m => m.EnableLocalLogin.Should().BeFalse()),
+        ["RequireClientSecret=true"] = new((m, p) => { Both(m, p, c => c.RequireClientSecret = false); p.RequireClientSecret = true; },
+            m => m.RequireClientSecret.Should().BeTrue()),
+        ["RequirePkce=true"] = new((m, p) => { Both(m, p, c => c.RequirePkce = false); p.RequirePkce = true; },
+            m => m.RequirePkce.Should().BeTrue()),
+        ["RequireDPoP=true"] = new((m, p) => { Both(m, p, c => c.RequireDPoP = false); p.RequireDPoP = true; },
+            m => m.RequireDPoP.Should().BeTrue()),
+        ["RequireConsent=true"] = new((m, p) => { Both(m, p, c => c.RequireConsent = false); p.RequireConsent = true; },
+            m => m.RequireConsent.Should().BeTrue()),
+        ["scope removed"] = new(
+            (m, p) => { Both(m, p, c => c.AllowedScopes = new AttributeStringValueList { "octo_api", "extra" }); p.AllowedScopes = new AttributeStringValueList { "octo_api" }; },
+            m => m.AllowedScopes.Should().BeEquivalentTo("octo_api")),
+        ["grant type removed"] = new(
+            (m, p) => { Both(m, p, c => c.AllowedGrantTypes = new AttributeStringValueList { "client_credentials", "authorization_code" }); p.AllowedGrantTypes = new AttributeStringValueList { "client_credentials" }; },
+            m => m.AllowedGrantTypes.Should().BeEquivalentTo("client_credentials")),
+        ["all grant types removed"] = new(
+            (m, p) => { Both(m, p, c => c.AllowedGrantTypes = new AttributeStringValueList { "client_credentials" }); p.AllowedGrantTypes = new AttributeStringValueList(); },
+            m => m.AllowedGrantTypes.Should().BeEmpty()),
+        ["redirect uri removed"] = new(
+            (m, p) => { Both(m, p, c => c.RedirectUris = Uris("https://a/cb", "https://b/cb")); p.RedirectUris = Uris("https://a/cb"); },
+            m => m.RedirectUris.Select(u => u.Uri).Should().BeEquivalentTo("https://a/cb")),
+        ["post-logout redirect uri removed"] = new(
+            (m, p) => { Both(m, p, c => c.PostLogoutRedirectUris = Uris("https://a/out", "https://b/out")); p.PostLogoutRedirectUris = Uris("https://a/out"); },
+            m => m.PostLogoutRedirectUris.Select(u => u.Uri).Should().BeEquivalentTo("https://a/out")),
+        ["cors origin removed"] = new(
+            (m, p) => { Both(m, p, c => c.AllowedCorsOrigins = Uris("https://a", "https://b")); p.AllowedCorsOrigins = Uris("https://a"); },
+            m => m.AllowedCorsOrigins.Select(u => u.Uri).Should().BeEquivalentTo("https://a")),
+        ["AccessTokenLifetime shorter"] = new((m, p) => { Both(m, p, c => c.AccessTokenLifetime = 3600); p.AccessTokenLifetime = 300; },
+            m => m.AccessTokenLifetime.Should().Be(300)),
+        ["IdentityTokenLifetime shorter"] = new((m, p) => { Both(m, p, c => c.IdentityTokenLifetime = 300); p.IdentityTokenLifetime = 60; },
+            m => m.IdentityTokenLifetime.Should().Be(60)),
+        ["AuthorizationCodeLifetime shorter"] = new((m, p) => { Both(m, p, c => c.AuthorizationCodeLifetime = 300); p.AuthorizationCodeLifetime = 60; },
+            m => m.AuthorizationCodeLifetime.Should().Be(60)),
+        ["DeviceCodeLifetime shorter"] = new((m, p) => { Both(m, p, c => c.DeviceCodeLifetime = 300); p.DeviceCodeLifetime = 60; },
+            m => m.DeviceCodeLifetime.Should().Be(60)),
+        ["AbsoluteRefreshTokenLifetime shorter"] = new((m, p) => { Both(m, p, c => c.AbsoluteRefreshTokenLifetime = 2592000); p.AbsoluteRefreshTokenLifetime = 3600; },
+            m => m.AbsoluteRefreshTokenLifetime.Should().Be(3600)),
+        ["SlidingRefreshTokenLifetime shorter"] = new((m, p) => { Both(m, p, c => c.SlidingRefreshTokenLifetime = 1296000); p.SlidingRefreshTokenLifetime = 3600; },
+            m => m.SlidingRefreshTokenLifetime.Should().Be(3600)),
+        ["UserSsoLifetime limit instead of none"] = new((m, p) => { Both(m, p, c => c.UserSsoLifetime = null); p.UserSsoLifetime = 3600; },
+            m => m.UserSsoLifetime.Should().Be(3600)),
+        ["ConsentLifetime shorter"] = new((m, p) => { Both(m, p, c => c.ConsentLifetime = 86400); p.ConsentLifetime = 3600; },
+            m => m.ConsentLifetime.Should().Be(3600)),
+        ["secret removed"] = new(
+            (m, p) => p.ClientSecrets = new AttributeRecordValueList<RtSecretRecord>(),
+            m => m.ClientSecrets.Should().ContainSingle().Which.Should().Match<RtSecretRecord>(s => ClientMirrorSecrets.IsOwnSecret(s)))
+    };
+
+    private static readonly IReadOnlyDictionary<string, ChangeCase> WideningCases = new Dictionary<string, ChangeCase>
+    {
+        ["Enabled=true"] = new((m, p) => { Both(m, p, c => c.Enabled = false); p.Enabled = true; }),
+        ["AllowOfflineAccess=true"] = new((m, p) => { Both(m, p, c => c.AllowOfflineAccess = false); p.AllowOfflineAccess = true; }),
+        ["AllowAccessTokensViaBrowser=true"] = new((m, p) => { Both(m, p, c => c.AllowAccessTokensViaBrowser = false); p.AllowAccessTokensViaBrowser = true; }),
+        ["AllowPlainTextPkce=true"] = new((m, p) => { Both(m, p, c => c.AllowPlainTextPkce = false); p.AllowPlainTextPkce = true; }),
+        ["EnableLocalLogin=true"] = new((m, p) => { Both(m, p, c => c.EnableLocalLogin = false); p.EnableLocalLogin = true; }),
+        ["RequireClientSecret=false"] = new((m, p) => { Both(m, p, c => c.RequireClientSecret = true); p.RequireClientSecret = false; }),
+        ["RequirePkce=false"] = new((m, p) => { Both(m, p, c => c.RequirePkce = true); p.RequirePkce = false; }),
+        ["RequireDPoP=false"] = new((m, p) => { Both(m, p, c => c.RequireDPoP = true); p.RequireDPoP = false; }),
+        ["RequireConsent=false"] = new((m, p) => { Both(m, p, c => c.RequireConsent = true); p.RequireConsent = false; }),
+        ["scope added"] = new((m, p) => { Both(m, p, c => c.AllowedScopes = new AttributeStringValueList { "octo_api" }); p.AllowedScopes = new AttributeStringValueList { "octo_api", "extra" }; }),
+        ["grant type added"] = new((m, p) => { Both(m, p, c => c.AllowedGrantTypes = new AttributeStringValueList { "client_credentials" }); p.AllowedGrantTypes = new AttributeStringValueList { "client_credentials", "password" }; }),
+        ["redirect uri added"] = new((m, p) => { Both(m, p, c => c.RedirectUris = Uris("https://a/cb")); p.RedirectUris = Uris("https://a/cb", "https://evil/cb"); }),
+        ["post-logout redirect uri added"] = new((m, p) => { Both(m, p, c => c.PostLogoutRedirectUris = Uris("https://a/out")); p.PostLogoutRedirectUris = Uris("https://a/out", "https://evil/out"); }),
+        ["cors origin added"] = new((m, p) => { Both(m, p, c => c.AllowedCorsOrigins = Uris("https://a")); p.AllowedCorsOrigins = Uris("https://a", "https://evil"); }),
+        ["AccessTokenLifetime longer"] = new((m, p) => { Both(m, p, c => c.AccessTokenLifetime = 300); p.AccessTokenLifetime = 3600; }),
+        ["AccessTokenLifetime 0"] = new((m, p) => { Both(m, p, c => c.AccessTokenLifetime = 300); p.AccessTokenLifetime = 0; }),
+        ["IdentityTokenLifetime longer"] = new((m, p) => { Both(m, p, c => c.IdentityTokenLifetime = 60); p.IdentityTokenLifetime = 300; }),
+        ["AuthorizationCodeLifetime longer"] = new((m, p) => { Both(m, p, c => c.AuthorizationCodeLifetime = 60); p.AuthorizationCodeLifetime = 300; }),
+        ["DeviceCodeLifetime longer"] = new((m, p) => { Both(m, p, c => c.DeviceCodeLifetime = 60); p.DeviceCodeLifetime = 300; }),
+        ["AbsoluteRefreshTokenLifetime longer"] = new((m, p) => { Both(m, p, c => c.AbsoluteRefreshTokenLifetime = 3600); p.AbsoluteRefreshTokenLifetime = 2592000; }),
+        ["AbsoluteRefreshTokenLifetime 0 (server default)"] = new((m, p) => { Both(m, p, c => c.AbsoluteRefreshTokenLifetime = 3600); p.AbsoluteRefreshTokenLifetime = 0; }),
+        ["AccessTokenLifetime set where the mirror has the server default"] = new((m, p) => { Both(m, p, c => c.AccessTokenLifetime = 0); p.AccessTokenLifetime = 86400; }),
+        ["SlidingRefreshTokenLifetime longer"] = new((m, p) => { Both(m, p, c => c.SlidingRefreshTokenLifetime = 3600); p.SlidingRefreshTokenLifetime = 1296000; }),
+        ["UserSsoLifetime none"] = new((m, p) => { Both(m, p, c => c.UserSsoLifetime = 3600); p.UserSsoLifetime = null; }),
+        ["ConsentLifetime longer"] = new((m, p) => { Both(m, p, c => c.ConsentLifetime = 3600); p.ConsentLifetime = 86400; }),
+        ["secret added"] = new((m, p) => p.ClientSecrets.Add(new RtSecretRecord { Type = "SharedSecret", Value = "h-new" }))
+    };
+
+    public static TheoryData<string, bool> NarrowingKinds()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var kind in NarrowingCases.Keys)
+        {
+            data.Add(kind, false);
+            data.Add(kind, true);
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string, bool> WideningKinds()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var kind in WideningCases.Keys)
+        {
+            data.Add(kind, false);
+            data.Add(kind, true);
+        }
+
+        return data;
+    }
+
+    private async Task RunOutOfSubtreePassAsync(RtClient parent, bool viaSync)
+    {
+        if (viaSync)
+        {
+            var result = await _sut.SyncMirrorsForClientAsync(Provider, parent);
+            result.MirrorsSkipped.Should().Be(1, "an out-of-subtree mirror is never synced, only narrowed");
+            result.MirrorsSynced.Should().Be(0);
+        }
+        else
+        {
+            var result = await _sut.ReconcileMirrorsAsync(Provider, Ct);
+            result.MirrorsOutOfSubtree.Should().Be(1);
+            result.MirrorsRepaired.Should().Be(0);
+            result.MirrorsRemoved.Should().Be(0);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(NarrowingKinds))]
+    public async Task OutsideTheSubtree_ANarrowingChangeOfTheProvider_ReachesTheMirror(string kind, bool viaSync)
+    {
+        ChildIsOutside();
+        SetupRows(Row());
+        var parent = Client(("SharedSecret", "h1", null));
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        mirror.RtVersion = 4;
+        NarrowingCases[kind].Arrange(mirror, parent);
+        SetupParentClients(parent);
+        SetupChildClients(mirror);
+
+        await RunOutOfSubtreePassAsync(parent, viaSync);
+
+        await _childRepo.Received(1).ReplaceOneRtEntityByIdAsync(_childSession, mirror.RtId, mirror, 4UL);
+        NarrowingCases[kind].Narrowed!(mirror);
+        mirror.ProvisionedByParentTenantId.Should().Be(Provider);
+        mirror.ClientSecrets.Count(ClientMirrorSecrets.IsOwnSecret).Should().Be(1, "the mirror's own secret stays");
+        await _childRepo.DidNotReceiveWithAnyArgs().InsertOneRtEntityAsync(default!, default(RtClient)!);
+        await _childRepo.DidNotReceiveWithAnyArgs().DeleteOneRtEntityByRtIdAsync<RtClient>(default!, default, default!);
+    }
+
+    [Theory]
+    [MemberData(nameof(WideningKinds))]
+    public async Task OutsideTheSubtree_AWideningChangeOfTheProvider_DoesNotReachTheMirror(string kind, bool viaSync)
+    {
+        ChildIsOutside();
+        SetupRows(Row());
+        var parent = Client(("SharedSecret", "h1", null));
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        WideningCases[kind].Arrange(mirror, parent);
+        AccessState(parent).Should().NotBe(AccessState(mirror), "the case must really change the provider");
+        var before = FullState(mirror);
+        SetupParentClients(parent);
+        SetupChildClients(mirror);
+
+        await RunOutOfSubtreePassAsync(parent, viaSync);
+
+        await AssertNothingWrittenInTheChildAsync();
+        FullState(mirror).Should().Be(before, "a widening change leaves the mirror as it was");
+    }
+
+    /// <summary>Every attribute of the client, own secret and marker included.</summary>
+    private static string FullState(RtClient client) => string.Join("|", typeof(RtClient).GetProperties()
+        .Where(pi => pi.GetIndexParameters().Length == 0)
+        .Select(pi => pi.Name + "=" + ClientMirrorProvisioningService.Normalize(pi.GetValue(client))));
+
+    /// <summary>Every attribute except the mirror marker and the mirror's own secret: what the provider can change.</summary>
+    private static string AccessState(RtClient client) => string.Join("|", typeof(RtClient).GetProperties()
+        .Where(pi => pi.GetIndexParameters().Length == 0 &&
+                     pi.Name is not nameof(RtClient.ProvisionedByParentTenantId) and not nameof(RtClient.ClientSecrets))
+        .Select(pi => pi.Name + "=" + ClientMirrorProvisioningService.Normalize(pi.GetValue(client)))
+        .Append("secrets=" + ClientMirrorProvisioningService.Normalize(
+            client.ClientSecrets?.Where(s => !ClientMirrorSecrets.IsOwnSecret(s)).ToList())));
+
+    [Fact]
+    public async Task OutsideTheSubtree_AMixedChange_NarrowsAndWidensNothing()
+    {
+        ChildIsOutside();
+        SetupRows(Row());
+        var parent = Client(("SharedSecret", "h1", null), ("SharedSecret", "h-new", null));
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        Both(mirror, parent, c =>
+        {
+            c.AllowedScopes = new AttributeStringValueList { "octo_api", "extra" };
+            c.AccessTokenLifetime = 3600;
+            c.IdentityTokenLifetime = 300;
+            c.Enabled = true;
+        });
+        parent.AllowedScopes = new AttributeStringValueList { "octo_api", "new-scope" };
+        parent.AccessTokenLifetime = 600;
+        parent.IdentityTokenLifetime = 3000;
+        parent.AllowedCorsOrigins = Uris("https://evil");
+        SetupParentClients(parent);
+        SetupChildClients(mirror);
+
+        await _sut.ReconcileMirrorsAsync(Provider, Ct);
+
+        await _childRepo.Received(1).ReplaceOneRtEntityByIdAsync(_childSession, mirror.RtId, mirror, Arg.Any<ulong>());
+        mirror.AllowedScopes.Should().BeEquivalentTo("octo_api");
+        mirror.AccessTokenLifetime.Should().Be(600);
+        mirror.IdentityTokenLifetime.Should().Be(300);
+        mirror.Enabled.Should().BeTrue();
+        (mirror.AllowedCorsOrigins?.Select(u => u.Uri).ToList() ?? new List<string>()).Should().NotContain("https://evil");
+        mirror.ClientSecrets.Should().NotContain(s => s.Value == "h-new");
+    }
+
+    [Fact]
+    public async Task OutsideTheSubtree_TheNarrowing_WritesOnlyTheProvidersMarkedClient()
+    {
+        ChildIsOutside();
+        SetupRows(Row());
+        var parent = Client(("SharedSecret", "h1", null));
+        parent.Enabled = false;
+        var unmarked = Client(("SharedSecret", "h1", null));
+        unmarked.Enabled = true;
+        unmarked.ProvisionedByParentTenantId = "someone-else";
+        SetupParentClients(parent);
+        SetupChildClients(unmarked);
+
+        await _sut.ReconcileMirrorsAsync(Provider, Ct);
+
+        await AssertNothingWrittenInTheChildAsync();
+        unmarked.Enabled.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(3600, 300, false, 300)]
+    [InlineData(300, 3600, false, null)]
+    [InlineData(300, 300, false, null)]
+    [InlineData(0, 300, false, null)]
+    [InlineData(-1, 300, false, null)]
+    [InlineData(null, 300, false, null)]
+    [InlineData(null, 300, true, 300)]
+    [InlineData(0, 300, true, null)]
+    [InlineData(300, 0, false, null)]
+    [InlineData(300, null, true, null)]
+    [InlineData(300, -5, false, null)]
+    [InlineData(null, null, true, null)]
+    public void ShorterLimit_TakesOnlyAShorterSetLimit_NeverLengthens(int? mirror, int? parent, bool nullIsUnlimited,
+        int? expected) =>
+        ClientMirrorProvisioningService.ShorterLimit(mirror, parent, nullIsUnlimited).Should().Be(expected);
 
     // ----- a row the tenant id migration could not normalize ------------------------------------------------------------
 

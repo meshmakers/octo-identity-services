@@ -401,9 +401,9 @@ failed or returned nothing). An unknown subtree is never treated as inside.
 | Tracked child | Reconciliation pass | Sync after a client change |
 |---|---|---|
 | inside (or provider = system tenant) | repaired, re-created, synced as before | synced as before |
-| outside, mirror present | nothing widening written (no insert, no added secret, role or CORS origin, no other attribute); narrowing only (below); row kept; one Warning per row and pass; metric `identity.client_mirror.reconciled{outcome="out_of_subtree"}` | same writes; counted as skipped (`ClientMirrorSyncResult.MirrorsSkipped`) |
+| outside, mirror present | nothing widening written (no insert, no added secret, role, scope, grant type, URI or CORS origin, no longer lifetime, no flag towards more access); every narrowing change of the provider client (below); row kept; one Warning per row and pass; metric `identity.client_mirror.reconciled{outcome="out_of_subtree"}` | same writes; counted as skipped (`ClientMirrorSyncResult.MirrorsSkipped`) |
 | outside, no mirror of this provider in the child | the provider's tracking row is dropped (Information log, `outcome="removed"`); nothing is created | nothing is created |
-| unknown subtree | skipped (`outcome="skipped"`): nothing created, nothing deleted (no row, no client), one Warning per provider and pass; narrowing of secrets only | skipped; narrowing of secrets only |
+| unknown subtree | skipped (`outcome="skipped"`): nothing created, nothing deleted (no row, no client), one Warning per provider and pass; every narrowing change (below) | skipped; every narrowing change (below) |
 | child tenant does not exist | skipped, row kept for the tenant-delete cleanup (unchanged) | failed, row kept (unchanged) |
 
 The Warning reads `Client mirror outside the provider's subtree: clientId='…' parent='…' child='…'; not reconciled,
@@ -413,11 +413,31 @@ outcomes of `identity.client_mirror.reconciled` should add `out_of_subtree`.
 **Only narrowing writes reach a mirror outside the subtree** (a faulty topology read can never widen access through
 them). These are all of them:
 
-- A secret the provider client no longer holds is removed from the mirror; an inherited secret the provider gave an
-  earlier expiry gets that expiry. A rotation at the provider therefore removes the old secret from the mirror and does
-  not add the new one. The mirror's own secret stays. Only clients carrying the provider's mirror marker
-  (`ProvisionedByParentTenantId`) are written, version-checked like every mirror writer. An inside mirror whose subtree
-  could not be read misses a new secret until the next pass that reads the subtree.
+- Every narrowing change of the provider client, applied by the reconciliation pass and by the sync after a client
+  change (`ClientMirrorProvisioningService.NarrowMirror`), per attribute and only towards less access:
+  - `Enabled`: disabling the provider's client disables the mirror. `AllowOfflineAccess`, `AllowAccessTokensViaBrowser`,
+    `AllowPlainTextPkce`, `EnableLocalLogin` follow a `false` at the provider; `RequireClientSecret`, `RequirePkce`,
+    `RequireDPoP`, `RequireConsent` follow a `true`.
+  - `AllowedScopes`, `AllowedGrantTypes`, `RedirectUris`, `PostLogoutRedirectUris`, `AllowedCorsOrigins`: an entry the
+    provider no longer holds (exact match) is removed from the mirror; nothing is added.
+  - Lifetimes `AccessTokenLifetime`, `IdentityTokenLifetime`, `AuthorizationCodeLifetime`, `DeviceCodeLifetime`,
+    `AbsoluteRefreshTokenLifetime`, `SlidingRefreshTokenLifetime`, `UserSsoLifetime`, `ConsentLifetime`: the mirror takes
+    the provider's value when both are set (greater than 0) and the provider's is shorter. A value of 0 or less means
+    the server's default lifetime (the token server then gets no per-client lifetime), whose length is not compared:
+    it is neither taken from the provider nor replaced on the mirror, so the narrowing never lengthens a lifetime. For
+    `UserSsoLifetime` and `ConsentLifetime`, where no value means "no expiration", a provider value replaces a mirror
+    without one.
+  - Secrets: a secret the provider client no longer holds is removed from the mirror; an inherited secret the provider
+    gave an earlier expiry gets that expiry. A rotation at the provider therefore removes the old secret from the mirror
+    and does not add the new one. The mirror's own secret stays.
+
+  The opposite direction never reaches the mirror: enabling the client, a flag towards more access, an added scope,
+  grant type, URI or CORS origin, a longer lifetime, a provider lifetime of 0 or none, a new secret. The other attributes
+  (claims, identity provider restrictions, signing algorithms, the refresh token mode, logout URIs, names) are not
+  written: for them an empty list or another value does not mean less access. Only clients carrying the provider's
+  mirror marker (`ProvisionedByParentTenantId`) are written, version-checked like every mirror writer; nothing is
+  deleted by this write. An Information line names the changed attributes (never a secret). An inside mirror whose
+  subtree could not be read misses a widening change until the next pass that reads the subtree.
 - Deleting the provider's client removes every mirror it tracks, inside or outside the subtree, through the client
   delete cleanup (`RemoveMirrorsForClientAsync`), which reads no topology.
 - A tracked mirror whose provider client is missing in two consecutive passes is removed by the reconciliation, except
@@ -425,10 +445,9 @@ them). These are all of them:
 - The explicit stale removal by `Client.RemoveMirror-1` (below).
 - Roles (`Client.SetMirrorRoles-1` and the role reconciliation) are never written into a child outside the subtree; the
   role-list method reports that child as `Skipped`.
-- Nothing else writes to an out-of-subtree mirror. Disabling the provider's client (`Enabled`), removing scopes, grant
-  types, redirect URIs or CORS origins at the provider is **not** passed on: the mirror keeps its last values. To revoke
-  such a mirror, remove it (`Client.RemoveMirror-1`, below), delete the provider's client, or rotate or remove the
-  provider's secret (which removes the inherited secret from the mirror).
+- Nothing else writes to an out-of-subtree mirror. To revoke such a mirror, disable or narrow the provider's client (the
+  sync after the client change and every reconciliation pass apply it), remove the mirror (`Client.RemoveMirror-1`,
+  below), delete the provider's client, or rotate or remove the provider's secret.
 
 **Removing a stale mirror.**
 
@@ -454,9 +473,13 @@ them). These are all of them:
   registration, which check every listed child against the subtree and skip a child outside it or an unreadable subtree)
   and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
 
-**Residual risk.** An out-of-subtree mirror keeps its current, unrevoked secrets, roles, `Enabled` state,
-scopes, grant types and URIs until it is removed; only the narrowing writes above reach it. The Warning and the metric make it visible, and the tenant move refuses to move a tenant
-while a former ancestor tracks mirrors in it, so the guarded move path does not create such mirrors.
+**Residual risk.** An out-of-subtree mirror keeps a working client of its former ancestor until it is removed: the
+provider's revocations (above) reach it, but its roles stay as they were (roles are never written outside the subtree)
+and so do the attributes that are not narrowed (claims, identity provider restrictions, signing algorithms, refresh
+token mode, logout URIs). A narrowing change reaches it with the sync after the client change or, when that sync
+fails, with the next reconciliation pass. The
+Warning and the metric make such mirrors visible, and the tenant move refuses to move a tenant while a former ancestor
+tracks mirrors in it, so the guarded move path does not create such mirrors.
 
 ## Tenant ids of mirrors are normalized
 
@@ -487,6 +510,8 @@ lower-case id.
 
 Tests: `ClientMirrorSubtreeTests` and `ClientMirrorTenantIdMigrationTests` (unit) and
 `ClientMirrorRestMethodFacadeTests` (real host and MongoDB: stale removal over REST under `RoleEnforcement=Enforce`, stale removal by the provider and by the system tenant, `OUT_OF_SCOPE` for a sibling tenant's caller (stale and live
-mirror), for a caller of another subtree holding the child (user and service client) and for a caller without a known
-tenant, `OUT_OF_SCOPE` without a row, the unmarked client of the same id survives, mixed-case rows before and after the migration, tenant delete
+mirror), for a caller of another subtree holding the child (user and service client), for an ancestor of the provider
+that is not the system tenant (user and service client) and for a caller without a known tenant, disabling, a removed
+scope and a shorter lifetime reaching an out-of-subtree mirror and their widening counterparts not reaching it (sync and
+reconciliation), `OUT_OF_SCOPE` without a row, the unmarked client of the same id survives, mixed-case rows before and after the migration, tenant delete
 cleanup, and the reconciliation narrowing an out-of-subtree mirror).
