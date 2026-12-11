@@ -134,7 +134,7 @@ public class ClientMirrorProvisioningService(
         {
             // Fail-closed: no widening write and nothing deleted for any mirror of this parent until a pass reads it.
             logger.LogWarning(
-                "Client mirror: the subtree of tenant '{ParentTenantId}' is unknown; its mirrors are not reconciled in this pass (secrets the parent removed are still removed)",
+                "Client mirror: the subtree of tenant '{ParentTenantId}' is unknown; its mirrors are not reconciled in this pass (narrowing changes of the parent still reach them)",
                 parentTenantId);
             return _ => SubtreeMembership.Unknown;
         }
@@ -185,6 +185,12 @@ public class ClientMirrorProvisioningService(
                         clientId, parentTenantId, childRepo.TenantId, string.Join(",", changed));
                 }
 
+                if (written > 0)
+                {
+                    // A removed CORS origin or a disabled client must leave the cached CORS policy of the child now.
+                    await PublishCorsClientsUpdateAsync(childRepo.TenantId);
+                }
+
                 return written;
             }
             catch (Exception ex) when (ex is RtVersionConflictException or EntityNotFoundException &&
@@ -197,12 +203,12 @@ public class ClientMirrorProvisioningService(
 
     /// <summary>
     ///     Applies every narrowing change of <paramref name="parent" /> to <paramref name="mirror" /> in place and never a
-    ///     widening one (AB#10714, invariant 4). Per attribute, only towards less access:
+    ///     widening one. Per attribute, only towards less access:
     ///     <list type="bullet">
     ///         <item><c>Enabled</c>, <c>AllowOfflineAccess</c>, <c>AllowAccessTokensViaBrowser</c>,
     ///         <c>AllowPlainTextPkce</c>, <c>EnableLocalLogin</c>: set to <c>false</c> when the parent has <c>false</c>.</item>
-    ///         <item><c>RequireClientSecret</c>, <c>RequirePkce</c>, <c>RequireDPoP</c>, <c>RequireConsent</c>: set to
-    ///         <c>true</c> when the parent has <c>true</c>.</item>
+    ///         <item><c>RequirePkce</c>, <c>RequireDPoP</c>, <c>RequireConsent</c>: set to <c>true</c> when the parent
+    ///         has <c>true</c>.</item>
     ///         <item><c>AllowedScopes</c>, <c>AllowedGrantTypes</c>, <c>RedirectUris</c>, <c>PostLogoutRedirectUris</c>,
     ///         <c>AllowedCorsOrigins</c>: an entry the parent no longer holds (ordinal, by its URI for the URI lists) is
     ///         removed; nothing is added. An empty list allows nothing for each of them.</item>
@@ -217,7 +223,9 @@ public class ClientMirrorProvisioningService(
     ///         <item>Secrets: <see cref="NarrowSecrets" />.</item>
     ///     </list>
     ///     Every other attribute (claims, identity provider restrictions, signing algorithms, refresh token mode, logout
-    ///     URIs, names) is not written: for those an empty list or another value does not mean less access.
+    ///     URIs, names) is not written: for those an empty list or another value does not mean less access. Neither is
+    ///     <c>RequireClientSecret</c>: it sets the client type, and a confidential client may use grants a public one
+    ///     cannot (client credentials, token exchange), so <c>true</c> is no narrowing.
     /// </summary>
     /// <returns>The names of the attributes that changed; empty when the mirror is already as narrow as the parent.</returns>
     internal static IReadOnlyList<string> NarrowMirror(RtClient mirror, RtClient parent)
@@ -252,8 +260,6 @@ public class ClientMirrorProvisioningService(
             () => mirror.AllowPlainTextPkce = false);
         Disallow(nameof(RtClient.EnableLocalLogin), parent.EnableLocalLogin, mirror.EnableLocalLogin,
             () => mirror.EnableLocalLogin = false);
-        Require(nameof(RtClient.RequireClientSecret), parent.RequireClientSecret, mirror.RequireClientSecret,
-            () => mirror.RequireClientSecret = true);
         Require(nameof(RtClient.RequirePkce), parent.RequirePkce, mirror.RequirePkce, () => mirror.RequirePkce = true);
         Require(nameof(RtClient.RequireDPoP), parent.RequireDPoP, mirror.RequireDPoP, () => mirror.RequireDPoP = true);
         Require(nameof(RtClient.RequireConsent), parent.RequireConsent, mirror.RequireConsent,

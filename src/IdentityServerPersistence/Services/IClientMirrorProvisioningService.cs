@@ -43,8 +43,9 @@ public interface IClientMirrorProvisioningService
     /// counter on each mirror. Failures on individual child tenants do not abort the loop —
     /// each failure is recorded in the result. A mirror whose child is outside the parent's
     /// subtree (or whose subtree cannot be read) gets no widening write — no insert, no added
-    /// secret, role or CORS origin — only the removal of secrets the parent no longer holds;
-    /// it is counted as skipped.
+    /// secret, role, scope, grant type, URI or CORS origin, no longer lifetime — only the
+    /// narrowing changes of the parent (disabled, flags towards less access, removed entries,
+    /// shorter lifetimes, removed secrets); it is counted as skipped.
     /// </remarks>
     Task<ClientMirrorSyncResult> SyncMirrorsForClientAsync(
         string parentTenantId, RtClient parentClient);
@@ -55,8 +56,8 @@ public interface IClientMirrorProvisioningService
     /// enabled state, grant types, scopes, URIs, every other client attribute). A tracked mirror whose parent client is
     /// missing in two consecutive passes is removed; a missing mirror is re-created while its tracking row exists.
     /// A mirror whose child is outside the parent's subtree is never re-created or widened: it is reported
-    /// (<see cref="ClientMirrorReconciliationResult.MirrorsOutOfSubtree" />) and only narrowed (secrets the parent no longer
-    /// holds are removed); its tracking row is dropped once the mirror is gone in the child.
+    /// (<see cref="ClientMirrorReconciliationResult.MirrorsOutOfSubtree" />) and only narrowed (every narrowing change of the
+    /// parent client, never a widening one); its tracking row is dropped once the mirror is gone in the child.
     /// Called periodically by the mirror reconciliation job.
     /// </summary>
     /// <remarks>

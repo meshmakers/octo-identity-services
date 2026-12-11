@@ -1,6 +1,7 @@
 using System.Diagnostics.Metrics;
 using FluentAssertions;
 using IdentityServerPersistence.Services;
+using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
@@ -8,6 +9,7 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Messages;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -44,6 +46,7 @@ public class ClientMirrorSubtreeTests
     private readonly IOctoSession _insideSession = Substitute.For<IOctoSession>();
     private readonly ILogger<ClientMirrorProvisioningService> _logger =
         Substitute.For<ILogger<ClientMirrorProvisioningService>>();
+    private readonly IDistributionEventHubService _eventHub = Substitute.For<IDistributionEventHubService>();
     private readonly ClientMirrorProvisioningService _sut;
 
     public ClientMirrorSubtreeTests()
@@ -55,7 +58,7 @@ public class ClientMirrorSubtreeTests
         _systemContext.TryFindTenantRepositoryAsync(Provider).Returns(_parentRepo);
         _systemContext.TryFindTenantRepositoryAsync(Child).Returns(_childRepo);
         _logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        _sut = new ClientMirrorProvisioningService(_logger, _systemContext, _discovery);
+        _sut = new ClientMirrorProvisioningService(_logger, _systemContext, _discovery, _eventHub);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -491,7 +494,7 @@ public class ClientMirrorSubtreeTests
         ClientMirrorProvisioningService.NarrowSecrets(mirror.ClientSecrets, parent.ClientSecrets).Should().BeNull();
     }
 
-    // ----- every narrowing change reaches an out-of-subtree mirror, no widening one (AB#10714, invariant 4) ----------
+    // ----- every narrowing change reaches an out-of-subtree mirror, no widening one (invariant 4) ---------------------
 
     /// <summary>
     ///     One case per attribute and direction: <c>Arrange</c> gives mirror and parent the same starting state and then
@@ -529,8 +532,6 @@ public class ClientMirrorSubtreeTests
             m => m.AllowPlainTextPkce.Should().BeFalse()),
         ["EnableLocalLogin=false"] = new((m, p) => { Both(m, p, c => c.EnableLocalLogin = true); p.EnableLocalLogin = false; },
             m => m.EnableLocalLogin.Should().BeFalse()),
-        ["RequireClientSecret=true"] = new((m, p) => { Both(m, p, c => c.RequireClientSecret = false); p.RequireClientSecret = true; },
-            m => m.RequireClientSecret.Should().BeTrue()),
         ["RequirePkce=true"] = new((m, p) => { Both(m, p, c => c.RequirePkce = false); p.RequirePkce = true; },
             m => m.RequirePkce.Should().BeTrue()),
         ["RequireDPoP=true"] = new((m, p) => { Both(m, p, c => c.RequireDPoP = false); p.RequireDPoP = true; },
@@ -584,6 +585,8 @@ public class ClientMirrorSubtreeTests
         ["AllowPlainTextPkce=true"] = new((m, p) => { Both(m, p, c => c.AllowPlainTextPkce = false); p.AllowPlainTextPkce = true; }),
         ["EnableLocalLogin=true"] = new((m, p) => { Both(m, p, c => c.EnableLocalLogin = false); p.EnableLocalLogin = true; }),
         ["RequireClientSecret=false"] = new((m, p) => { Both(m, p, c => c.RequireClientSecret = true); p.RequireClientSecret = false; }),
+        // A confidential client may use client_credentials and token exchange, a public one may not: no narrowing.
+        ["RequireClientSecret=true (public mirror becomes confidential)"] = new((m, p) => { Both(m, p, c => c.RequireClientSecret = false); p.RequireClientSecret = true; }),
         ["RequirePkce=false"] = new((m, p) => { Both(m, p, c => c.RequirePkce = true); p.RequirePkce = false; }),
         ["RequireDPoP=false"] = new((m, p) => { Both(m, p, c => c.RequireDPoP = true); p.RequireDPoP = false; }),
         ["RequireConsent=false"] = new((m, p) => { Both(m, p, c => c.RequireConsent = true); p.RequireConsent = false; }),
@@ -663,6 +666,7 @@ public class ClientMirrorSubtreeTests
         await RunOutOfSubtreePassAsync(parent, viaSync);
 
         await _childRepo.Received(1).ReplaceOneRtEntityByIdAsync(_childSession, mirror.RtId, mirror, 4UL);
+        await _eventHub.Received(1).PublishAsync(Arg.Is<CorsClientsUpdate>(u => u.TenantId == Child));
         NarrowingCases[kind].Narrowed!(mirror);
         mirror.ProvisionedByParentTenantId.Should().Be(Provider);
         mirror.ClientSecrets.Count(ClientMirrorSecrets.IsOwnSecret).Should().Be(1, "the mirror's own secret stays");
@@ -687,6 +691,7 @@ public class ClientMirrorSubtreeTests
         await RunOutOfSubtreePassAsync(parent, viaSync);
 
         await AssertNothingWrittenInTheChildAsync();
+        await _eventHub.DidNotReceiveWithAnyArgs().PublishAsync(default(CorsClientsUpdate)!);
         FullState(mirror).Should().Be(before, "a widening change leaves the mirror as it was");
     }
 

@@ -416,8 +416,8 @@ them). These are all of them:
 - Every narrowing change of the provider client, applied by the reconciliation pass and by the sync after a client
   change (`ClientMirrorProvisioningService.NarrowMirror`), per attribute and only towards less access:
   - `Enabled`: disabling the provider's client disables the mirror. `AllowOfflineAccess`, `AllowAccessTokensViaBrowser`,
-    `AllowPlainTextPkce`, `EnableLocalLogin` follow a `false` at the provider; `RequireClientSecret`, `RequirePkce`,
-    `RequireDPoP`, `RequireConsent` follow a `true`.
+    `AllowPlainTextPkce`, `EnableLocalLogin` follow a `false` at the provider; `RequirePkce`, `RequireDPoP`,
+    `RequireConsent` follow a `true`.
   - `AllowedScopes`, `AllowedGrantTypes`, `RedirectUris`, `PostLogoutRedirectUris`, `AllowedCorsOrigins`: an entry the
     provider no longer holds (exact match) is removed from the mirror; nothing is added.
   - Lifetimes `AccessTokenLifetime`, `IdentityTokenLifetime`, `AuthorizationCodeLifetime`, `DeviceCodeLifetime`,
@@ -434,9 +434,11 @@ them). These are all of them:
   The opposite direction never reaches the mirror: enabling the client, a flag towards more access, an added scope,
   grant type, URI or CORS origin, a longer lifetime, a provider lifetime of 0 or none, a new secret. The other attributes
   (claims, identity provider restrictions, signing algorithms, the refresh token mode, logout URIs, names) are not
-  written: for them an empty list or another value does not mean less access. Only clients carrying the provider's
+  written: for them an empty list or another value does not mean less access. Neither is `RequireClientSecret`: it sets
+  the client type, and a confidential client may use grants a public one cannot (client credentials, token exchange). Only clients carrying the provider's
   mirror marker (`ProvisionedByParentTenantId`) are written, version-checked like every mirror writer; nothing is
-  deleted by this write. An Information line names the changed attributes (never a secret). An inside mirror whose
+  deleted by this write. An Information line names the changed attributes (never a secret), and the child's cached
+  CORS policy is invalidated (`CorsClientsUpdate`) as after every other mirror write. An inside mirror whose
   subtree could not be read misses a widening change until the next pass that reads the subtree.
 - Deleting the provider's client removes every mirror it tracks, inside or outside the subtree, through the client
   delete cleanup (`RemoveMirrorsForClientAsync`), which reads no topology.
