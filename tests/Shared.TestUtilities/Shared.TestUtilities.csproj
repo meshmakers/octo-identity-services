@@ -12,6 +12,8 @@
     <ItemGroup>
         <!-- Mocking -->
         <PackageReference Include="NSubstitute" Version="6.2.0" />
+        <!-- GHSA-jhxf-6qff-p2jg (AB#10767): Microsoft.IdentityModel.Tokens brings Microsoft.Bcl.Cryptography 10.0.2 transitively -->
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 
         <!-- Assertions -->
         <PackageReference Include="FluentAssertions" Version="8.11.0" />
