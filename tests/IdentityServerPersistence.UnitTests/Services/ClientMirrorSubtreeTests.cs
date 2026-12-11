@@ -113,12 +113,15 @@ public class ClientMirrorSubtreeTests
         // The provider added a secret, a scope and changed the lifetime: all widening, none of it may reach the child.
         var parent = Client(("SharedSecret", "h1", null), ("SharedSecret", "h-new", null));
         parent.AllowedScopes = new AttributeStringValueList { "octo_api", "extra" };
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        parent.AccessTokenLifetime = mirror.AccessTokenLifetime + 86400;
         SetupParentClients(parent);
-        SetupChildClients(Mirror(("SharedSecret", "h1", null)));
+        SetupChildClients(mirror);
 
         var result = await _sut.ReconcileMirrorsAsync(Provider, Ct);
 
         result.MirrorsOutOfSubtree.Should().Be(1);
+        mirror.AccessTokenLifetime.Should().BeLessThan(parent.AccessTokenLifetime, "the longer lifetime is not passed on");
         result.MirrorsRepaired.Should().Be(0);
         result.MirrorsRemoved.Should().Be(0);
         await AssertNothingWrittenInTheChildAsync();

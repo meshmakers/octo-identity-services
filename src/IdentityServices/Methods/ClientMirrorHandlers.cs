@@ -10,6 +10,8 @@ using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Authorization;
 using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
@@ -379,9 +381,17 @@ internal sealed class ClientRotateMirrorSecretHandler(IServiceProvider services)
 ///     Handler of <c>System.Identity/Client.RemoveMirror-1</c>: removes the mirror of the client in one child tenant (the
 ///     client there and the tracking row). REST facade: <c>DELETE {tenant}/v1/clients/{clientId}/mirrors/{childTenantId}</c>.
 ///     An untracked pair is <c>MIRROR_NOT_FOUND</c>. A child outside the caller's subtree is <c>OUT_OF_SCOPE</c>, except a
-///     stale mirror the tenant still tracks for exactly this client and child: that one is removed (audit detail
-///     <c>staleOutOfSubtree</c>).
+///     stale mirror the provider itself removes (audit detail <c>staleOutOfSubtree</c>).
 /// </summary>
+/// <remarks>
+///     Invariant of the stale removal (a mirror in a child outside the subtree of the tenant of the call): it runs only when
+///     (a) the caller's token tenant is the tenant of the call (normalised, the rule of the REST filter) or the system
+///     tenant, (b) the child is outside the tenant of the call's subtree - for a caller of that tenant: the refusal is
+///     exactly <c>tenant-out-of-scope</c>, no other refusal -, (c) the tenant of the call holds its own tracking row for
+///     exactly this client and child, and (d) only the child's clients carrying that tenant's mirror marker are erased.
+///     Any other caller - a sibling tenant, an allow-listed cross-tenant service client, an ancestor that is not the
+///     system tenant - gets <c>OUT_OF_SCOPE</c> for such a child and nothing is touched or revealed.
+/// </remarks>
 internal sealed class ClientRemoveMirrorHandler(IServiceProvider services)
     : ClientMirrorVoidHandlerBase<ClientRemoveMirrorParameters>(services)
 {
@@ -391,15 +401,17 @@ internal sealed class ClientRemoveMirrorHandler(IServiceProvider services)
         if (await CheckChildTenantAsync(call, SystemIdentityCkIds.ClientRemoveMirrorMethodId, parameters.ChildTenantId)
                 .ConfigureAwait(false) is { } refused)
         {
-            if (string.IsNullOrWhiteSpace(parameters.ChildTenantId))
+            // (a) the provider itself, (b) refused because the child lies outside its subtree and nothing else, checked
+            // again against the tenant of the call. Every other refusal stands as it is.
+            if (string.IsNullOrWhiteSpace(parameters.ChildTenantId) || !IsTenantOutOfScope(refused) ||
+                !CallerIsTenantOfCall(call, tenantId) ||
+                await IsInSubtreeAsync(tenantId, parameters.ChildTenantId).ConfigureAwait(false))
             {
                 return CkMethodOutcome.Fail(refused);
             }
 
-            // A child outside the caller's subtree: the provider's own stale mirror is removable when its tracking row
-            // for exactly this client and tenant exists (removing only narrows access, and only clients carrying the
-            // provider's mirror marker are erased). Without that row the refusal stands, so the call reveals nothing
-            // about tenants outside the caller's subtree.
+            // (c) and (d): without the provider's tracking row for exactly this pair the refusal stands, so the call
+            // reveals nothing about tenants outside the caller's subtree; only marked clients are erased.
             if (!await MirrorService.RemoveStaleMirrorAsync(tenantId, client.ClientId!, parameters.ChildTenantId)
                     .ConfigureAwait(false))
             {
@@ -408,6 +420,15 @@ internal sealed class ClientRemoveMirrorHandler(IServiceProvider services)
 
             call.Details[ClientMirrorMethodErrors.StaleOutOfSubtreeDetail] = "true";
             return CkMethodOutcome.Ok();
+        }
+
+        // The child is in the caller's subtree. When it is outside the subtree of the tenant of the call, the service
+        // would take its stale path: only for the provider itself or the system tenant (a), never for a caller of
+        // another tenant whose subtree happens to hold the child.
+        if (!CallerIsTenantOfCall(call, tenantId) && !CallerIsSystemTenant(call) &&
+            !await IsInSubtreeAsync(tenantId, parameters.ChildTenantId).ConfigureAwait(false))
+        {
+            return CkMethodOutcome.Fail(CrossTenantMethodSupport.OutOfScope(call));
         }
 
         bool removed;
@@ -425,6 +446,28 @@ internal sealed class ClientRemoveMirrorHandler(IServiceProvider services)
             ? CkMethodOutcome.Ok()
             : CkMethodOutcome.Fail(new CkMethodFailure(ClientMirrorMethodErrors.MirrorNotFound));
     }
+
+    private static bool IsTenantOutOfScope(CkMethodFailure failure) =>
+        failure.Code == CkMethodErrorCodes.MethodForbidden && failure.Parameters != null &&
+        failure.Parameters.TryGetValue("reason", out var reason) &&
+        string.Equals(reason, CrossTenantMethodSupport.TenantOutOfScopeReason, StringComparison.Ordinal);
+
+    private static bool CallerIsTenantOfCall(IdentityMethodCall call, string tenantId) =>
+        SameTenant(CrossTenantMethodSupport.CallerTenantId(call.Principal), tenantId);
+
+    private bool CallerIsSystemTenant(IdentityMethodCall call) =>
+        SameTenant(CrossTenantMethodSupport.CallerTenantId(call.Principal),
+            Services.GetRequiredService<IOptions<OctoSystemConfiguration>>().Value.SystemTenantId);
+
+    private static bool SameTenant(string? a, string? b) =>
+        !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) &&
+        string.Equals(a.Trim().ToLowerInvariant(), b.Trim().ToLowerInvariant(), StringComparison.Ordinal);
+
+    /// <summary><c>true</c> when <paramref name="childTenantId" /> is the tenant of the call or lies in its subtree.</summary>
+    private Task<bool> IsInSubtreeAsync(string tenantId, string childTenantId) =>
+        AdminProvisioningTargetScope.IsInCallerScopeAsync(Services.GetRequiredService<ITenantDiscoveryService>(),
+            Services.GetRequiredService<IOptions<OctoSystemConfiguration>>().Value.SystemTenantId, tenantId,
+            childTenantId);
 }
 
 /// <summary>

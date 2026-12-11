@@ -410,8 +410,8 @@ The Warning reads `Client mirror outside the provider's subtree: clientId='…' 
 remove it with Client.RemoveMirror-1` and names ids only, never a secret or hash. Dashboards and alerts that list the
 outcomes of `identity.client_mirror.reconciled` should add `out_of_subtree`.
 
-**Two narrowing writes still run outside the subtree**, and only these two (a faulty topology read can never widen
-access through them):
+**Only narrowing writes reach a mirror outside the subtree** (a faulty topology read can never widen access through
+them). These are all of them:
 
 - A secret the provider client no longer holds is removed from the mirror; an inherited secret the provider gave an
   earlier expiry gets that expiry. A rotation at the provider therefore removes the old secret from the mirror and does
@@ -419,11 +419,13 @@ access through them):
   (`ProvisionedByParentTenantId`) are written, version-checked like every mirror writer. An inside mirror whose subtree
   could not be read misses a new secret until the next pass that reads the subtree.
 - Deleting the provider's client removes every mirror it tracks, inside or outside the subtree, through the client
-  delete cleanup (`RemoveMirrorsForClientAsync`), which reads no topology. A tracked mirror whose provider client is
-  missing in two consecutive passes is removed by the reconciliation as well, except while the subtree is unknown.
+  delete cleanup (`RemoveMirrorsForClientAsync`), which reads no topology.
+- A tracked mirror whose provider client is missing in two consecutive passes is removed by the reconciliation, except
+  while the subtree is unknown.
+- The explicit stale removal by `Client.RemoveMirror-1` (below).
 - Roles (`Client.SetMirrorRoles-1` and the role reconciliation) are never written into a child outside the subtree; the
   role-list method reports that child as `Skipped`.
-- Nothing else reaches an out-of-subtree mirror. Disabling the provider's client (`Enabled`), removing scopes, grant
+- Nothing else writes to an out-of-subtree mirror. Disabling the provider's client (`Enabled`), removing scopes, grant
   types, redirect URIs or CORS origins at the provider is **not** passed on: the mirror keeps its last values. To revoke
   such a mirror, remove it (`Client.RemoveMirror-1`, below), delete the provider's client, or rotate or remove the
   provider's secret (which removes the inherited secret from the mirror).
@@ -431,9 +433,13 @@ access through them):
 **Removing a stale mirror.**
 
 - The provider's administrator calls `Client.RemoveMirror-1` (REST `DELETE {tenant}/v1/clients/{clientId}/mirrors/{childTenantId}`,
-  CLI `UnprovisionClientFromTenant`). For a child outside the caller's or the provider's subtree it succeeds only while
-  the provider's tracking row for exactly that client and child exists; it erases only clients of the child that carry
-  the provider's mirror marker, then the row. The `Identity.Method` audit carries the detail `staleOutOfSubtree=true`,
+  CLI `UnprovisionClientFromTenant`). For a child outside the provider's subtree it succeeds only when all of these hold:
+  the caller's token tenant is the provider (the tenant of the call, compared trimmed and lower-cased) or the system
+  tenant; a caller of the provider was refused exactly because the child lies outside its subtree (no other refusal);
+  the provider's tracking row for exactly that client and child exists. It erases only clients of the child that carry
+  the provider's mirror marker, then the row. A caller of any other tenant - a sibling, an allow-listed cross-tenant
+  service client, an ancestor that is not the system tenant, also one whose own subtree holds the child - gets
+  `OUT_OF_SCOPE` and nothing is touched. The `Identity.Method` audit carries the detail `staleOutOfSubtree=true`,
   and an Information line records the stale removal. Without a tracking row the call stays `OUT_OF_SCOPE` (never
   `MIRROR_NOT_FOUND`), so the method reveals nothing about tenants outside the caller's subtree.
   On the REST route the target scope filter (`AdminProvisioningTargetScopeFilter`) stays in place and is the first
@@ -449,7 +455,7 @@ access through them):
   and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
 
 **Residual risk.** An out-of-subtree mirror keeps its current, unrevoked secrets, roles, `Enabled` state,
-scopes, grant types and URIs until it is removed; only the secret removal and the client deletion above reach it. The Warning and the metric make it visible, and the tenant move refuses to move a tenant
+scopes, grant types and URIs until it is removed; only the narrowing writes above reach it. The Warning and the metric make it visible, and the tenant move refuses to move a tenant
 while a former ancestor tracks mirrors in it, so the guarded move path does not create such mirrors.
 
 ## Tenant ids of mirrors are normalized
@@ -480,6 +486,7 @@ The migration is forward-only; an older identity image works with lower-case row
 lower-case id.
 
 Tests: `ClientMirrorSubtreeTests` and `ClientMirrorTenantIdMigrationTests` (unit) and
-`ClientMirrorRestMethodFacadeTests` (real host and MongoDB: stale removal over REST under `RoleEnforcement=Enforce`, stale removal by the provider, `OUT_OF_SCOPE` without a
-row, the unmarked client of the same id survives, mixed-case rows before and after the migration, tenant delete
+`ClientMirrorRestMethodFacadeTests` (real host and MongoDB: stale removal over REST under `RoleEnforcement=Enforce`, stale removal by the provider and by the system tenant, `OUT_OF_SCOPE` for a sibling tenant's caller (stale and live
+mirror), for a caller of another subtree holding the child (user and service client) and for a caller without a known
+tenant, `OUT_OF_SCOPE` without a row, the unmarked client of the same id survives, mixed-case rows before and after the migration, tenant delete
 cleanup, and the reconciliation narrowing an out-of-subtree mirror).
