@@ -219,6 +219,12 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // WithWebHostBuilder), then this factory's own host.
         await DisposeDerivedFactoriesAsync();
         await base.DisposeAsync();
+
+        // AB#10903: base.DisposeAsync can return before the host's container is disposed. Program's app.Run() disposes the
+        // host on the entry-point thread as soon as the host stops, at the same time as the factory; whichever comes
+        // second returns at once (the container disposes only once). Wait for the container of every host of this
+        // factory before its databases are dropped and before the leak guard looks.
+        await TestHostTracker.WaitForReleaseAsync(this);
         _ = FixtureDatabaseCleanup.ScheduleDropOfFixtureDatabases(_systemDatabaseName);
 
         // AB#10903 leak guard: every host this factory built (its own and every WithWebHostBuilder derivative) must be
@@ -232,11 +238,14 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     ///     belong to this factory too. The registration ends when the host's service provider disposes its
     ///     <see cref="TestHostLifetimeMarker" />.
     /// </summary>
-    protected override IHost CreateHost(IHostBuilder builder)
+    protected override IHost CreateHost(IHostBuilder builder) => CreateTrackedHost(builder).Host;
+
+    private (IHost Host, TestHostTracker.Registration Registration) CreateTrackedHost(IHostBuilder builder)
     {
         var host = base.CreateHost(builder);
-        host.Services.GetRequiredService<TestHostLifetimeMarker>().Attach(TestHostTracker.Register(TestHostKind.WebHost, this, host));
-        return host;
+        var registration = TestHostTracker.Register(TestHostKind.WebHost, this, host);
+        host.Services.GetRequiredService<TestHostLifetimeMarker>().Attach(registration);
+        return (host, registration);
     }
 
     /// <summary>
@@ -311,6 +320,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         private readonly CustomWebApplicationFactory _parent;
         private readonly Action<IWebHostBuilder> _configuration;
         private int _released;
+        private TestHostTracker.Registration? _registration;
 
         internal DerivedWebApplicationFactory(CustomWebApplicationFactory parent, Action<IWebHostBuilder> configuration)
         {
@@ -324,13 +334,26 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             _configuration(builder);
         }
 
-        protected override IHost CreateHost(IHostBuilder builder) => _parent.CreateHost(builder);
+        protected override IHost CreateHost(IHostBuilder builder)
+        {
+            var (host, registration) = _parent.CreateTrackedHost(builder);
+            _registration = registration;
+            return host;
+        }
 
         protected override void ConfigureClient(HttpClient client) => _parent.ConfigureClient(client);
 
         public override async ValueTask DisposeAsync()
         {
             await base.DisposeAsync();
+
+            // AB#10903: the host's container may still be disposing on the entry-point thread (see the parent's
+            // DisposeAsync); a disposed derivative is disposed completely when this returns.
+            if (_registration is { } registration)
+            {
+                await TestHostTracker.WaitForReleaseAsync([registration]);
+            }
+
             if (Interlocked.Exchange(ref _released, 1) == 0)
             {
                 _parent.Release(this);
@@ -343,6 +366,9 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     ///     session; reset it afterwards (one factory per test class, tests of a class run one after another).
     /// </summary>
     public AdjustableTimeProvider SecurityStampClock { get; } = new();
+
+    /// <summary>AB#10903: NLog provider option that registers the host's service provider in NLog's static LogFactory.</summary>
+    internal const string NLogRegisterServiceProviderKey = "Logging:NLog:RegisterServiceProvider";
 
     /// <summary>AB#8341: the source tenant grant policy of this host; tests permit the pairs they arrange.</summary>
     public Helpers.TestSourceTenantGrantPolicy SourceTenantGrantPolicy { get; } = new();
@@ -377,6 +403,13 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // removes them right after CreateBuilder, before it reads anything while it registers the services (a secret such as
         // Identity:DataProtectionKeysPath made tests fail on developer machines only). Inherited by WithWebHostBuilder.
         builder.UseSetting(UserSecretsConfiguration.DisableSettingKey, "true");
+
+        // AB#10903: Program's UseNLog() registers every host's service provider in NLog's process-wide LogFactory
+        // (LogManager.LogFactory.ServiceRepository), which keeps the provider of the last host built reachable after its
+        // dispose - with a whole service graph per host, and the leak guard cannot see a disposed host collected. The
+        // test hosts need no services in NLog (nlog.config resolves none), so they do not register it. A host setting
+        // reaches Program as a command-line argument, before UseNLog reads its "Logging:NLog" options.
+        builder.UseSetting(NLogRegisterServiceProviderKey, "false");
 
         // The errors the host logs (the cause behind a 500) are written to stderr and to the error file the CI
         // publishes; derived hosts (WithWebHostBuilder) pass through here too, so every host of the suite is covered.

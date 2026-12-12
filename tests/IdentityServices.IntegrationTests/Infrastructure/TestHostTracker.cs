@@ -88,6 +88,36 @@ internal static class TestHostTracker
         Live.Values.Where(r => ReferenceEquals(r.Owner, owner)).OrderBy(r => r.Id).ToList();
 
     /// <summary>
+    ///     How long an owner waits for the disposal of its hosts to finish elsewhere: a web host is also disposed by the
+    ///     entry point (Program's <c>app.Run()</c>) on its own thread, and the factory's dispose can return first.
+    /// </summary>
+    internal static readonly TimeSpan ReleaseWait = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    ///     AB#10903: waits (at most <see cref="ReleaseWait" />) until every host of <paramref name="owner" /> is disposed.
+    ///     Returns in any case; <see cref="AssertOwnerReleased" /> reports what is still undisposed.
+    /// </summary>
+    internal static Task WaitForReleaseAsync(object owner) => WaitForReleaseAsync(UndisposedOf(owner));
+
+    /// <inheritdoc cref="WaitForReleaseAsync(object)" />
+    internal static async Task WaitForReleaseAsync(IReadOnlyCollection<Registration> registrations)
+    {
+        if (registrations.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.WhenAll(registrations.Select(r => r.Released)).WaitAsync(ReleaseWait);
+        }
+        catch (TimeoutException)
+        {
+            // Reported by the leak guard.
+        }
+    }
+
+    /// <summary>
     ///     Leak guard: throws when a host of the disposed <paramref name="owner" /> is still undisposed. A host that outlives
     ///     its owner keeps its whole service graph (and the fixtures its test captured) for the rest of the process.
     /// </summary>
@@ -288,12 +318,19 @@ internal static class TestHostTracker
         internal object Owner { get; } = owner;
         internal string TestClass { get; } = testClass;
 
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when the host is disposed.</summary>
+        internal Task Released => _released.Task;
+
         public void Dispose()
         {
             if (Live.TryRemove(Id, out _) && host != null)
             {
                 Disposed.Enqueue((host, TestClass));
             }
+
+            _released.TrySetResult();
         }
     }
 }

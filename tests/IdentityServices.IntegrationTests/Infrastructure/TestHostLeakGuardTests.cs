@@ -82,10 +82,16 @@ public class TestHostLeakGuardTests
             factory.UndisposedDerivedFactoryCount.Should().Be(0,
                 "a derivative the test disposed must leave its class fixture's list (AB#10903)");
 
-            for (var attempt = 0; attempt < 3 && derivedServices.IsAlive; attempt++)
+            // The host's entry point (Program's app.Run() on its own thread) ends shortly after the dispose and holds the
+            // host until then: give it a few seconds, far less than a test class runs.
+            for (var attempt = 0; attempt < 40 && derivedServices.IsAlive; attempt++)
             {
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
                 GC.WaitForPendingFinalizers();
+                if (derivedServices.IsAlive)
+                {
+                    await Task.Delay(250, TestContext.Current.CancellationToken);
+                }
             }
 
             derivedServices.IsAlive.Should().BeFalse(
