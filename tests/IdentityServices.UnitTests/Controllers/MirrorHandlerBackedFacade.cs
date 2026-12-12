@@ -38,14 +38,23 @@ internal sealed class MirrorHandlerBackedFacade : IIdentityMethodFacade
     public const string TenantId = "octosystem";
 
     private readonly Dictionary<OctoObjectId, RtClient> _clientsByRtId = new();
+    private readonly string _callTenantId;
 
-    public MirrorHandlerBackedFacade(IOctoClientStore clientStore, IClientMirrorProvisioningService mirrorService)
+    /// <param name="clientStore">The client store of the tenant of the calls.</param>
+    /// <param name="mirrorService">The mirror service the handlers call (a substitute or the real service).</param>
+    /// <param name="callTenantId">
+    ///     The tenant of the calls (default: the system tenant). The token tenant stays the system tenant, so the
+    ///     target-tenant rule admits it.
+    /// </param>
+    public MirrorHandlerBackedFacade(IOctoClientStore clientStore, IClientMirrorProvisioningService mirrorService,
+        string callTenantId = TenantId)
     {
+        _callTenantId = callTenantId;
         var repository = Substitute.For<ITenantRepository>();
         repository.GetRtEntityByRtIdAsync<RtClient>(Arg.Any<IOctoSession>(), Arg.Any<OctoObjectId>())
             .Returns(call => _clientsByRtId.GetValueOrDefault(call.ArgAt<OctoObjectId>(1)));
         var tenantResolver = Substitute.For<IMultiTenancyResolverService>();
-        tenantResolver.GetTenantId().Returns(TenantId);
+        tenantResolver.GetTenantId().Returns(callTenantId);
         tenantResolver.GetTenantRepository().Returns(repository);
         var allowAll = Substitute.For<IRtDataPermissionEvaluator>();
         allowAll.EvaluateAsync(default!, default!, default, default, default, default).ReturnsForAnyArgs(
@@ -87,7 +96,7 @@ internal sealed class MirrorHandlerBackedFacade : IIdentityMethodFacade
     public async Task<CkMethodResponse> InvokeAsync<TParameters>(string ckTypeId, string methodId, string? targetRtId,
         TParameters parameters, ClaimsPrincipal user, CancellationToken cancellationToken) where TParameters : class
     {
-        var request = new CkMethodRequest(TenantId)
+        var request = new CkMethodRequest(_callTenantId)
         {
             InvocationId = Guid.NewGuid(),
             MethodId = methodId,

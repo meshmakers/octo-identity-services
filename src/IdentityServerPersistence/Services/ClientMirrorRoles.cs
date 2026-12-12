@@ -151,7 +151,10 @@ public enum MirrorRoleOutcome
     /// <summary>Dry run: the plan was computed, nothing was written.</summary>
     Planned,
 
-    /// <summary>No mirror of this parent in the child tenant (or the child tenant is unreachable).</summary>
+    /// <summary>
+    ///     No mirror of this parent in the child tenant (or the child tenant is unreachable), or a child outside the
+    ///     parent's subtree (or with an unknown subtree) where no managed role had to be removed.
+    /// </summary>
     Skipped,
 
     /// <summary>A write failed; the next reconciliation pass retries it.</summary>
@@ -214,6 +217,22 @@ public sealed record MirrorRolePlan(
 {
     /// <summary><c>true</c> when a role edge must be written.</summary>
     public bool ChangesRoles => Add.Count > 0 || Remove.Count > 0;
+
+    /// <summary>
+    ///     The plan for a mirror outside the parent's subtree: only <see cref="Remove" /> stays. Nothing is added or
+    ///     adopted, so neither an added nor an adopted role is recorded as managed.
+    /// </summary>
+    public MirrorRolePlan RemovalsOnly()
+    {
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var notManaged = new HashSet<string>(Add.Concat(Adopted), comparer);
+        return this with
+        {
+            Add = [],
+            Adopted = [],
+            Managed = Managed.Where(r => !notManaged.Contains(r)).ToList()
+        };
+    }
 
     /// <summary>
     ///     Computes the plan of one mirror.
@@ -357,17 +376,28 @@ internal sealed class ClientMirrorRoleReconciler(ILogger logger, IEventRepositor
     ///     Reconciles the roles of one tracked mirror. Never throws for a failed write when <paramref name="swallowErrors" />
     ///     is set: the failure is logged (ERROR, names only) and reported as <see cref="MirrorRoleOutcome.Failed" />.
     /// </summary>
+    /// <param name="narrowOnly">
+    ///     For a mirror whose child is outside the parent's subtree (or whose subtree could not be read): only the managed
+    ///     roles the list no longer names (or the child must not grant) are removed. Nothing is added, nothing is adopted,
+    ///     a re-created mirror (another rtId than the tracking row records) is not touched, and nothing is written when
+    ///     there is nothing to remove. Without a removal the outcome is <see cref="MirrorRoleOutcome.Skipped" />.
+    /// </param>
     public async Task<MirrorRoleTenantResult> ReconcileAsync(ITenantRepository parentRepo, IOctoSession parentSession,
         string parentTenantId, string clientId, string childTenantId, ITenantRepository? childRepo,
-        IReadOnlyList<string>? plannedRoleNames, bool dryRun, bool swallowErrors = true, RtClient? parentClient = null)
+        IReadOnlyList<string>? plannedRoleNames, bool dryRun, bool swallowErrors = true, RtClient? parentClient = null,
+        bool narrowOnly = false)
     {
         var gate = Locks.GetOrAdd($"{parentTenantId}|{clientId}|{childTenantId}".ToLowerInvariant(),
             _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await ReconcileCoreAsync(parentRepo, parentSession, parentTenantId, clientId, childTenantId, childRepo,
-                plannedRoleNames, dryRun, parentClient).ConfigureAwait(false);
+            var result = await ReconcileCoreAsync(parentRepo, parentSession, parentTenantId, clientId, childTenantId,
+                childRepo, plannedRoleNames, dryRun, parentClient, narrowOnly).ConfigureAwait(false);
+            return narrowOnly && result.Removed.Count == 0 &&
+                   result.Outcome is MirrorRoleOutcome.InSync or MirrorRoleOutcome.Planned
+                ? MirrorRoleTenantResult.Empty(childTenantId, MirrorRoleOutcome.Skipped)
+                : result;
         }
         catch (Exception ex) when (swallowErrors && ex is not OperationCanceledException)
         {
@@ -384,7 +414,8 @@ internal sealed class ClientMirrorRoleReconciler(ILogger logger, IEventRepositor
 
     private async Task<MirrorRoleTenantResult> ReconcileCoreAsync(ITenantRepository parentRepo,
         IOctoSession parentSession, string parentTenantId, string clientId, string childTenantId,
-        ITenantRepository? childRepo, IReadOnlyList<string>? plannedRoleNames, bool dryRun, RtClient? parentClient)
+        ITenantRepository? childRepo, IReadOnlyList<string>? plannedRoleNames, bool dryRun, RtClient? parentClient,
+        bool narrowOnly)
     {
         // 1. The row first: a role edge written by another writer after this read makes the row write below fail.
         var row = (await parentRepo.GetRtEntitiesByTypeAsync<RtClientMirror>(parentSession, RtEntityQueryOptions.Create()
@@ -455,6 +486,16 @@ internal sealed class ClientMirrorRoleReconciler(ILogger logger, IEventRepositor
         var sameMirror = string.Equals(row.ManagedMirrorRtId, mirror.RtId.ToString(), StringComparison.Ordinal);
         var plan = MirrorRolePlan.Compute(desired, roleByName.Keys, current, row.ManagedRoleNames,
             row.DeclinedRoleNames, sameMirror, refused);
+        if (narrowOnly)
+        {
+            // Outside the parent's subtree only a removal reaches the mirror. A mirror the row does not record is not
+            // known to hold managed roles, so nothing is removed from it either.
+            plan = plan.RemovalsOnly();
+            if (!sameMirror || plan.Remove.Count == 0)
+            {
+                return MirrorRoleTenantResult.Empty(childTenantId, MirrorRoleOutcome.Skipped);
+            }
+        }
 
         if (plan.RoleRefused.Count > 0)
         {
