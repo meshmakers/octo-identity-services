@@ -46,23 +46,43 @@ namespace IdentityServices.IntegrationTests.Api.TenantApi;
 ///     and nothing on the broker, that REST and the method leave the same mirror state in parent and child, that the
 ///     rotated secret is never logged, audited or traced, the cross-tenant rule (a child outside the caller's subtree is
 ///     refused and nothing is written there) and the abuse cases.
+///     <para>
+///         Memory (AB#10714): every test host is a full identity host, and every child tenant imports the whole system
+///         CK model. The hosts are therefore built once per class and variant (<see cref="MirrorFacadeHosts" />) and
+///         shared by the cases; the capture sinks they write to are shared with them and reset at the start of every
+///         case. Every case drops the child tenants it created when it ends.
+///     </para>
 /// </summary>
-public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposable
+public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
+    IClassFixture<ClientMirrorRestMethodFacadeTests.MirrorFacadeHosts>, IAsyncLifetime, IDisposable
 {
     private const string TenantManagement = "TenantManagement";
     private const string SecretManagement = "SecretManagement";
     private const string ApiScope = "client-mirror-facade-api";
 
-    private readonly FacadeAuditCapture _audit = new();
-    private readonly RequestStateProbe _probe = new();
-    private readonly IDistributionEventHubService _eventHub = Substitute.For<IDistributionEventHubService>();
-    private readonly ConcurrentQueue<(LogLevel Level, string Text)> _logs = new();
+    private readonly MirrorFacadeHosts _shared;
+    private readonly FacadeAuditCapture _audit;
+    private readonly RequestStateProbe _probe;
+    private readonly IDistributionEventHubService _eventHub;
+    private readonly ConcurrentQueue<(LogLevel Level, string Text)> _logs;
+    private readonly int _probeCallsAtStart;
+    private readonly int _probeViolationsAtStart;
     private readonly ConcurrentQueue<string> _activityTags = new();
     private readonly ActivityListener _activities;
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
 
-    public ClientMirrorRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
+    /// <summary>The child tenants this case created, in creation order, with the parent each was created under.</summary>
+    private readonly List<(string TenantId, string? ParentTenantId)> _createdTenants = [];
+
+    public ClientMirrorRestMethodFacadeTests(CustomWebApplicationFactory factory, MirrorFacadeHosts shared) : base(factory)
     {
+        _shared = shared;
+        _shared.BeginCase();
+        _audit = shared.Audit;
+        _probe = shared.Probe;
+        _eventHub = shared.EventHub;
+        _logs = shared.Logs;
+        _probeCallsAtStart = _probe.Calls;
+        _probeViolationsAtStart = _probe.Violations;
         _activities = new ActivityListener
         {
             ShouldListenTo = _ => true,
@@ -84,9 +104,32 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
     public void Dispose()
     {
         _activities.Dispose();
-        foreach (var host in _hosts)
+    }
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>Drops the child tenants of this case, children before their parents.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
+        for (var i = _createdTenants.Count - 1; i >= 0; i--)
         {
-            host.Dispose();
+            var (tenantId, parentTenantId) = _createdTenants[i];
+            try
+            {
+                ITenantContext parentContext = parentTenantId == null
+                    ? systemContext
+                    : await systemContext.GetChildTenantContextAsync(parentTenantId);
+                using var session = await parentContext.GetAdminSessionAsync();
+                session.StartTransaction();
+                await parentContext.DropChildTenantAsync(session, tenantId);
+                await session.CommitTransactionAsync();
+            }
+            catch (Exception ex)
+            {
+                // Clean-up is best effort: a tenant left behind costs memory, never a result.
+                TestContext.Current.TestOutputHelper?.WriteLine($"Dropping child tenant '{tenantId}' failed: {ex.Message}");
+            }
         }
     }
 
@@ -129,8 +172,10 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
             _audit.For(methodId, rtId).Should().ContainSingle(methodId).Which["outcome"].Should().Be("SUCCESS");
         }
 
-        _probe.Calls.Should().Be(5, "every REST call ran its method through the in-process transport");
-        _probe.Violations.Should().Be(0, "the facade opens no request state (session, transaction) around the call");
+        (_probe.Calls - _probeCallsAtStart).Should().Be(5,
+            "every REST call ran its method through the in-process transport");
+        (_probe.Violations - _probeViolationsAtStart).Should().Be(0,
+            "the facade opens no request state (session, transaction) around the call");
         AssertNothingReachedTheBroker();
         AssertSecretNowhere(secret);
         (await GetTrackingRowAsync(client.ClientId!, child)).Should().BeNull();
@@ -364,7 +409,7 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
     [Fact]
     public async Task AParentClientTheCallerCannotRead_Is404_AndNothingIsProvisioned()
     {
-        var host = Host(true, evaluator: FacadeDataPolicy.DenyAllReads());
+        var host = Host(true, denyAllReads: true);
         var (parent, child, client) = await IsolatedParentAsync();
 
         var method = await DispatchAsync(host, Admin(parent), SystemIdentityCkIds.ClientProvisionMirrorInTenantMethodId,
@@ -986,10 +1031,23 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
         provisioned.Success.Should().BeTrue(provisioned.Error?.Code);
     }
 
+    /// <summary>
+    ///     The test host of one configuration variant, built once per class (<see cref="MirrorFacadeHosts" />) and shared by
+    ///     every case that asks for the same variant.
+    /// </summary>
     private WebApplicationFactory<Program> Host(bool enablePasswordMethods, bool enforceTenantGate = false,
-        bool enforceSecretManagement = false, IRtDataPermissionEvaluator? evaluator = null, bool roleEnforcementWarn = false)
+        bool enforceSecretManagement = false, bool denyAllReads = false, bool roleEnforcementWarn = false)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        var key = $"{enablePasswordMethods}|{enforceTenantGate}|{enforceSecretManagement}|{denyAllReads}|{roleEnforcementWarn}";
+        return _shared.GetOrAdd(key, () => BuildHost(Factory, _shared, enablePasswordMethods, enforceTenantGate,
+            enforceSecretManagement, denyAllReads ? FacadeDataPolicy.DenyAllReads() : null, roleEnforcementWarn));
+    }
+
+    private static WebApplicationFactory<Program> BuildHost(CustomWebApplicationFactory factory, MirrorFacadeHosts shared,
+        bool enablePasswordMethods, bool enforceTenantGate, bool enforceSecretManagement,
+        IRtDataPermissionEvaluator? evaluator, bool roleEnforcementWarn)
+    {
+        return factory.WithWebHostBuilder(b =>
         {
             if (roleEnforcementWarn)
             {
@@ -1017,20 +1075,18 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
                     services.Remove(descriptor);
                 }
 
-                services.AddSingleton(_audit.Events);
+                services.AddSingleton(shared.Audit.Events);
                 services.RemoveAll<IDistributionEventHubService>();
-                services.AddSingleton(_eventHub);
-                services.AddSingleton<ICkInProcessAmbientStateProbe>(_probe);
+                services.AddSingleton(shared.EventHub);
+                services.AddSingleton<ICkInProcessAmbientStateProbe>(shared.Probe);
                 services.AddSingleton<IStartupFilter, MarkRequestsStartupFilter>();
-                services.AddLogging(l => l.AddProvider(new LevelCapture(_logs)));
+                services.AddLogging(l => l.AddProvider(new LevelCapture(shared.Logs)));
                 if (evaluator != null)
                 {
                     services.AddSingleton(evaluator);
                 }
             });
         });
-        _hosts.Add(host);
-        return host;
     }
 
     /// <summary>The method as the GraphQL gateway reaches it: the dispatcher of the identity host, caller in scope.</summary>
@@ -1120,6 +1176,7 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
             await session.CommitTransactionAsync();
         }
 
+        _createdTenants.Add((childTenantId, parentTenantId));
         using (var scope = CreateScope())
         {
             await scope.ServiceProvider.GetRequiredService<IDefaultConfigurationCreatorService>()
@@ -1200,6 +1257,59 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
             .NotContain(v => v.Contains(secret, StringComparison.Ordinal) || v.Contains(hash, StringComparison.Ordinal),
                 "audit");
         _activityTags.Should().NotContain(t => t.Contains(secret, StringComparison.Ordinal), "traces");
+    }
+
+    /// <summary>
+    ///     The test hosts of the class, one per configuration variant, built on first use and disposed with the class
+    ///     (AB#10714: a host per case ran the CI agent out of memory). The capture sinks the hosts write to live here too;
+    ///     <see cref="BeginCase" /> resets them, so every case asserts only what happened during the case.
+    /// </summary>
+    public sealed class MirrorFacadeHosts : IDisposable
+    {
+        private readonly Dictionary<string, WebApplicationFactory<Program>> _hosts = new(StringComparer.Ordinal);
+
+        internal FacadeAuditCapture Audit { get; } = new();
+
+        internal RequestStateProbe Probe { get; } = new();
+
+        internal IDistributionEventHubService EventHub { get; } = Substitute.For<IDistributionEventHubService>();
+
+        internal ConcurrentQueue<(LogLevel Level, string Text)> Logs { get; } = new();
+
+        /// <summary>
+        ///     Clears what an earlier case left in the sinks. The audit events stay: every case asserts them for its own
+        ///     new client, and the secret check over all of them only gets stricter. The probe counts on; a case compares
+        ///     its counts with those at its start.
+        /// </summary>
+        internal void BeginCase()
+        {
+            EventHub.ClearReceivedCalls();
+            Logs.Clear();
+        }
+
+        internal WebApplicationFactory<Program> GetOrAdd(string key, Func<WebApplicationFactory<Program>> create)
+        {
+            lock (_hosts)
+            {
+                if (!_hosts.TryGetValue(key, out var host))
+                {
+                    host = create();
+                    _hosts.Add(key, host);
+                }
+
+                return host;
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var host in _hosts.Values)
+            {
+                host.Dispose();
+            }
+
+            _hosts.Clear();
+        }
     }
 
     private sealed class LevelCapture(ConcurrentQueue<(LogLevel Level, string Text)> sink) : ILoggerProvider
