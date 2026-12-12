@@ -163,40 +163,47 @@ public class ClientMirrorProvisioningService(
         string parentTenantId, string clientId, RtClient parentClient)
     {
         var written = 0;
-        for (var attempt = 1;; attempt++)
+        try
         {
-            var marked = (await GetChildClientsAsync(childRepo, childSession, clientId))
-                .Where(c => IsMarkedBy(c, parentTenantId)).ToList();
-            try
+            for (var attempt = 1;; attempt++)
             {
-                foreach (var mirror in marked)
+                var marked = (await GetChildClientsAsync(childRepo, childSession, clientId))
+                    .Where(c => IsMarkedBy(c, parentTenantId)).ToList();
+                try
                 {
-                    var changed = NarrowMirror(mirror, parentClient);
-                    if (changed.Count == 0)
+                    foreach (var mirror in marked)
                     {
-                        continue;
+                        var changed = NarrowMirror(mirror, parentClient);
+                        if (changed.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        await childRepo.ReplaceOneRtEntityByIdAsync(childSession, mirror.RtId, mirror, mirror.RtVersion);
+                        written++;
+                        // Attribute names only: never a secret value or hash.
+                        logger.LogInformation(
+                            "Narrowed the client mirror outside its provider's subtree: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}' attributes='{Attributes}'",
+                            clientId, parentTenantId, childRepo.TenantId, string.Join(",", changed));
                     }
 
-                    await childRepo.ReplaceOneRtEntityByIdAsync(childSession, mirror.RtId, mirror, mirror.RtVersion);
-                    written++;
-                    // Attribute names only: never a secret value or hash.
-                    logger.LogInformation(
-                        "Narrowed the client mirror outside its provider's subtree: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}' attributes='{Attributes}'",
-                        clientId, parentTenantId, childRepo.TenantId, string.Join(",", changed));
+                    return written;
                 }
-
-                if (written > 0)
+                catch (Exception ex) when (ex is RtVersionConflictException or EntityNotFoundException &&
+                                           attempt < MaxMirrorWriteAttempts)
                 {
-                    // A removed CORS origin or a disabled client must leave the cached CORS policy of the child now.
-                    await PublishCorsClientsUpdateAsync(childRepo.TenantId);
+                    // Another writer changed or erased the mirror after our read: read it again and narrow that state.
                 }
-
-                return written;
             }
-            catch (Exception ex) when (ex is RtVersionConflictException or EntityNotFoundException &&
-                                       attempt < MaxMirrorWriteAttempts)
+        }
+        finally
+        {
+            if (written > 0)
             {
-                // Another writer changed or erased the mirror after our read: read it again and narrow that state.
+                // A removed CORS origin or a disabled client must leave the cached CORS policy of the child now, also
+                // when a later write of the same pass failed: the next pass finds the written mirror already narrow and
+                // would not publish again. The publish never throws.
+                await PublishCorsClientsUpdateAsync(childRepo.TenantId);
             }
         }
     }
@@ -788,6 +795,8 @@ public class ClientMirrorProvisioningService(
 
                     var currentParent = await FindParentClientAsync(parentRepo, parentSession, clientId) ?? parentClient;
                     await NarrowOutOfSubtreeMirrorAsync(childRepo, childSession, parentTenantId, clientId, currentParent);
+                    await Roles.ReconcileAsync(parentRepo, parentSession, parentTenantId, clientId, mirror.ChildTenantId,
+                        childRepo, plannedRoleNames: null, dryRun: false, narrowOnly: true);
                     skipped++;
                     continue;
                 }
@@ -1075,7 +1084,8 @@ public class ClientMirrorProvisioningService(
     ///     A tracked mirror whose child is outside the parent's subtree (<see cref="SubtreeMembership.Outside" />) or whose
     ///     subtree could not be read (<see cref="SubtreeMembership.Unknown" />). Nothing widening is written into the child:
     ///     no insert, no re-create, no added secret, role, list entry or longer lifetime. Narrowing writes still run: every
-    ///     narrowing change of the parent client is applied (<see cref="NarrowOutOfSubtreeMirrorAsync" />), and the mirror of a parent client that is
+    ///     narrowing change of the parent client is applied (<see cref="NarrowOutOfSubtreeMirrorAsync" />), the managed roles
+    ///     the list no longer names are removed (<see cref="ClientMirrorRoleReconciler" />, narrowOnly), and the mirror of a parent client that is
     ///     gone is removed as for every tracked mirror outside the subtree. Only clients carrying this parent's mirror marker
     ///     count as the mirror. Outside the subtree with no mirror left in the child, the parent's own tracking row is
     ///     dropped (it grants and protects nothing any more). With an unknown subtree nothing is deleted (no row, no
@@ -1123,6 +1133,8 @@ public class ClientMirrorProvisioningService(
         }
 
         await NarrowOutOfSubtreeMirrorAsync(childRepo, childSession, parentTenantId, row.ParentClientId, parent);
+        await Roles.ReconcileAsync(parentRepo, parentSession, parentTenantId, row.ParentClientId, row.ChildTenantId,
+            childRepo, plannedRoleNames: null, dryRun: false, narrowOnly: true);
         return membership == SubtreeMembership.Outside
             ? MirrorReconcileOutcome.OutOfSubtree
             : MirrorReconcileOutcome.Skipped;
@@ -1784,23 +1796,19 @@ public class ClientMirrorProvisioningService(
                 continue;
             }
 
-            // Roles are never written into a child outside the parent's subtree (or with an unknown subtree).
+            // No role is ever added to a mirror in a child outside the parent's subtree (or with an unknown subtree);
+            // only the managed roles the list no longer names are removed there (narrowOnly).
             var membership = membershipOf(row.ChildTenantId);
-            if (membership != SubtreeMembership.Inside)
+            var inside = membership == SubtreeMembership.Inside;
+            if (membership == SubtreeMembership.Outside)
             {
-                if (membership == SubtreeMembership.Outside)
-                {
-                    LogOutOfSubtree(parentClientId, parentTenantId, row.ChildTenantId);
-                }
-                else
-                {
-                    logger.LogWarning(
-                        "Client mirror roles not set, the provider's subtree could not be read: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
-                        parentClientId, parentTenantId, row.ChildTenantId);
-                }
-
-                tenants.Add(MirrorRoleTenantResult.Empty(row.ChildTenantId, MirrorRoleOutcome.Skipped));
-                continue;
+                LogOutOfSubtree(parentClientId, parentTenantId, row.ChildTenantId);
+            }
+            else if (!inside)
+            {
+                logger.LogWarning(
+                    "Client mirror roles not granted, the provider's subtree could not be read: clientId='{ClientId}' parent='{ParentTenantId}' child='{ChildTenantId}'",
+                    parentClientId, parentTenantId, row.ChildTenantId);
             }
 
             if (!childRepos.TryGetValue(row.ChildTenantId, out var childRepo))
@@ -1812,7 +1820,7 @@ public class ClientMirrorProvisioningService(
             // A dry run plans with the requested list; a real run reads the stored list inside the per-mirror lock, so a
             // second administrator's later list is never overwritten by this call's older one.
             tenants.Add(await Roles.ReconcileAsync(parentRepo, parentSession, parentTenantId, parentClientId,
-                row.ChildTenantId, childRepo, dryRun ? normalized : null, dryRun));
+                row.ChildTenantId, childRepo, dryRun ? normalized : null, dryRun, narrowOnly: !inside));
         }
 
         return new ClientMirrorRolesResult(normalized, dryRun, tenants);

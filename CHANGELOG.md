@@ -15,7 +15,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   Each such mirror is reported with a Warning per pass and counted by `identity.client_mirror.reconciled` with the new
   label value `outcome=out_of_subtree`; its tracking row is dropped once the mirror is gone in the child, and a mirror
   deleted by the child's administrator is not re-created. A subtree that cannot be read is never treated as inside: no
-  widening write and nothing deleted, the next pass decides. `Client.SetMirrorRoles-1` skips such children, and the
+  widening write and nothing deleted, the next pass decides. No role is added to or adopted by such a mirror; a managed
+  role the provider's `MirrorRoleNames` no longer names is removed from it by `Client.SetMirrorRoles-1`, the sync and
+  the reconciliation (hand-set roles stay), and the child's CORS policy is invalidated after a narrowing write also
+  when a later write of the same pass fails. The
   backfill `Client.ProvisionMirrors-1` and dynamic client registration check every listed child against the provider's
   subtree and write nothing into a child outside it (or when the subtree cannot be read). The
   provider can remove a stale mirror with `Client.RemoveMirror-1` while it tracks exactly that client and child (only

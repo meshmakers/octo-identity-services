@@ -430,17 +430,215 @@ public class ClientMirrorSubtreeTests
         await _discovery.DidNotReceiveWithAnyArgs().GetScopeDescendantsAsync(default!);
     }
 
-    [Fact]
-    public async Task SetMirrorRoles_OutsideTheSubtree_IsSkipped_NoRoleIsWrittenThere()
-    {
-        ChildIsOutside();
-        SetupRows(Row());
-        SetupParentClients(Client(("SharedSecret", "h1", null)));
+    // ----- roles outside the subtree: never granted, never adopted, managed ones removed (abuse cases R1-R4) ----------
 
-        var result = await _sut.SetMirrorRolesAsync(Provider, ClientId, ["Deployer"], dryRun: true, Ct);
+    public static TheoryData<string, bool> NotInsideStatesAndDryRun()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var subtree in NotInside)
+        {
+            data.Add(subtree, false);
+            data.Add(subtree, true);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(NotInsideStatesAndDryRun))]
+    public async Task SetMirrorRoles_OutsideTheSubtree_GrantsNoListedRole_WritesNothingThere(string subtree, bool dryRun)
+    {
+        // R1: the role-list method, applied (dryRun false) or planned, never grants a listed role to such a mirror.
+        Subtree(subtree);
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        SetupRoleScenario(mirror, listed: ["Deployer"], managed: [], edges: []);
+
+        var result = await _sut.SetMirrorRolesAsync(Provider, ClientId, ["Deployer"], dryRun, Ct);
+
+        var tenant = result!.Tenants.Should().ContainSingle().Which;
+        tenant.Outcome.Should().Be(MirrorRoleOutcome.Skipped);
+        tenant.Added.Should().BeEmpty();
+        tenant.Adopted.Should().BeEmpty();
+        AssertNoWriteOfAnyKindInTheChild();
+    }
+
+    [Theory]
+    [MemberData(nameof(NotInsideStatesAndDryRun))]
+    public async Task SetMirrorRoles_OutsideTheSubtree_AHeldListedRoleIsNotAdopted(string subtree, bool dryRun)
+    {
+        // R2: a hand grant of a listed role is not adopted (adopting would let a later list change remove or keep it as
+        // identity's): the row is not written and the edge stays.
+        Subtree(subtree);
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        SetupRoleScenario(mirror, listed: ["Deployer"], managed: [], edges: ["Deployer"]);
+
+        var result = await _sut.SetMirrorRolesAsync(Provider, ClientId, ["Deployer"], dryRun, Ct);
+
+        var tenant = result!.Tenants.Should().ContainSingle().Which;
+        tenant.Outcome.Should().Be(MirrorRoleOutcome.Skipped);
+        tenant.Adopted.Should().BeEmpty();
+        AssertNoWriteOfAnyKindInTheChild();
+        await _parentRepo.DidNotReceiveWithAnyArgs()
+            .ReplaceOneRtEntityByIdAsync(default!, default, default(RtClientMirror)!, default);
+    }
+
+    [Theory]
+    [MemberData(nameof(NotInsideStates))]
+    public async Task ReconcileAndSync_OutsideTheSubtree_GrantNoListedRole(string subtree)
+    {
+        // R1 on the two background paths: a reconciliation pass and the sync after a client change with a non-empty
+        // MirrorRoleNames add no role edge and write nothing into the child.
+        Subtree(subtree);
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        var parent = SetupRoleScenario(mirror, listed: ["Deployer"], managed: [], edges: []);
+
+        await RunOutOfSubtreePassAsync(parent, viaSync: false, subtree);
+        await RunOutOfSubtreePassAsync(parent, viaSync: true, subtree);
+
+        AssertNoWriteOfAnyKindInTheChild();
+    }
+
+    [Theory]
+    [MemberData(nameof(NotInsideStates))]
+    public async Task SetMirrorRoles_OutsideTheSubtree_AManagedRoleTheListNoLongerNames_IsRemoved_NothingIsAdded(
+        string subtree)
+    {
+        // R3: revocation reaches the mirror: the managed role Deployer is removed, the newly listed Viewer is not added.
+        Subtree(subtree);
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        SetupRoleScenario(mirror, listed: ["Viewer"], managed: ["Deployer"], edges: ["Deployer"]);
+
+        var result = await _sut.SetMirrorRolesAsync(Provider, ClientId, ["Viewer"], dryRun: false, Ct);
+
+        var tenant = result!.Tenants.Should().ContainSingle().Which;
+        tenant.Outcome.Should().Be(MirrorRoleOutcome.Applied);
+        tenant.Removed.Should().Equal("Deployer");
+        tenant.Added.Should().BeEmpty();
+        await _childRepo.Received(1).ApplyChangesAsync(_childSession,
+            Arg.Is<IReadOnlyList<AssociationUpdateInfo>>(u => u.Count == 1 &&
+                                                              u[0].ModOption == AssociationModOptionsDto.Delete),
+            Arg.Any<OperationResult>());
+        await _parentRepo.Received(1).ReplaceOneRtEntityByIdAsync(_parentSession, Arg.Any<OctoObjectId>(),
+            Arg.Is<RtClientMirror>(r => r.ManagedRoleNames!.Count == 0), Arg.Any<ulong>());
+    }
+
+    [Theory]
+    [MemberData(nameof(NotInsideStates))]
+    public async Task ReconcileAndSync_OutsideTheSubtree_AManagedRoleTheListNoLongerNames_IsRemoved(string subtree)
+    {
+        // R3 on the background paths: the reconciliation and the sync remove the managed role the list no longer names.
+        foreach (var viaSync in new[] { false, true })
+        {
+            _childRepo.ClearReceivedCalls();
+            Subtree(subtree);
+            var mirror = Mirror(("SharedSecret", "h1", null));
+            var parent = SetupRoleScenario(mirror, listed: [], managed: ["Deployer"], edges: ["Deployer"]);
+
+            await RunOutOfSubtreePassAsync(parent, viaSync, subtree);
+
+            await _childRepo.Received(1).ApplyChangesAsync(_childSession,
+                Arg.Is<IReadOnlyList<AssociationUpdateInfo>>(u => u.Count == 1 &&
+                                                                  u[0].ModOption == AssociationModOptionsDto.Delete),
+                Arg.Any<OperationResult>());
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(NotInsideStates))]
+    public async Task SetMirrorRoles_OutsideTheSubtree_AReCreatedMirror_IsNotTouched(string subtree)
+    {
+        // R4: the row records another mirror (rtId): its managed roles do not describe this one, nothing is removed or added.
+        Subtree(subtree);
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        SetupRoleScenario(mirror, listed: ["Viewer"], managed: ["Deployer"], edges: ["Deployer"],
+            managedMirrorRtId: OctoObjectId.GenerateNewId().ToString());
+
+        var result = await _sut.SetMirrorRolesAsync(Provider, ClientId, ["Viewer"], dryRun: false, Ct);
 
         result!.Tenants.Should().ContainSingle().Which.Outcome.Should().Be(MirrorRoleOutcome.Skipped);
-        _ = _systemContext.DidNotReceive().TryFindTenantRepositoryAsync(Child);
+        AssertNoWriteOfAnyKindInTheChild();
+    }
+
+    // ----- CORS invalidation on a partial failure (abuse case C1) ------------------------------------------------------
+
+    public static TheoryData<bool, bool> ViaSyncAndConflict => new()
+    {
+        { false, false }, { false, true }, { true, false }, { true, true }
+    };
+
+    [Theory]
+    [MemberData(nameof(ViaSyncAndConflict))]
+    public async Task OutsideTheSubtree_ASecondNarrowingWriteFails_TheCorsPolicyIsStillInvalidated(bool viaSync,
+        bool conflict)
+    {
+        // Two marked mirrors of the same id: the first is narrowed (CORS origin removed), the second write fails for good.
+        // The child's CORS policy must be invalidated anyway; the next pass finds the first mirror narrow and would not.
+        ChildIsOutside();
+        SetupRows(Row());
+        var parent = Client(("SharedSecret", "h1", null));
+        parent.AllowedCorsOrigins = Uris("https://a");
+        var firstId = OctoObjectId.GenerateNewId();
+        var secondId = OctoObjectId.GenerateNewId();
+
+        // Every read returns the stored (wide) state again, as a real re-read after a conflict does when another writer
+        // keeps writing the second mirror.
+        RtClient Wide(OctoObjectId id)
+        {
+            var mirror = Mirror(("SharedSecret", "h1", null));
+            mirror.RtId = id;
+            mirror.AllowedCorsOrigins = Uris("https://a", "https://b");
+            return mirror;
+        }
+
+        SetupParentClients(parent);
+        _childRepo.GetRtEntitiesByTypeAsync<RtClient>(_childSession, Arg.Any<RtEntityQueryOptions>())
+            .Returns(_ =>
+            {
+                var result = Substitute.For<IResultSet<RtClient>>();
+                result.Items.Returns([Wide(firstId), Wide(secondId)]);
+                return result;
+            });
+        Exception failure = conflict
+            ? new RtVersionConflictException(new RtEntityId($"System.Identity/Client@{secondId}"), 0)
+            : new InvalidOperationException("write failed");
+        _childRepo.ReplaceOneRtEntityByIdAsync(_childSession, secondId, Arg.Any<RtClient>(), Arg.Any<ulong>())
+            .ThrowsAsync(failure);
+
+        if (viaSync)
+        {
+            (await _sut.SyncMirrorsForClientAsync(Provider, parent)).MirrorsFailed.Should().Be(1);
+        }
+        else
+        {
+            var result = await _sut.ReconcileMirrorsAsync(Provider, Ct);
+            (result.MirrorsFailed + result.MirrorsSkipped).Should().Be(1, "the pass did not complete the row");
+            result.MirrorsOutOfSubtree.Should().Be(0);
+        }
+
+        await _childRepo.Received().ReplaceOneRtEntityByIdAsync(_childSession, firstId,
+            Arg.Is<RtClient>(c => c.AllowedCorsOrigins.Select(u => u.Uri).SequenceEqual(new[] { "https://a" })),
+            Arg.Any<ulong>());
+        await _eventHub.Received(1).PublishAsync(Arg.Is<CorsClientsUpdate>(u => u.TenantId == Child));
+    }
+
+    [Fact]
+    public async Task OutsideTheSubtree_TheOnlyNarrowingWriteFails_NothingIsPublished()
+    {
+        // The counterpart: nothing was written, so there is nothing to invalidate.
+        ChildIsOutside();
+        SetupRows(Row());
+        var parent = Client(("SharedSecret", "h1", null));
+        parent.AllowedCorsOrigins = Uris("https://a");
+        var mirror = Mirror(("SharedSecret", "h1", null));
+        mirror.AllowedCorsOrigins = Uris("https://a", "https://b");
+        SetupParentClients(parent);
+        SetupChildClients(mirror);
+        _childRepo.ReplaceOneRtEntityByIdAsync(_childSession, mirror.RtId, Arg.Any<RtClient>(), Arg.Any<ulong>())
+            .ThrowsAsync(new InvalidOperationException("write failed"));
+
+        await _sut.ReconcileMirrorsAsync(Provider, Ct);
+
+        await _eventHub.DidNotReceiveWithAnyArgs().PublishAsync(default(CorsClientsUpdate)!);
     }
 
     // ----- tenant ids -------------------------------------------------------------------------------------------------
@@ -609,52 +807,86 @@ public class ClientMirrorSubtreeTests
         ["secret added"] = new((m, p) => p.ClientSecrets.Add(new RtSecretRecord { Type = "SharedSecret", Value = "h-new" }))
     };
 
-    public static TheoryData<string, bool> NarrowingKinds()
+    /// <summary>The subtree states that are not "inside": outside, unknown (lookup returns null), unknown (lookup throws).</summary>
+    public const string Outside = "outside";
+
+    public const string UnknownNull = "unknown-null";
+    public const string UnknownThrows = "unknown-throws";
+    private static readonly string[] NotInside = [Outside, UnknownNull, UnknownThrows];
+
+    public static TheoryData<string> NotInsideStates() => new(NotInside);
+
+    public static TheoryData<string, bool, string> NarrowingKinds() => Kinds(NarrowingCases.Keys);
+
+    public static TheoryData<string, bool, string> WideningKinds() => Kinds(WideningCases.Keys);
+
+    private static TheoryData<string, bool, string> Kinds(IEnumerable<string> kinds)
     {
-        var data = new TheoryData<string, bool>();
-        foreach (var kind in NarrowingCases.Keys)
+        var data = new TheoryData<string, bool, string>();
+        foreach (var kind in kinds)
         {
-            data.Add(kind, false);
-            data.Add(kind, true);
+            foreach (var subtree in NotInside)
+            {
+                data.Add(kind, false, subtree);
+                data.Add(kind, true, subtree);
+            }
         }
 
         return data;
     }
 
-    public static TheoryData<string, bool> WideningKinds()
+    private void Subtree(string state)
     {
-        var data = new TheoryData<string, bool>();
-        foreach (var kind in WideningCases.Keys)
+        switch (state)
         {
-            data.Add(kind, false);
-            data.Add(kind, true);
+            case Outside:
+                ChildIsOutside();
+                break;
+            case UnknownNull:
+                UnknownSubtree(throws: false);
+                break;
+            case UnknownThrows:
+                UnknownSubtree(throws: true);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(state), state, null);
         }
-
-        return data;
     }
 
-    private async Task RunOutOfSubtreePassAsync(RtClient parent, bool viaSync)
+    private async Task RunOutOfSubtreePassAsync(RtClient parent, bool viaSync, string subtree = Outside)
     {
         if (viaSync)
         {
             var result = await _sut.SyncMirrorsForClientAsync(Provider, parent);
-            result.MirrorsSkipped.Should().Be(1, "an out-of-subtree mirror is never synced, only narrowed");
+            result.MirrorsSkipped.Should().Be(1, "a mirror outside the subtree (or of an unknown one) is never synced, only narrowed");
             result.MirrorsSynced.Should().Be(0);
+            result.MirrorsFailed.Should().Be(0);
         }
         else
         {
             var result = await _sut.ReconcileMirrorsAsync(Provider, Ct);
-            result.MirrorsOutOfSubtree.Should().Be(1);
+            if (subtree == Outside)
+            {
+                result.MirrorsOutOfSubtree.Should().Be(1);
+            }
+            else
+            {
+                result.MirrorsSkipped.Should().Be(1, "an unknown subtree is skipped, never treated as inside");
+                result.MirrorsOutOfSubtree.Should().Be(0);
+            }
+
             result.MirrorsRepaired.Should().Be(0);
             result.MirrorsRemoved.Should().Be(0);
+            result.MirrorsFailed.Should().Be(0);
         }
     }
 
     [Theory]
     [MemberData(nameof(NarrowingKinds))]
-    public async Task OutsideTheSubtree_ANarrowingChangeOfTheProvider_ReachesTheMirror(string kind, bool viaSync)
+    public async Task OutsideTheSubtree_ANarrowingChangeOfTheProvider_ReachesTheMirror(string kind, bool viaSync,
+        string subtree)
     {
-        ChildIsOutside();
+        Subtree(subtree);
         SetupRows(Row());
         var parent = Client(("SharedSecret", "h1", null));
         var mirror = Mirror(("SharedSecret", "h1", null));
@@ -663,7 +895,7 @@ public class ClientMirrorSubtreeTests
         SetupParentClients(parent);
         SetupChildClients(mirror);
 
-        await RunOutOfSubtreePassAsync(parent, viaSync);
+        await RunOutOfSubtreePassAsync(parent, viaSync, subtree);
 
         await _childRepo.Received(1).ReplaceOneRtEntityByIdAsync(_childSession, mirror.RtId, mirror, 4UL);
         await _eventHub.Received(1).PublishAsync(Arg.Is<CorsClientsUpdate>(u => u.TenantId == Child));
@@ -676,9 +908,10 @@ public class ClientMirrorSubtreeTests
 
     [Theory]
     [MemberData(nameof(WideningKinds))]
-    public async Task OutsideTheSubtree_AWideningChangeOfTheProvider_DoesNotReachTheMirror(string kind, bool viaSync)
+    public async Task OutsideTheSubtree_AWideningChangeOfTheProvider_DoesNotReachTheMirror(string kind, bool viaSync,
+        string subtree)
     {
-        ChildIsOutside();
+        Subtree(subtree);
         SetupRows(Row());
         var parent = Client(("SharedSecret", "h1", null));
         var mirror = Mirror(("SharedSecret", "h1", null));
@@ -688,9 +921,10 @@ public class ClientMirrorSubtreeTests
         SetupParentClients(parent);
         SetupChildClients(mirror);
 
-        await RunOutOfSubtreePassAsync(parent, viaSync);
+        await RunOutOfSubtreePassAsync(parent, viaSync, subtree);
 
         await AssertNothingWrittenInTheChildAsync();
+        AssertNoWriteOfAnyKindInTheChild();
         await _eventHub.DidNotReceiveWithAnyArgs().PublishAsync(default(CorsClientsUpdate)!);
         FullState(mirror).Should().Be(before, "a widening change leaves the mirror as it was");
     }
@@ -968,6 +1202,60 @@ public class ClientMirrorSubtreeTests
         {
             SubtreeIsUnknown();
         }
+    }
+
+    /// <summary>
+    ///     A provider client that may carry mirror roles (confidential, client_credentials) with <paramref name="listed" />
+    ///     as its list, a tracking row with <paramref name="managed" /> recorded for <paramref name="mirror" /> (or for
+    ///     <paramref name="managedMirrorRtId" />), the roles Deployer and Viewer in both tenants, and the mirror holding
+    ///     <paramref name="edges" />.
+    /// </summary>
+    private RtClient SetupRoleScenario(RtClient mirror, string[] listed, string[] managed, string[] edges,
+        string? managedMirrorRtId = null)
+    {
+        var row = Row();
+        row.ManagedRoleNames = new AttributeStringValueList(managed.ToList());
+        row.ManagedMirrorRtId = managedMirrorRtId ?? mirror.RtId.ToString();
+        SetupRows(row);
+        var parent = Client(("SharedSecret", "h1", null));
+        parent.MirrorRoleNames = new AttributeStringValueList(listed.ToList());
+        SetupParentClients(parent);
+        SetupChildClients(mirror);
+
+        RtRole Role(string name) => new()
+            { RtId = OctoObjectId.GenerateNewId(), Name = name, NormalizedName = name.ToUpperInvariant() };
+
+        var parentRoles = Substitute.For<IResultSet<RtRole>>();
+        parentRoles.Items.Returns([Role("Deployer"), Role("Viewer")]);
+        _parentRepo.GetRtEntitiesByTypeAsync<RtRole>(_parentSession, Arg.Any<RtEntityQueryOptions>())
+            .Returns(parentRoles);
+        var childRoleList = new[] { Role("Deployer"), Role("Viewer") };
+        var childRoles = Substitute.For<IResultSet<RtRole>>();
+        childRoles.Items.Returns(childRoleList);
+        _childRepo.GetRtEntitiesByTypeAsync<RtRole>(_childSession, Arg.Any<RtEntityQueryOptions>())
+            .Returns(childRoles);
+        var associations = Substitute.For<IResultSet<RtAssociation>>();
+        associations.Items.Returns(childRoleList.Where(r => edges.Contains(r.Name)).Select(r => new RtAssociation
+        {
+            OriginRtId = mirror.RtId,
+            TargetRtId = r.RtId,
+            TargetCkTypeId = r.ToRtEntityId().CkTypeId,
+            AssociationRoleId = IdentityAssociationConstants.AssignedRoleId
+        }).ToList());
+        _childRepo.GetRtAssociationsAsync(_childSession, Arg.Any<RtEntityId>(), Arg.Any<RtAssociationExtendedQueryOptions>())
+            .Returns(associations);
+        return parent;
+    }
+
+    /// <summary>No write of any kind into the child: no entity, no association, no transaction.</summary>
+    private void AssertNoWriteOfAnyKindInTheChild()
+    {
+        string[] writePrefixes = ["Insert", "Replace", "Update", "Delete", "Apply", "Upsert", "Bulk", "Create"];
+        _childRepo.ReceivedCalls().Select(c => c.GetMethodInfo().Name)
+            .Where(n => writePrefixes.Any(p => n.StartsWith(p, StringComparison.Ordinal)))
+            .Should().BeEmpty("nothing may be written into a child outside the provider's subtree");
+        _childSession.ReceivedCalls().Select(c => c.GetMethodInfo().Name)
+            .Should().NotContain(n => n.Contains("Transaction", StringComparison.Ordinal));
     }
 
     private async Task AssertNothingWrittenInTheChildAsync()

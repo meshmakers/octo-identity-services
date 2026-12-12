@@ -45,7 +45,8 @@ public interface IClientMirrorProvisioningService
     /// subtree (or whose subtree cannot be read) gets no widening write — no insert, no added
     /// secret, role, scope, grant type, URI or CORS origin, no longer lifetime — only the
     /// narrowing changes of the parent (disabled, flags towards less access, removed entries,
-    /// shorter lifetimes, removed secrets); it is counted as skipped.
+    /// shorter lifetimes, removed secrets, managed roles the list no longer names); it is counted
+    /// as skipped.
     /// </remarks>
     Task<ClientMirrorSyncResult> SyncMirrorsForClientAsync(
         string parentTenantId, RtClient parentClient);
@@ -109,7 +110,10 @@ public interface IClientMirrorProvisioningService
     /// stores <paramref name="roleNames" /> as <c>MirrorRoleNames</c> of the client (version-checked; trimmed,
     /// distinct) and brings the roles of every tracked mirror in line with it: listed roles are added, listed roles a
     /// mirror already holds are adopted, only managed roles the list no longer names are removed, hand-set roles stay and a
-    /// role the child tenant declined is not assigned again. <paramref name="dryRun" /> writes nothing anywhere and returns
+    /// role the child tenant declined is not assigned again. A mirror whose child is outside the parent's subtree (or whose
+    /// subtree cannot be read) gets no role and adopts none: only the managed roles the list no longer names are removed
+    /// (outcome <c>Applied</c>, or <c>Planned</c> in a dry run), otherwise it is reported as <c>Skipped</c>.
+    /// <paramref name="dryRun" /> writes nothing anywhere and returns
     /// the same plan. A failed mirror is reported as <c>Failed</c> and retried by the next reconciliation pass. Returns
     /// <c>null</c> when the parent tenant or the client does not exist. The caller checks who may call it and which roles
     /// may be listed (<see cref="ClientMirrorRoleRules" />); this method only drops denied names when it assigns.

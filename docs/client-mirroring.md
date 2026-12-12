@@ -438,15 +438,20 @@ them). These are all of them:
   the client type, and a confidential client may use grants a public one cannot (client credentials, token exchange). Only clients carrying the provider's
   mirror marker (`ProvisionedByParentTenantId`) are written, version-checked like every mirror writer; nothing is
   deleted by this write. An Information line names the changed attributes (never a secret), and the child's cached
-  CORS policy is invalidated (`CorsClientsUpdate`) as after every other mirror write. An inside mirror whose
+  CORS policy is invalidated (`CorsClientsUpdate`) as after every other mirror write, also when a later write of the
+  same pass fails (the next pass would find the written mirror already narrow and not publish again). An inside mirror whose
   subtree could not be read misses a widening change until the next pass that reads the subtree.
 - Deleting the provider's client removes every mirror it tracks, inside or outside the subtree, through the client
   delete cleanup (`RemoveMirrorsForClientAsync`), which reads no topology.
 - A tracked mirror whose provider client is missing in two consecutive passes is removed by the reconciliation, except
   while the subtree is unknown.
 - The explicit stale removal by `Client.RemoveMirror-1` (below).
-- Roles (`Client.SetMirrorRoles-1` and the role reconciliation) are never written into a child outside the subtree; the
-  role-list method reports that child as `Skipped`.
+- Role narrowing: a managed role (one identity assigned or adopted on that mirror, `ManagedRoleNames` of the tracking
+  row) that `MirrorRoleNames` no longer names - also a cleared list, a list the client may no longer carry, or a name
+  the child must not grant (`roleRefused`) - is removed from the mirror by `Client.SetMirrorRoles-1`, by the sync after
+  a client change and by every reconciliation pass. No role is ever added to such a mirror and none is adopted;
+  hand-set roles stay; a mirror the tracking row does not record (another rtId) is not touched. `Client.SetMirrorRoles-1`
+  reports the child as `Applied` with the removed roles (`Planned` in a dry run), otherwise as `Skipped`.
 - Nothing else writes to an out-of-subtree mirror. To revoke such a mirror, disable or narrow the provider's client (the
   sync after the client change and every reconciliation pass apply it), remove the mirror (`Client.RemoveMirror-1`,
   below), delete the provider's client, or rotate or remove the provider's secret.
@@ -473,11 +478,11 @@ them). These are all of them:
   sync, and the next pass drops the provider's row.
 - `Client.RotateMirrorSecret-1`, provisioning (including the backfill `Client.ProvisionMirrors-1` and dynamic client
   registration, which check every listed child against the subtree and skip a child outside it or an unreadable subtree)
-  and `Client.SetMirrorRoles-1` keep refusing children outside the subtree.
+  keep refusing children outside the subtree; `Client.SetMirrorRoles-1` grants nothing there (it only removes, above).
 
 **Residual risk.** An out-of-subtree mirror keeps a working client of its former ancestor until it is removed: the
-provider's revocations (above) reach it, but its roles stay as they were (roles are never written outside the subtree)
-and so do the attributes that are not narrowed (claims, identity provider restrictions, signing algorithms, refresh
+provider's revocations (above) reach it, including the removal of managed roles the list no longer names, but a role
+granted by hand in the child stays, and so do the attributes that are not narrowed (claims, identity provider restrictions, signing algorithms, refresh
 token mode, logout URIs). A narrowing change reaches it with the sync after the client change or, when that sync
 fails, with the next reconciliation pass. The
 Warning and the metric make such mirrors visible, and the tenant move refuses to move a tenant while a former ancestor
@@ -516,4 +521,7 @@ mirror), for a caller of another subtree holding the child (user and service cli
 that is not the system tenant (user and service client) and for a caller without a known tenant, disabling, a removed
 scope and a shorter lifetime reaching an out-of-subtree mirror and their widening counterparts not reaching it (sync and
 reconciliation), `OUT_OF_SCOPE` without a row, the unmarked client of the same id survives, mixed-case rows before and after the migration, tenant delete
-cleanup, and the reconciliation narrowing an out-of-subtree mirror).
+cleanup, and the reconciliation narrowing an out-of-subtree mirror) and `ClientMirrorOutOfSubtreeRolesIntegrationTests`
+(real MongoDB: a managed role the list no longer names is removed from an out-of-subtree mirror by the role-list method,
+the sync and the reconciliation, with an outside and an unknown subtree; a listed role is never added or adopted there,
+a hand-set role stays).
