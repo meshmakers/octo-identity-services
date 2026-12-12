@@ -257,6 +257,8 @@ types:
         execution:
           timeoutSeconds: 30
           idempotent: true
+      # 3.11.0: ClientProvisioning added to the roles of AddRole (row M12: Minor + acknowledge, AB#10818). The handler narrows
+      # it to the caller's own provisioned clients and the roles of Identity:ClientProvisioning:AllowedRoleNames.
       - methodId: AddRole-1
         description: "Assigns a role to the client. A role the client already holds directly changes nothing."
         parameters:
@@ -264,7 +266,7 @@ types:
         errors:
           - { code: ROLE_NOT_FOUND, description: "The role does not exist." }
         authorization:
-          roles: [ TenantManagement, UserManagement ]
+          roles: [ TenantManagement, UserManagement, ClientProvisioning ]
           dataAccess: Write
         execution:
           timeoutSeconds: 30

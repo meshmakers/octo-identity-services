@@ -5,6 +5,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- New (security, AB#10818): a provisioning service client (`ClientProvisioning`) may give a client it provisioned itself
+  a role from the allow list `Identity:ClientProvisioning:AllowedRoleNames` with `Client.AddRole` (System.Identity
+  3.11.0). Empty list (the default) = no role; platform roles never; every other client, role and token is refused
+  before a role is read. Narrows the AB#10092 rule "a provisioned client never gets a role" by exactly this case.
+  **Operators:** set the list to `AgentSessionReporter` where agent hosts enrol (AI service). Docs:
+  `docs/identity-methods.md`, `docs/configuration.md`.
 - Fix (security): client mirrors of a child that left its provider's subtree (by a path the tenant move does not
   guard, a restore or a stale row) are no longer re-created or widened. The mirror reconciliation and the sync after a
   client change write nothing widening there (no insert, no added secret, role, scope, grant type, URI or CORS origin,

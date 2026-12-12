@@ -42,6 +42,13 @@ internal abstract class ClientRoleMethodHandlerBase<TParameters>(IServiceProvide
     protected override bool IsAdmitted(CkMethodPrincipal principal) =>
         IdentityMethodCallerRules.IsTenantAdministrator(principal);
 
+    /// <summary>
+    ///     A rule checked right after the client is loaded and before any role is read (also the client's current roles for
+    ///     the audit). Default: none. <c>Client.AddRole</c> checks the provisioning path here (AB#10818).
+    /// </summary>
+    protected virtual CkMethodFailure? CheckBeforeRoleReads(IdentityMethodCall call, RtClient client,
+        TParameters parameters) => null;
+
     /// <summary>Applies the change; the client exists, <paramref name="current" /> holds its direct role ids.</summary>
     protected abstract Task<CkMethodOutcome> ApplyRolesAsync(IdentityMethodCall call, RtClient client,
         IReadOnlySet<string> current, TParameters parameters, CancellationToken cancellationToken);
@@ -56,6 +63,11 @@ internal abstract class ClientRoleMethodHandlerBase<TParameters>(IServiceProvide
         }
 
         call.Details[ClientSecretMethodHandlerBase.ClientIdDetail] = client.ClientId;
+        if (CheckBeforeRoleReads(call, client, parameters) is { } refused)
+        {
+            return CkMethodOutcome.Fail(refused);
+        }
+
         var current = (await call.Services.GetRequiredService<IClientRoleStore>().GetDirectRoleIdsAsync(client.RtId)
             .ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
         call.Details["rolesBefore"] = await NamesAsync(call, current).ConfigureAwait(false);
@@ -230,12 +242,38 @@ internal sealed class ClientSetRolesHandler(IServiceProvider services)
 ///     Handler of <c>System.Identity/Client.AddRole-1</c> (System.Identity 3.3.0): assigns a role to a client. A role the
 ///     client already holds directly is a success without a write (REST answered <c>200</c> and wrote nothing).
 /// </summary>
+/// <remarks>
+///     <b>Provisioning path (AB#10818, decision F5a).</b> A holder of <c>ClientProvisioning</c> (no tenant administration
+///     role) is admitted too, but only for a client it provisioned itself and only for a role named on
+///     <c>Identity:ClientProvisioning:AllowedRoleNames</c> (<see cref="ClientProvisioningRules.CheckRoleAssignment" />,
+///     checked before any role is read). The role of that name is then read without the caller's data permission
+///     (<see cref="IProvisioningRoleLookup" />); a name carried by several roles, a platform role and a grant to the
+///     caller's own client are refused. This replaces the role change guard's grant rule on this path only: the allow list
+///     is the operator's decision which role a provisioned client may hold.
+/// </remarks>
 internal sealed class ClientAddRoleHandler(IServiceProvider services)
     : ClientRoleMethodHandlerBase<ClientAddRoleParameters>(services)
 {
+    protected override bool IsAdmitted(CkMethodPrincipal principal) =>
+        IdentityMethodCallerRules.IsTenantAdministrator(principal) || ClientProvisioningRules.IsProvisioner(principal);
+
+    protected override CkMethodFailure? CheckBeforeRoleReads(IdentityMethodCall call, RtClient client,
+        ClientAddRoleParameters parameters)
+    {
+        var provisioning = ClientProvisioningRules.IsProvisioner(call.Principal);
+        call.Details[ClientCrudErrors.ProvisioningDetail] = provisioning ? "true" : "false";
+        return provisioning ? ClientProvisioningRules.CheckRoleAssignment(call, client, parameters.RoleName, out _) : null;
+    }
+
     protected override async Task<CkMethodOutcome> ApplyRolesAsync(IdentityMethodCall call, RtClient client,
         IReadOnlySet<string> current, ClientAddRoleParameters parameters, CancellationToken cancellationToken)
     {
+        if (ClientProvisioningRules.IsProvisioner(call.Principal))
+        {
+            return await ApplyProvisionedAsync(call, client, current, parameters, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var role = await FindReadableRoleAsync(call, parameters.RoleName, cancellationToken).ConfigureAwait(false);
         if (role == null)
         {
@@ -252,6 +290,54 @@ internal sealed class ClientAddRoleHandler(IServiceProvider services)
         if (refusal != null)
         {
             return refusal;
+        }
+
+        await call.Services.GetRequiredService<IClientRoleStore>().ApplyRoleChangesAsync(client.RtId, [id], [])
+            .ConfigureAwait(false);
+        await RecordAfterAsync(call, client).ConfigureAwait(false);
+        return CkMethodOutcome.Ok();
+    }
+
+    /// <summary>
+    ///     The provisioning path: the rules of <see cref="CheckBeforeRoleReads" /> passed again here (the allow list is read
+    ///     once more, so a list emptied meanwhile still refuses before the lookup), then exactly one role of the allowed name,
+    ///     no platform role, not the caller's own client.
+    /// </summary>
+    private static async Task<CkMethodOutcome> ApplyProvisionedAsync(IdentityMethodCall call, RtClient client,
+        IReadOnlySet<string> current, ClientAddRoleParameters parameters, CancellationToken cancellationToken)
+    {
+        if (ClientProvisioningRules.CheckRoleAssignment(call, client, parameters.RoleName, out var allowedName) is
+            { } refused)
+        {
+            return CkMethodOutcome.Fail(refused);
+        }
+
+        var roles = await call.Services.GetRequiredService<IProvisioningRoleLookup>()
+            .FindRolesAsync(allowedName!, cancellationToken).ConfigureAwait(false);
+        if (roles.Count == 0)
+        {
+            return RoleNotFound(parameters.RoleName);
+        }
+
+        var platformRoles = call.Services.GetRequiredService<IPlatformRoleCatalog>();
+        var role = roles[0];
+        if (roles.Count > 1 || platformRoles.IsPlatformRole(role) ||
+            new[] { role.Name, role.NormalizedName }.Any(n => !string.IsNullOrEmpty(n) && platformRoles.IsPlatformRoleName(n)))
+        {
+            return CkMethodOutcome.Fail(ClientProvisioningRules.RoleNotAllowed(call));
+        }
+
+        // A client never gives a role to itself (AB#8569); a provisioner never provisioned itself, checked anyway.
+        if (string.Equals(client.ClientId, call.Principal.ClientId, StringComparison.Ordinal))
+        {
+            return call.Refuse(new RoleChangeDecision(RoleChangeReasons.SelfGrant, [role.Name ?? allowedName!]));
+        }
+
+        call.Details["provisionedRole"] = role.Name ?? allowedName!;
+        var id = role.RtId.ToString();
+        if (current.Contains(id))
+        {
+            return CkMethodOutcome.Ok();
         }
 
         await call.Services.GetRequiredService<IClientRoleStore>().ApplyRoleChangesAsync(client.RtId, [id], [])

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.11.0 - 2026-12-12
+
+_Required bump level: minor (acknowledged method role widening, row M12)._
+
+System.Identity 3.11.0 lets a provisioning service client give the clients it provisioned itself a role from a configured
+allow list (AB#10818): the role `ClientProvisioning` is admitted to `Client.AddRole-1`, which the identity handler narrows
+to the caller's own provisioned clients and the roles named on `Identity:ClientProvisioning:AllowedRoleNames` (empty by
+default = no role; platform roles never). No existing caller loses or gains a right.
+
+Rollout: service-managed - ships inside the identity service with the regular identity release train. No catalog import, no
+per-tenant step, **no FixAll**. No data migration; ranges `System.Identity-[3.0.0,4.0)` stay satisfied.
+
+### Changed
+
+- Role 'ClientProvisioning' added to the authorization of 'Client.AddRole-1' (acknowledged, row M12) _(minor)_
+
 ## 3.10.0 - 2026-12-03
 
 _Required bump level: minor (acknowledged method role widening, row M12)._

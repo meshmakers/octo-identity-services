@@ -206,6 +206,7 @@ internal static class IdentityMethodHost
         localOnly ??= [];
         services.AddOptions<IdentityMethodsOptions>().BindConfiguration(IdentityMethodsOptions.SectionName);
         services.AddOptions<ClientProvisioningOptions>().BindConfiguration(ClientProvisioningOptions.SectionName);
+        services.TryAddScoped<IProvisioningRoleLookup, ProvisioningRoleLookup>(); // AB#10818
 
         // AB#8412: the REST facades of UsersController call the methods through the dispatcher; a method this service
         // hosts runs in-process (AB#8411), nothing is sent to the broker. Program.cs adds the registry feed to the event hub.
