@@ -247,9 +247,36 @@ stages:
               find "$(Agent.TempDirectory)" -name 'Sequence_*.xml' -print0 2>/dev/null | xargs -0 -r -I{} cp {} "$OUT/"
               if ls "$OUT"/Sequence_*.xml >/dev/null 2>&1; then
                 echo "Tests that had started and not completed when the test host ended:"
-                grep -h 'Completed="False"' "$OUT"/Sequence_*.xml | sed -E 's/.*Test Name="([^"]*)".*/  \1/' | sort -u
+                INFLIGHT=$(grep -h 'Completed="False"' "$OUT"/Sequence_*.xml | sed -E 's/.*Test Name="([^"]*)".*/\1/' | sort -u)
+                printf '%s\n' "$INFLIGHT" | sed -e 's/^/  /'
+                # AB#10903: one error line that names the tests in flight, so an aborted run ("Test Run Aborted",
+                # crash, out of memory, blame-hang) says in the build summary which tests were running. The names are
+                # test method names; ##vso/##[ are defused like the host errors below.
+                COUNT=$(printf '%s\n' "$INFLIGHT" | grep -c . || true)
+                NAMES=$(printf '%s\n' "$INFLIGHT" | head -n 10 | paste -sd ',' - | sed -e 's/,/, /g' -e 's/##vso\[/##_vso[/g' -e 's/##\[/#_#[/g')
+                if [ "$COUNT" -gt 0 ]; then
+                  echo "##vso[task.logissue type=error]Test host aborted with $COUNT test(s) in flight: $NAMES"
+                else
+                  echo "##vso[task.logissue type=error]Test host aborted; the blame Sequence file names no test in flight (the host ended between tests)."
+                fi
               else
                 echo "No Sequence_*.xml: no test host crash or hang timeout in this run."
+              fi
+              # AB#10903: host count and peak memory of the integration test process (TestHostTracker), also on green runs.
+              if ls "$(Agent.TempDirectory)"/identity-host-errors/identity-test-hosts-*.log >/dev/null 2>&1; then
+                mkdir -p "$OUT/test-hosts"
+                cp "$(Agent.TempDirectory)"/identity-host-errors/identity-test-hosts-*.log "$OUT/test-hosts/"
+                echo "Test host count and memory (last sample and summary per process):"
+                SUMMARY_MD="$OUT/test-hosts/test-host-summary.md"
+                printf '%s\n\n' '### Integration test hosts (AB#10903)' > "$SUMMARY_MD"
+                for f in "$OUT"/test-hosts/identity-test-hosts-*.log; do
+                  grep '\[TestHosts\] sample' "$f" | tail -n 1
+                  LINE=$(grep '\[TestHosts\] summary' "$f" || echo "$(basename "$f"): no summary (the test process ended before its last test)")
+                  echo "$LINE"
+                  printf '    %s\n' "$LINE" | sed -e 's/##vso\[/##_vso[/g' -e 's/##\[/#_#[/g' >> "$SUMMARY_MD"
+                done
+                # Host count and peak memory on the build's summary page, also on green runs.
+                echo "##vso[task.uploadsummary]$SUMMARY_MD"
               fi
               cp "$(Agent.TempDirectory)/mongo-hang/samples.log" "$OUT/" 2>/dev/null || true
               # Server errors of the test hosts (already redacted by the test project), kept as artifact and

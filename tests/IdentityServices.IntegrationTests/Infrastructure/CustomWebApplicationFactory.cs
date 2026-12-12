@@ -217,6 +217,23 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // so the shared server does not accumulate the databases of every finished test class.
         await base.DisposeAsync();
         _ = FixtureDatabaseCleanup.ScheduleDropOfFixtureDatabases(_systemDatabaseName);
+
+        // AB#10903 leak guard: every host this factory built (its own and every WithWebHostBuilder derivative) must be
+        // disposed by now; one that is not keeps its whole service graph for the rest of the test process.
+        TestHostTracker.AssertOwnerReleased(this);
+    }
+
+    /// <summary>
+    ///     AB#10903: registers every host of this factory with <see cref="TestHostTracker" />. Derived factories
+    ///     (<c>WithWebHostBuilder</c>) build their hosts through this method of the factory they came from, so their hosts
+    ///     belong to this factory too. The registration ends when the host's service provider disposes its
+    ///     <see cref="TestHostLifetimeMarker" />.
+    /// </summary>
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        var host = base.CreateHost(builder);
+        host.Services.GetRequiredService<TestHostLifetimeMarker>().Attach(TestHostTracker.Register(TestHostKind.WebHost, this, host));
+        return host;
     }
 
     /// <summary>
@@ -494,6 +511,10 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             // this host (and the fixtures of the test that started it) for the rest of the process. Registered last, so it
             // stops before the server; derived factories (WithWebHostBuilder) inherit it.
             services.AddHostedService<RateLimiterReleaser>();
+
+            // AB#10903: ends the host's TestHostTracker registration when the host's container is disposed (a factory
+            // registration, so the container owns and disposes it).
+            services.AddSingleton(_ => new TestHostLifetimeMarker());
 
             Console.Error.WriteLine("[WebFactory] ConfigureTestServices completed");
             Console.Error.Flush();
