@@ -110,6 +110,7 @@ public class CrossTenantAuthenticationService(
             FirstName = user.FirstName,
             LastName = user.LastName,
             Email = user.Email,
+            EmailConfirmed = await IsHomeEmailConfirmedAsync(user),
             SourceUserRequiresSecondFactor = await RequiresSecondFactorAsync(user)
         };
     }
@@ -209,6 +210,7 @@ public class CrossTenantAuthenticationService(
                     FirstName = user.FirstName,
                     LastName = user.LastName,
                     Email = user.Email,
+                    EmailConfirmed = await IsHomeEmailConfirmedAsync(user),
                     SourceUserRequiresSecondFactor = requiresSecondFactor
                 };
             }
@@ -293,6 +295,51 @@ public class CrossTenantAuthenticationService(
                 "Cross-tenant auth: failure count of user '{UserName}' in tenant '{TenantId}' could not be reset",
                 user.UserName, tenantId);
         }
+    }
+
+    /// <summary>
+    ///     Whether the e-mail of <paramref name="user" /> counts as confirmed across a tenant boundary. A home user decides
+    ///     by its own <c>EmailConfirmed</c>. For a shadow user (<c>xt_…</c>, e.g. the parent's shadow user of a tenant
+    ///     switch) the home user at the end of its name chain decides, and only for the same address: a shadow user's own
+    ///     flag may be stale (created by an older version with <c>true</c>, or synced from an older address). Fails
+    ///     closed: a chain that cannot be unwound, a home user that cannot be read or no longer exists gives <c>false</c>.
+    /// </summary>
+    /// <remarks>
+    ///     The value becomes the shadow user's <c>EmailConfirmed</c>: it decides whether the e-mail domain group rules of
+    ///     a first login apply. The cross-tenant second factor does not read it (the verifier reads the source user in
+    ///     its own tenant). With <c>SignIn.RequireConfirmedEmail</c> set, a <c>false</c> synced onto an existing shadow
+    ///     user refuses its sign-in - also after a transient read failure of the home tenant, until the next login that
+    ///     reads the home user again.
+    /// </remarks>
+    private async Task<bool> IsHomeEmailConfirmedAsync(RtUser user)
+    {
+        if (!CrossTenantShadowUserName.IsShadowUserName(user.UserName))
+        {
+            return user.EmailConfirmed;
+        }
+
+        var chain = await shadowUserChainResolver.GetSourceChainAsync(user.UserName);
+        if (chain.Count == 0 || CrossTenantShadowUserName.IsShadowUserName(chain[^1].UserName))
+        {
+            // Tenant and reason only, never a user name or an e-mail address (also in the home-user line below).
+            logger.LogWarning(
+                "E-mail of a shadow user treated as unconfirmed: its shadow-user chain cannot be unwound to a home user (last tenant reached: '{TenantId}')",
+                chain.Count == 0 ? "none" : chain[^1].TenantId);
+            return false;
+        }
+
+        var (homeTenantId, homeUserName) = chain[^1];
+        var (homeUser, failed) = await LookupUserByNameInTenantAsync(homeTenantId, homeUserName);
+        if (failed || homeUser == null)
+        {
+            logger.LogWarning(
+                "E-mail of a shadow user treated as unconfirmed: its home user in tenant '{TenantId}' {Reason}",
+                homeTenantId, failed ? "could not be read" : "does not exist");
+            return false;
+        }
+
+        return homeUser.EmailConfirmed &&
+               string.Equals(homeUser.Email, user.Email, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

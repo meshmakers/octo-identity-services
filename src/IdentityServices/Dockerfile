@@ -1,4 +1,4 @@
-FROM meshmakers/dotnet_aspnetcore-runtime-node:1.4.0.0 AS base
+FROM meshmakers/dotnet_aspnetcore-runtime-node:1.5.0.0 AS base
 WORKDIR /app
 EXPOSE 80
 EXPOSE 443

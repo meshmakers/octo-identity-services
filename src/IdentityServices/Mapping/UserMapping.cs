@@ -23,14 +23,29 @@ public static class UserMapping
         return user;
     }
 
+    /// <summary>
+    ///     Copies the profile fields of <paramref name="dto" /> onto <paramref name="user" />. When the e-mail address
+    ///     changes (compared like the default lookup normalizer: Unicode-normalized, upper invariant), the confirmation is
+    ///     reset: the new address was never confirmed. An unchanged address, also a case-only change, keeps
+    ///     <c>EmailConfirmed</c>. A cross-tenant shadow user takes its confirmation from its home user, so a confirmed flag
+    ///     left on a changed address would let an unverified address join e-mail domain group rules of another tenant.
+    /// </summary>
     public static void ApplyTo(this UserDto dto, RtUser user)
     {
+        if (!string.Equals(NormalizeEmail(user.Email), NormalizeEmail(dto.Email), StringComparison.Ordinal))
+        {
+            user.EmailConfirmed = false;
+        }
+
         user.UserName = dto.Name;
         user.FirstName = dto.FirstName;
         user.LastName = dto.LastName;
         user.Email = dto.Email;
         user.ResetPasswordOnLogin = dto.ResetPasswordOnLogin;
     }
+
+    // Same rule as ASP.NET Core Identity's UpperInvariantLookupNormalizer (the normalizer the user manager uses).
+    private static string? NormalizeEmail(string? email) => email?.Normalize().ToUpperInvariant();
 
     private static List<ExternalLoginDto> ToExternalLoginDtos(RtUser user)
     {
