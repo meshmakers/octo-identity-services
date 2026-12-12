@@ -206,5 +206,5 @@ Build image using `src/IdentityServices/Dockerfile`. Requires build args:
   framework), so **no package pin is possible**. `dotnet list package --vulnerable` may keep reporting them at the version of the build SDK
   while restore stays silent: that is a known, covered false positive.
 - The control is the **image runtime**: since `tpl-v1.7.0` the template step `verify-dotnet-runtime.yml` (inside `build-and-push-docker.yml`) fails
-  the image build when the final stage ships a .NET runtime below the minimum (10.0.13, one place: `minRuntimeVersion` in the template). Do not chase
+  the image build when the final stage ships a .NET runtime below the minimum (10.0.16, one place: `minRuntimeVersion` in the template). Do not chase
   these findings with pins; the package-level part and the runtime check are tracked separately.
