@@ -47,14 +47,14 @@ namespace IdentityServices.IntegrationTests.Api.TenantApi;
 ///     rotated secret is never logged, audited or traced, the cross-tenant rule (a child outside the caller's subtree is
 ///     refused and nothing is written there) and the abuse cases.
 ///     <para>
-///         Memory (AB#10714): every test host is a full identity host, and every child tenant imports the whole system
+///         Memory: every test host is a full identity host, and every child tenant imports the whole system
 ///         CK model. The hosts are therefore built once per class and variant (<see cref="MirrorFacadeHosts" />) and
 ///         shared by the cases; the capture sinks they write to are shared with them and reset at the start of every
 ///         case. Every case drops the child tenants it created when it ends.
 ///     </para>
 /// </summary>
 public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
-    IClassFixture<ClientMirrorRestMethodFacadeTests.MirrorFacadeHosts>, IAsyncLifetime, IDisposable
+    IClassFixture<ClientMirrorRestMethodFacadeTests.MirrorFacadeHosts>, IAsyncLifetime
 {
     private const string TenantManagement = "TenantManagement";
     private const string SecretManagement = "SecretManagement";
@@ -101,35 +101,41 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
 
     public static TheoryData<bool> SwitchValues => new() { false, true };
 
-    public void Dispose()
-    {
-        _activities.Dispose();
-    }
-
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    /// <summary>Drops the child tenants of this case, children before their parents.</summary>
+    /// <summary>
+    ///     Drops the child tenants of this case, children before their parents, and removes the case's activity listener.
+    ///     xUnit calls only this method on a class that is both disposable kinds, so everything is released here.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
-        var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
-        for (var i = _createdTenants.Count - 1; i >= 0; i--)
+        try
         {
-            var (tenantId, parentTenantId) = _createdTenants[i];
-            try
+            var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
+            for (var i = _createdTenants.Count - 1; i >= 0; i--)
             {
-                ITenantContext parentContext = parentTenantId == null
-                    ? systemContext
-                    : await systemContext.GetChildTenantContextAsync(parentTenantId);
-                using var session = await parentContext.GetAdminSessionAsync();
-                session.StartTransaction();
-                await parentContext.DropChildTenantAsync(session, tenantId);
-                await session.CommitTransactionAsync();
+                var (tenantId, parentTenantId) = _createdTenants[i];
+                try
+                {
+                    ITenantContext parentContext = parentTenantId == null
+                        ? systemContext
+                        : await systemContext.GetChildTenantContextAsync(parentTenantId);
+                    using var session = await parentContext.GetAdminSessionAsync();
+                    session.StartTransaction();
+                    await parentContext.DropChildTenantAsync(session, tenantId);
+                    await session.CommitTransactionAsync();
+                }
+                catch (Exception ex)
+                {
+                    // Clean-up is best effort: a tenant left behind costs memory, never a result.
+                    TestContext.Current.TestOutputHelper?.WriteLine(
+                        $"Dropping child tenant '{tenantId}' failed: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                // Clean-up is best effort: a tenant left behind costs memory, never a result.
-                TestContext.Current.TestOutputHelper?.WriteLine($"Dropping child tenant '{tenantId}' failed: {ex.Message}");
-            }
+        }
+        finally
+        {
+            _activities.Dispose();
         }
     }
 
@@ -1261,7 +1267,7 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
 
     /// <summary>
     ///     The test hosts of the class, one per configuration variant, built on first use and disposed with the class
-    ///     (AB#10714: a host per case ran the CI agent out of memory). The capture sinks the hosts write to live here too;
+    ///     (a host per case ran the CI agent out of memory). The capture sinks the hosts write to live here too;
     ///     <see cref="BeginCase" /> resets them, so every case asserts only what happened during the case.
     /// </summary>
     public sealed class MirrorFacadeHosts : IDisposable
@@ -1303,12 +1309,15 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
 
         public void Dispose()
         {
-            foreach (var host in _hosts.Values)
+            lock (_hosts)
             {
-                host.Dispose();
-            }
+                foreach (var host in _hosts.Values)
+                {
+                    host.Dispose();
+                }
 
-            _hosts.Clear();
+                _hosts.Clear();
+            }
         }
     }
 
