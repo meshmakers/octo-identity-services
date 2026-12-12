@@ -5,6 +5,33 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (security): client mirrors of a child that left its provider's subtree (by a path the tenant move does not
+  guard, a restore or a stale row) are no longer re-created or widened. The mirror reconciliation and the sync after a
+  client change write nothing widening there (no insert, no added secret, role, scope, grant type, URI or CORS origin,
+  no longer lifetime) and pass on every narrowing change of the provider client: disabling it disables the mirror,
+  flags towards less access, removed scopes, grant types, redirect and post-logout URIs and CORS origins, shorter
+  token, code, refresh and session lifetimes (never a longer one), and a secret the provider no longer holds
+  is removed (a rotation removes the old secret and does not add the new one).
+  Each such mirror is reported with a Warning per pass and counted by `identity.client_mirror.reconciled` with the new
+  label value `outcome=out_of_subtree`; its tracking row is dropped once the mirror is gone in the child, and a mirror
+  deleted by the child's administrator is not re-created. A subtree that cannot be read is never treated as inside: no
+  widening write and nothing deleted, the next pass decides. No role is added to or adopted by such a mirror; a managed
+  role the provider's `MirrorRoleNames` no longer names is removed from it by `Client.SetMirrorRoles-1`, the sync and
+  the reconciliation (hand-set roles stay), and the child's CORS policy is invalidated after a narrowing write also
+  when a later write of the same pass fails. The
+  backfill `Client.ProvisionMirrors-1` and dynamic client registration check every listed child against the provider's
+  subtree and write nothing into a child outside it (or when the subtree cannot be read). The
+  provider can remove a stale mirror with `Client.RemoveMirror-1` while it tracks exactly that client and child (only
+  clients carrying its mirror marker are erased; audit detail `staleOutOfSubtree`); without that row the call stays
+  `OUT_OF_SCOPE`; the REST route (`DELETE {tenant}/v1/clients/{clientId}/mirrors/{childTenantId}`) keeps its target
+  scope filter, which passes exactly such a tracked pair of the caller's own tenant on to the method. Deleting the
+  provider's client keeps removing all its tracked mirrors. Tenant ids of mirrors are
+  trimmed and lower-cased on every entry and row write, and the identity migration 23 -> 24
+  (`ClientMirrorTenantIdMigration`) lower-cases the existing `System.Identity/ClientMirror` rows and merges the rows
+  that then collide (their role tracking merged, declined roles stay declined), so a row stored in another spelling
+  can be removed, rotated and cleaned up on tenant delete; a row it cannot write is logged and not retried, and stays
+  fail-closed (the subtree check compares its normalized child). No CK
+  model change. Docs: `docs/client-mirroring.md`.
 - Fix (security): the image runs on the base image `meshmakers/dotnet_aspnetcore-runtime-node:1.5.0.0` (.NET shared runtime 10.0.16) instead of 1.4.0.0 (runtime 10.0.15 or lower, GHSA-jhxf-6qff-p2jg, AB#10860).
 - Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the

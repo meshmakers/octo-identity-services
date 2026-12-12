@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using IdentityServerPersistence.Services;
+using IdentityServerPersistence.Services.Migrations;
 using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
@@ -18,6 +19,7 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Methods;
@@ -28,6 +30,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Shared.TestUtilities.Builders;
@@ -439,6 +442,510 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase, IDisposabl
         var rotated = await http.PostAsync(MirrorsUrl(client, $"{child}/secret"), null, ct);
         rotated.StatusCode.Should().Be(HttpStatusCode.OK, await rotated.Content.ReadAsStringAsync(ct));
     }
+
+    #endregion
+
+    #region Mirrors outside the provider's subtree, tenant id case
+
+    [Fact]
+    public async Task AStaleMirrorOutsideTheSubtree_IsRemovedByTheProvider_WhenItTracksExactlyThatPair()
+    {
+        var host = Host(true);
+        var (provider, sibling, client) = await StaleMirrorAsync();
+
+        var response = await DispatchAsync(host, Admin(provider), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = sibling }, provider);
+
+        response.Success.Should().BeTrue(response.Error?.Code);
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().BeNull("the provider's stale mirror is gone");
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().BeNull();
+        _audit.For(SystemIdentityCkIds.ClientRemoveMirrorMethodId, client.RtId.ToString()).Should().ContainSingle()
+            .Which.Should().Contain("staleOutOfSubtree", "true");
+        _logs.Should().Contain(l => l.Level == LogLevel.Information &&
+                                    l.Text.Contains("Removed a stale client mirror outside the provider's subtree"));
+    }
+
+    [Fact]
+    public async Task AStaleMirrorOutsideTheSubtree_IsRemovedOverRest_UnderRoleEnforcementEnforce()
+    {
+        // The REST route keeps the scope filter; it passes the tracked pair on to the handler.
+        var host = Host(true);
+        var ct = TestContext.Current.CancellationToken;
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        using var http = (FacadeCaller.User(TenantManagement) with { TokenTenant = provider }).Client(host);
+
+        var response = await http.DeleteAsync(MirrorsUrl(client, sibling.ToUpperInvariant(), provider), ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync(ct));
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().BeNull("the provider's stale mirror is gone");
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task OverRest_AnUntrackedChildOrAnotherTenantsCaller_StaysForbidden_AndNothingIsTouched()
+    {
+        var host = Host(true);
+        var ct = TestContext.Current.CancellationToken;
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        var untracked = await CreateChildTenantAsync();
+        await InsertChildClientAsync(untracked, client.ClientId!, markedBy: provider);
+
+        using var own = (FacadeCaller.User(TenantManagement) with { TokenTenant = provider }).Client(host);
+        (await own.DeleteAsync(MirrorsUrl(client, untracked, provider), ct)).StatusCode.Should()
+            .Be(HttpStatusCode.Forbidden, "no tracking row for that child");
+        using var foreign = (FacadeCaller.User(TenantManagement) with { TokenTenant = untracked }).Client(host);
+        (await foreign.DeleteAsync(MirrorsUrl(client, sibling, provider), ct)).StatusCode.Should()
+            .Be(HttpStatusCode.Forbidden, "the caller's tenant is not the provider");
+
+        (await FindMirrorAsync(untracked, client.ClientId!)).Should().NotBeNull();
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().NotBeNull();
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task AChildOutsideTheSubtree_WithoutATrackingRow_StaysOutOfScope_AndItsClientSurvives()
+    {
+        var host = Host(true);
+        var provider = await CreateChildTenantAsync();
+        var sibling = await CreateChildTenantAsync();
+        var client = await NewClientAsync(flagged: true, tenantId: provider);
+        // A client of the sibling with the same id that even carries the provider's marker, but no tracking row.
+        await InsertChildClientAsync(sibling, client.ClientId!, markedBy: provider);
+
+        var refusal = await DispatchAsync(host, Admin(provider), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = sibling }, provider);
+
+        refusal.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden, "never MIRROR_NOT_FOUND");
+        refusal.Error.Parameters.Should().Contain("reason", CrossTenantMethodSupport.TenantOutOfScopeReason);
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().NotBeNull("nothing is touched without the row");
+    }
+
+    [Fact]
+    public async Task ASiblingTenantsCaller_CannotRemoveTheProvidersStaleMirror_OnTheMethodPath()
+    {
+        // Abuse case: a caller past the tenant check whose token tenant is a sibling of the provider (an allow-listed
+        // cross-tenant service client, a tenant admin while the tenant gate is not enforced), with write access to the
+        // provider's client, names the provider's stale child. The child is outside the caller's subtree, but the
+        // provider's tracking row must not turn that refusal into a removal.
+        var host = Host(true);
+        var (provider, staleChild, client) = await StaleMirrorAsync();
+        var sibling = await CreateChildTenantAsync();
+
+        var refusal = await DispatchAsync(host, Admin(sibling), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = staleChild }, provider);
+
+        refusal.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refusal.Error.Parameters.Should().Contain("reason", CrossTenantMethodSupport.TenantOutOfScopeReason);
+        (await FindMirrorAsync(staleChild, client.ClientId!)).Should().NotBeNull("the provider's mirror stays");
+        (await GetTrackingRowAsync(client.ClientId!, staleChild, provider)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ASiblingTenantsCaller_CannotRemoveTheProvidersLiveMirror_InItsOwnChild()
+    {
+        // Abuse case: the same sibling caller names a normal child inside the provider's subtree. The refusal (the child
+        // is outside the caller's subtree) must not reach the provider's tracking row and erase its live mirror.
+        var host = Host(true);
+        var (parent, child, client) = await IsolatedParentAsync();
+        var provisioned = await DispatchAsync(host, Admin(parent),
+            SystemIdentityCkIds.ClientProvisionMirrorInTenantMethodId, client.RtId.ToString(),
+            new ClientProvisionMirrorInTenantParameters { ChildTenantId = child }, parent);
+        provisioned.Success.Should().BeTrue(provisioned.Error?.Code);
+        var sibling = await CreateChildTenantAsync();
+
+        var refusal = await DispatchAsync(host, Admin(sibling), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = child }, parent);
+
+        refusal.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refusal.Error.Parameters.Should().Contain("reason", CrossTenantMethodSupport.TenantOutOfScopeReason);
+        (await FindMirrorAsync(child, client.ClientId!)).Should().NotBeNull("the provider's live mirror stays");
+        (await GetTrackingRowAsync(client.ClientId!, child, parent)).Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("service-client")]
+    [InlineData("tenant-admin")]
+    public async Task ACallerOfAnotherSubtreeThatHoldsTheStaleChild_CannotRemoveTheProvidersMirror(string kind)
+    {
+        // Abuse case: the stale child moved under another tenant A. A caller of A (an allow-listed cross-tenant service
+        // client of A, or an admin of A) passes the caller's subtree check for that child; the stale removal is still
+        // the provider's alone.
+        var host = Host(true);
+        var other = await CreateChildTenantAsync();
+        var provider = await CreateChildTenantAsync();
+        var staleChild = await CreateChildTenantAsync(other);
+        var client = await NewClientAsync(flagged: true, tenantId: provider);
+        await InsertChildClientAsync(staleChild, client.ClientId!, markedBy: provider);
+        await InsertTrackingRowAsync(provider, client.ClientId!, staleChild);
+        var caller = kind == "service-client"
+            ? new CkMethodPrincipal(null, [TenantManagement, SecretManagement], ["octo_api"], $"svc-{Guid.NewGuid():N}",
+                null) { TokenTenantId = other }
+            : Admin(other);
+
+        var refusal = await DispatchAsync(host, caller, SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = staleChild }, provider);
+
+        refusal.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refusal.Error.Parameters.Should().Contain("reason", CrossTenantMethodSupport.TenantOutOfScopeReason);
+        (await FindMirrorAsync(staleChild, client.ClientId!)).Should().NotBeNull("the provider's mirror stays");
+        (await GetTrackingRowAsync(client.ClientId!, staleChild, provider)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ACallerWithoutAKnownTenant_DoesNotEnterTheStaleRemoval()
+    {
+        // A refusal for a reason other than "the provider's child outside its subtree": the caller's tenant is unknown, so
+        // the target rule refuses every child. That refusal stands; the provider's tracking row is not consulted.
+        var host = Host(true);
+        var (provider, staleChild, client) = await StaleMirrorAsync();
+        var caller = new CkMethodPrincipal(Guid.NewGuid().ToString("N"), [TenantManagement, SecretManagement],
+            ["octo_api"]);
+
+        var refusal = await DispatchAsync(host, caller, SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = staleChild }, provider);
+
+        refusal.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        (await FindMirrorAsync(staleChild, client.ClientId!)).Should().NotBeNull("the provider's mirror stays");
+        (await GetTrackingRowAsync(client.ClientId!, staleChild, provider)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task TheSystemTenant_RemovesTheProvidersStaleMirror()
+    {
+        // The established rule: a caller of the system tenant reaches every tenant, so it may remove the stale mirror the
+        // provider still tracks, exactly as the provider itself.
+        var host = Host(true);
+        var (provider, staleChild, client) = await StaleMirrorAsync();
+
+        var response = await DispatchAsync(host, Admin(), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = staleChild }, provider);
+
+        response.Success.Should().BeTrue(response.Error?.Code);
+        (await FindMirrorAsync(staleChild, client.ClientId!)).Should().BeNull();
+        (await GetTrackingRowAsync(client.ClientId!, staleChild, provider)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AStaleRow_WhoseChildHoldsOnlyAnUnmarkedClientOfThatId_DropsTheRow_TheClientSurvives()
+    {
+        var host = Host(true);
+        var provider = await CreateChildTenantAsync();
+        var sibling = await CreateChildTenantAsync();
+        var client = await NewClientAsync(flagged: true, tenantId: provider);
+        await InsertChildClientAsync(sibling, client.ClientId!, markedBy: null);
+        await InsertTrackingRowAsync(provider, client.ClientId!, sibling);
+
+        var response = await DispatchAsync(host, Admin(provider), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = sibling }, provider);
+
+        response.Success.Should().BeTrue(response.Error?.Code);
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().NotBeNull("a client of the child itself is never erased");
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Reconciliation_OutsideTheSubtree_RemovesARotatedSecret_AddsNothing_KeepsTheRow()
+    {
+        var (provider, sibling, client) = await StaleMirrorAsync(inheritedSecretHash: "old-hash");
+        await RewriteSecretsAsync(provider, client, "new-hash");
+        using var scope = CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>();
+
+        var result = await service.ReconcileMirrorsAsync(provider, TestContext.Current.CancellationToken);
+
+        result.MirrorsOutOfSubtree.Should().Be(1);
+        var mirror = (await FindMirrorAsync(sibling, client.ClientId!))!;
+        mirror.ClientSecrets.Should().NotContain(s => s.Value == "old-hash", "a secret the provider removed is removed");
+        mirror.ClientSecrets.Should().NotContain(s => s.Value == "new-hash", "nothing widening reaches the child");
+        mirror.ClientSecrets.Should().ContainSingle(s => ClientMirrorSecrets.IsOwnSecret(s), "the own secret stays");
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().NotBeNull("the row is kept");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OutsideTheSubtree_DisablingTheProvider_StrippingAScope_ShorteningTheLifetime_ReachTheMirror(bool viaSync)
+    {
+        // Invariant 4: revocation at the provider reaches a mirror outside its subtree, through reconciliation and sync.
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        await UpdateClientAsync(sibling, (await FindMirrorAsync(sibling, client.ClientId!))!,
+            c => c.AccessTokenLifetime = 3600);
+        var parent = await UpdateClientAsync(provider, client, c =>
+        {
+            c.Enabled = false;
+            c.AllowedScopes = new AttributeStringValueList();
+            c.AccessTokenLifetime = 120;
+        });
+        using var scope = CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>();
+
+        if (viaSync)
+        {
+            (await service.SyncMirrorsForClientAsync(provider, parent)).MirrorsSkipped.Should().Be(1);
+        }
+        else
+        {
+            (await service.ReconcileMirrorsAsync(provider, TestContext.Current.CancellationToken)).MirrorsOutOfSubtree
+                .Should().Be(1);
+        }
+
+        var mirror = (await FindMirrorAsync(sibling, client.ClientId!))!;
+        mirror.Enabled.Should().BeFalse("disabling the provider's client disables its mirror");
+        mirror.AllowedScopes.Should().BeEmpty("a scope the provider removed is removed");
+        mirror.AccessTokenLifetime.Should().Be(120, "the shorter lifetime is taken");
+        mirror.ProvisionedByParentTenantId.Should().Be(provider);
+        mirror.ClientSecrets.Should().ContainSingle(s => ClientMirrorSecrets.IsOwnSecret(s), "the own secret stays");
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().NotBeNull("nothing is deleted");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OutsideTheSubtree_EnablingTheProvider_AddingAScope_ALongerLifetime_DoNotReachTheMirror(bool viaSync)
+    {
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        var before = await UpdateClientAsync(sibling, (await FindMirrorAsync(sibling, client.ClientId!))!, c =>
+        {
+            c.Enabled = false;
+            c.AccessTokenLifetime = 3600;
+        });
+        var parent = await UpdateClientAsync(provider, client, c =>
+        {
+            c.Enabled = true;
+            c.AllowedScopes = new AttributeStringValueList { ApiScope, "widened_scope" };
+            c.AccessTokenLifetime = before.AccessTokenLifetime + 3600;
+            c.AllowedCorsOrigins = new AttributeRecordValueList<RtClientUriEntryRecord>
+            {
+                new RtClientUriEntryRecord { Uri = "https://widened.example", Source = "base" }
+            };
+            c.ClientSecrets.Add(new RtSecretRecord { Type = ClientMirrorSecrets.SharedSecretType, Value = "added-hash" });
+        });
+        using var scope = CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>();
+
+        if (viaSync)
+        {
+            await service.SyncMirrorsForClientAsync(provider, parent);
+        }
+        else
+        {
+            await service.ReconcileMirrorsAsync(provider, TestContext.Current.CancellationToken);
+        }
+
+        var mirror = (await FindMirrorAsync(sibling, client.ClientId!))!;
+        mirror.RtVersion.Should().Be(before.RtVersion, "nothing is written into the mirror");
+        mirror.Enabled.Should().BeFalse();
+        mirror.AllowedScopes.Should().BeEquivalentTo(new[] { ApiScope });
+        mirror.AccessTokenLifetime.Should().Be(before.AccessTokenLifetime);
+        (mirror.AllowedCorsOrigins?.ToList() ?? []).Should().NotContain(u => u.Uri == "https://widened.example");
+        mirror.ClientSecrets.Should().NotContain(s => s.Value == "added-hash");
+    }
+
+    [Theory]
+    [InlineData("tenant-admin")]
+    [InlineData("service-client")]
+    public async Task AnAncestorOfTheProvider_ThatIsNotTheSystemTenant_CannotRemoveItsStaleMirror(string kind)
+    {
+        // Review app finding on ce6d98bf: provider P under G (G not the system tenant), the stale child moved from P to
+        // another child Q of G. A caller of G passes the caller-subtree check for that child (it lies in G's subtree), but
+        // G is neither the tenant of the call nor the system tenant, so the stale removal stays P's alone.
+        var host = Host(true);
+        var grandParent = await CreateChildTenantAsync();
+        var provider = await CreateChildTenantAsync(grandParent);
+        var otherChild = await CreateChildTenantAsync(grandParent);
+        var staleChild = await CreateChildTenantAsync(otherChild);
+        var client = await NewClientAsync(flagged: true, tenantId: provider);
+        await InsertChildClientAsync(staleChild, client.ClientId!, markedBy: provider);
+        await InsertTrackingRowAsync(provider, client.ClientId!, staleChild);
+        var caller = kind == "service-client"
+            ? new CkMethodPrincipal(null, [TenantManagement, SecretManagement], ["octo_api"], $"svc-{Guid.NewGuid():N}",
+                null) { TokenTenantId = grandParent }
+            : Admin(grandParent);
+
+        var refusal = await DispatchAsync(host, caller, SystemIdentityCkIds.ClientRemoveMirrorMethodId,
+            client.RtId.ToString(), new ClientRemoveMirrorParameters { ChildTenantId = staleChild }, provider);
+
+        refusal.Success.Should().BeFalse();
+        refusal.Error!.Code.Should().Be(CkMethodErrorCodes.MethodForbidden);
+        refusal.Error.Parameters.Should().Contain("reason", CrossTenantMethodSupport.TenantOutOfScopeReason);
+        (await FindMirrorAsync(staleChild, client.ClientId!)).Should().NotBeNull("the provider's mirror stays");
+        (await GetTrackingRowAsync(client.ClientId!, staleChild, provider)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Reconciliation_OutsideTheSubtree_MirrorDeletedByTheChildAdmin_IsNotReCreated_TheRowIsDropped()
+    {
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        var repo = await RepositoryAsync(sibling);
+        var mirror = (await FindMirrorAsync(sibling, client.ClientId!))!;
+        using (var session = await repo.GetSessionAsync())
+        {
+            await repo.DeleteOneRtEntityByRtIdAsync<RtClient>(session, mirror.RtId, DeleteOptions.Erase);
+        }
+
+        using var scope = CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>();
+        var result = await service.ReconcileMirrorsAsync(provider, TestContext.Current.CancellationToken);
+        await service.ReconcileMirrorsAsync(provider, TestContext.Current.CancellationToken);
+
+        result.MirrorsRemoved.Should().Be(1);
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().BeNull("never re-created outside the subtree");
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DeletingTheProviderClient_RemovesItsMirrorOutsideTheSubtree()
+    {
+        var (provider, sibling, client) = await StaleMirrorAsync();
+        using var scope = CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>();
+
+        var result = await service.RemoveMirrorsForClientAsync(provider, client.ClientId!);
+
+        result.MirrorsRemoved.Should().Be(1);
+        (await FindMirrorAsync(sibling, client.ClientId!)).Should().BeNull();
+        (await GetTrackingRowAsync(client.ClientId!, sibling, provider)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMixedCaseRowFromBeforeTheMigration_IsRemovedWithEitherSpelling_AfterIt(bool upperCaseInput)
+    {
+        var host = Host(true);
+        var (provider, child, client) = await IsolatedParentAsync();
+        await InsertChildClientAsync(child, client.ClientId!, markedBy: provider);
+        await InsertTrackingRowAsync(provider, client.ClientId!, child.ToUpperInvariant());
+        (await RemoveMirrorMethodAsync(host, provider, client, child)).Error!.Code.Should()
+            .Be(ClientMirrorMethodErrors.MirrorNotFound, "before the migration the lower-case id misses the row");
+
+        await MigrateAsync(provider);
+
+        var response = await RemoveMirrorMethodAsync(host, provider, client,
+            upperCaseInput ? child.ToUpperInvariant() : child);
+        response.Success.Should().BeTrue(response.Error?.Code);
+        (await FindMirrorAsync(child, client.ClientId!)).Should().BeNull();
+        (await TrackingRowsAsync(provider, client.ClientId!)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheMigration_LowerCasesAndMergesRows_ASecondRunChangesNothing_AndTenantDeleteCleanupFindsThem()
+    {
+        var (provider, child, client) = await IsolatedParentAsync();
+        await InsertTrackingRowAsync(provider, client.ClientId!, child.ToUpperInvariant(), secretHashVersion: 4);
+        await InsertTrackingRowAsync(provider, client.ClientId!, child, secretHashVersion: 1);
+
+        await MigrateAsync(provider);
+        var once = await TrackingRowsAsync(provider, client.ClientId!);
+        await MigrateAsync(provider);
+        var twice = await TrackingRowsAsync(provider, client.ClientId!);
+
+        once.Should().ContainSingle();
+        once[0].ChildTenantId.Should().Be(child);
+        once[0].ParentTenantId.Should().Be(provider);
+        once[0].SecretHashVersion.Should().Be(4);
+        twice.Should().ContainSingle().Which.RtVersion.Should().Be(once[0].RtVersion, "the second run writes nothing");
+
+        using var scope = CreateScope();
+        var removed = await scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>()
+            .RemoveMirrorsForChildTenantAsync(provider.ToUpperInvariant(), child.ToUpperInvariant());
+        removed.Should().Be(1);
+        (await TrackingRowsAsync(provider, client.ClientId!)).Should().BeEmpty();
+    }
+
+    /// <summary>
+    ///     A provider tenant and a sibling outside its subtree, holding a mirror of the provider's flagged client and the
+    ///     provider's tracking row: the state a child is left in when it leaves the subtree by a path the tenant move does
+    ///     not guard.
+    /// </summary>
+    private async Task<(string Provider, string Sibling, RtClient Client)> StaleMirrorAsync(
+        string inheritedSecretHash = "inherited-hash")
+    {
+        var provider = await CreateChildTenantAsync();
+        var sibling = await CreateChildTenantAsync();
+        var client = await NewClientAsync(flagged: true, tenantId: provider);
+        await RewriteSecretsAsync(provider, client, inheritedSecretHash);
+        await InsertChildClientAsync(sibling, client.ClientId!, markedBy: provider, inheritedSecretHash);
+        await InsertTrackingRowAsync(provider, client.ClientId!, sibling);
+        return (provider, sibling, client);
+    }
+
+    private async Task RewriteSecretsAsync(string tenantId, RtClient client, string secretHash)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        var stored = (await repo.GetRtEntityByRtIdAsync<RtClient>(session, client.RtId))!;
+        stored.ClientSecrets = new AttributeRecordValueList<RtSecretRecord>
+        {
+            new RtSecretRecord { Type = ClientMirrorSecrets.SharedSecretType, Value = secretHash }
+        };
+        await repo.ReplaceOneRtEntityByIdAsync(session, stored.RtId, stored, stored.RtVersion);
+    }
+
+    private async Task<RtClient> UpdateClientAsync(string tenantId, RtClient client, Action<RtClient> change)
+    {
+        var repo = await RepositoryAsync(tenantId);
+        using var session = await repo.GetSessionAsync();
+        var stored = (await repo.GetRtEntityByRtIdAsync<RtClient>(session, client.RtId))!;
+        change(stored);
+        await repo.ReplaceOneRtEntityByIdAsync(session, stored.RtId, stored, stored.RtVersion);
+        return (await repo.GetRtEntityByRtIdAsync<RtClient>(session, client.RtId))!;
+    }
+
+    private async Task InsertChildClientAsync(string childTenantId, string clientId, string? markedBy,
+        string secretHash = "inherited-hash")
+    {
+        var repo = await RepositoryAsync(childTenantId);
+        var client = new RtClientBuilder().WithClientId(clientId).WithGrantTypes("client_credentials")
+            .WithScopes(ApiScope).RequireClientSecret().RequirePkce(false).Build();
+        client.ProvisionedByParentTenantId = markedBy;
+        client.ClientSecrets = new AttributeRecordValueList<RtSecretRecord>
+        {
+            new RtSecretRecord { Type = ClientMirrorSecrets.SharedSecretType, Value = secretHash },
+            ClientMirrorSecrets.CreateOwnSecretRecord(ClientMirrorSecrets.GenerateSecret())
+        };
+        using var session = await repo.GetSessionAsync();
+        await repo.InsertOneRtEntityAsync(session, client);
+    }
+
+    /// <summary>A tracking row as an older identity wrote it: the tenant ids exactly as given.</summary>
+    private async Task InsertTrackingRowAsync(string parentTenantId, string clientId, string childTenantId,
+        int secretHashVersion = 0)
+    {
+        var repo = await RepositoryAsync(parentTenantId);
+        using var session = await repo.GetSessionAsync();
+        await repo.InsertOneRtEntityAsync(session, new RtClientMirror
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            ParentClientId = clientId,
+            ParentTenantId = parentTenantId,
+            ChildTenantId = childTenantId,
+            ProvisionedAt = DateTime.UtcNow,
+            SecretHashVersion = secretHashVersion
+        });
+    }
+
+    private async Task<List<RtClientMirror>> TrackingRowsAsync(string parentTenantId, string clientId)
+    {
+        var repo = await RepositoryAsync(parentTenantId);
+        using var session = await repo.GetSessionAsync();
+        return (await repo.GetRtEntitiesByTypeAsync<RtClientMirror>(session, RtEntityQueryOptions.Create()
+            .FieldFilter(nameof(RtClientMirror.ParentClientId), FieldFilterOperator.Equals, clientId))).Items.ToList();
+    }
+
+    private async Task MigrateAsync(string tenantId)
+    {
+        var tenantContext = await Factory.Services.GetRequiredService<ISystemContext>().GetChildTenantContextAsync(tenantId);
+        using var adminSession = await tenantContext.GetAdminSessionAsync();
+        var result = await new ClientMirrorTenantIdMigration(NullLogger<ClientMirrorTenantIdMigration>.Instance)
+            .MigrateAsync(adminSession, tenantContext);
+        result.HasError.Should().BeFalse(result.ErrorText);
+    }
+
+    private Task<CkMethodResponse> RemoveMirrorMethodAsync(WebApplicationFactory<Program> host, string provider,
+        RtClient client, string childTenantId) =>
+        DispatchAsync(host, Admin(provider), SystemIdentityCkIds.ClientRemoveMirrorMethodId, client.RtId.ToString(),
+            new ClientRemoveMirrorParameters { ChildTenantId = childTenantId }, provider);
 
     #endregion
 

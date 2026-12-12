@@ -840,6 +840,9 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         public Task<bool> RemoveMirrorAsync(string parentTenantId, string parentClientId, string childTenantId) =>
             inner.RemoveMirrorAsync(parentTenantId, parentClientId, childTenantId);
 
+        public Task<bool> RemoveStaleMirrorAsync(string parentTenantId, string parentClientId, string childTenantId) =>
+            inner.RemoveStaleMirrorAsync(parentTenantId, parentClientId, childTenantId);
+
         public Task<MirrorSecretRotationResult?> RotateMirrorSecretAsync(string parentTenantId,
             string parentClientId, string childTenantId) =>
             inner.RotateMirrorSecretAsync(parentTenantId, parentClientId, childTenantId);

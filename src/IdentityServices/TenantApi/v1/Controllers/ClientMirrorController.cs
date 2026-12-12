@@ -211,6 +211,7 @@ public class ClientMirrorController : ControllerBase
     [HttpDelete("{childTenantId}")]
     [OctoRestDeprecated(Wave = IdentityRestDeprecation.Wave2, Link = IdentityRestDeprecation.ClientMirrorMethodsLink)]
     [TypeFilter(typeof(AdminProvisioningTargetScopeFilter))]
+    [AllowTrackedStaleMirrorRemoval]
     [Authorize(IdentityServiceConstants.IdentityTenantAdministrationWritePolicy)]
     [EndpointSummary("Manually removes the mirror of this client in a single sub-tenant.")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

@@ -33,6 +33,27 @@ public class ClientMirrorRolePlanTests
     public void DenyList_AdmitsOtherRoles(string? role) => ClientMirrorRoleRules.IsDenied(role).Should().BeFalse();
 
     [Fact]
+    public void RemovalsOnly_KeepsTheRemovals_DropsAddsAndAdoptions_AndRecordsNeitherAsManaged()
+    {
+        // Managed: CommunicationManagement (no longer listed) and DashboardViewer (still listed, held). Listed and not held:
+        // BotManagement (would be added). Listed and held by hand: TenantManagement (would be adopted; the plan itself
+        // applies no deny-list).
+        var plan = MirrorRolePlan.Compute(["DashboardViewer", "BotManagement", "TenantManagement"], ChildRoles,
+            current: ["CommunicationManagement", "DashboardViewer", "TenantManagement"],
+            managed: ["CommunicationManagement", "DashboardViewer"], declined: [], sameMirror: true);
+        plan.Add.Should().Equal("BotManagement");
+        plan.Adopted.Should().Equal("TenantManagement");
+
+        var narrowed = plan.RemovalsOnly();
+
+        narrowed.Remove.Should().Equal("CommunicationManagement");
+        narrowed.Add.Should().BeEmpty();
+        narrowed.Adopted.Should().BeEmpty();
+        narrowed.Managed.Should().Equal("DashboardViewer");
+        narrowed.ChangesRoles.Should().BeTrue();
+    }
+
+    [Fact]
     public void ConfidentialClientCredentialsClient_MayCarryAList() =>
         ClientMirrorRoleRules.MayCarryMirrorRoles(Client(requireSecret: true, "client_credentials")).Should().BeTrue();
 
