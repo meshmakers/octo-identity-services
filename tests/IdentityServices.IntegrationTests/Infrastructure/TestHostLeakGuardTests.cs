@@ -39,6 +39,8 @@ public class TestHostLeakGuardTests
             TestHostTracker.Created(TestHostKind.WebHost).Should().BeGreaterThanOrEqualTo(before + 2,
                 "the tracker must count the factory's host and the derived host, otherwise the guard checks nothing");
             TestHostTracker.UndisposedOf(factory).Should().HaveCount(2);
+            factory.UndisposedDerivedFactoryCount.Should().Be(1,
+                "the factory keeps a derivative the test did not dispose, so it can dispose it at its end");
         }
         finally
         {
@@ -77,6 +79,8 @@ public class TestHostLeakGuardTests
             }
 
             var derivedServices = await StartUseAndDisposeDerivedHostAsync(factory);
+            factory.UndisposedDerivedFactoryCount.Should().Be(0,
+                "a derivative the test disposed must leave its class fixture's list (AB#10903)");
 
             for (var attempt = 0; attempt < 3 && derivedServices.IsAlive; attempt++)
             {

@@ -215,6 +215,9 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // process by SharedMongoDbContainerDisposer. This factory's databases (system database and every
         // tenant database its registry names) are dropped once the host and its derived hosts are disposed,
         // so the shared server does not accumulate the databases of every finished test class.
+        // AB#10903: first the derived hosts a test left undisposed (the base class no longer knows them, see
+        // WithWebHostBuilder), then this factory's own host.
+        await DisposeDerivedFactoriesAsync();
         await base.DisposeAsync();
         _ = FixtureDatabaseCleanup.ScheduleDropOfFixtureDatabases(_systemDatabaseName);
 
@@ -234,6 +237,105 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         var host = base.CreateHost(builder);
         host.Services.GetRequiredService<TestHostLifetimeMarker>().Attach(TestHostTracker.Register(TestHostKind.WebHost, this, host));
         return host;
+    }
+
+    /// <summary>
+    ///     AB#10903: the derived hosts of this factory that are not disposed yet. Unlike the base class, which keeps every
+    ///     derived factory in a private list until this factory ends (also the ones a test already disposed, so each kept
+    ///     its whole service graph and test server for the rest of the test class), a derived factory leaves this set when
+    ///     it is disposed and is collectable from then on.
+    /// </summary>
+    private readonly HashSet<DerivedWebApplicationFactory> _derivedFactories = [];
+
+    /// <summary>
+    ///     AB#10903: creates a host with additional configuration, like <see cref="WebApplicationFactory{TEntryPoint}.WithWebHostBuilder" />,
+    ///     but as a factory instance of its own that this factory does not keep after it was disposed. Hides the base method
+    ///     for every caller that holds a <see cref="CustomWebApplicationFactory" />; dispose the result in the test (or the
+    ///     test class's <c>DisposeAsync</c>), otherwise it lives until this factory ends. A derivative of the result
+    ///     (<c>WithWebHostBuilder</c> on it) belongs to the result and ends with it.
+    /// </summary>
+    public new WebApplicationFactory<Program> WithWebHostBuilder(Action<IWebHostBuilder> configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        var derived = new DerivedWebApplicationFactory(this, configuration);
+        lock (_derivedFactories)
+        {
+            _derivedFactories.Add(derived);
+        }
+
+        return derived;
+    }
+
+    /// <summary>The derived hosts of this factory that are not disposed yet (leak guard tests).</summary>
+    internal int UndisposedDerivedFactoryCount
+    {
+        get
+        {
+            lock (_derivedFactories)
+            {
+                return _derivedFactories.Count;
+            }
+        }
+    }
+
+    private void Release(DerivedWebApplicationFactory derived)
+    {
+        lock (_derivedFactories)
+        {
+            _derivedFactories.Remove(derived);
+        }
+    }
+
+    private async ValueTask DisposeDerivedFactoriesAsync()
+    {
+        DerivedWebApplicationFactory[] remaining;
+        lock (_derivedFactories)
+        {
+            remaining = [.. _derivedFactories];
+        }
+
+        foreach (var derived in remaining)
+        {
+            await derived.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    ///     AB#10903: a derived host of a <see cref="CustomWebApplicationFactory" /> (see
+    ///     <see cref="CustomWebApplicationFactory.WithWebHostBuilder" />). It builds its host with the configuration, host
+    ///     creation and client setup of its parent plus its own configuration, as the base class's delegated factory does,
+    ///     and leaves its parent's set when it is disposed.
+    /// </summary>
+    private sealed class DerivedWebApplicationFactory : WebApplicationFactory<Program>
+    {
+        private readonly CustomWebApplicationFactory _parent;
+        private readonly Action<IWebHostBuilder> _configuration;
+        private int _released;
+
+        internal DerivedWebApplicationFactory(CustomWebApplicationFactory parent, Action<IWebHostBuilder> configuration)
+        {
+            _parent = parent;
+            _configuration = configuration;
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            _parent.ConfigureWebHost(builder);
+            _configuration(builder);
+        }
+
+        protected override IHost CreateHost(IHostBuilder builder) => _parent.CreateHost(builder);
+
+        protected override void ConfigureClient(HttpClient client) => _parent.ConfigureClient(client);
+
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                _parent.Release(this);
+            }
+        }
     }
 
     /// <summary>
