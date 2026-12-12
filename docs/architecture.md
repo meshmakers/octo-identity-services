@@ -199,8 +199,8 @@ Build image using `src/IdentityServices/Dockerfile`. Requires build args:
 
 ## .NET runtime of the image and the Shared Framework findings
 
-- The runtime stage uses the own base image `meshmakers/dotnet_aspnetcore-runtime-node` (build stage: `dotnet_sdk-node`), currently `1.4.0.0`
-  (built from `mcr.microsoft.com/dotnet/aspnet:10.0-noble`, .NET runtime 10.0.13). Bump the tag when `dockerimages` publishes a rebuilt image.
+- The runtime stage uses the own base image `meshmakers/dotnet_aspnetcore-runtime-node`, currently `1.5.0.0`
+  (built from `mcr.microsoft.com/dotnet/aspnet:10.0-noble`, .NET runtime 10.0.16; the build stage `dotnet_sdk-node` stays on `1.4.0.0` and ships nothing). Bump the tag when `dockerimages` publishes a rebuilt image.
 - `System.Security.Cryptography.Pkcs` and `System.Security.Cryptography.Xml` come from the **.NET Shared Framework** (via OpenIddict and
   DataProtection), not from a package reference. A direct `PackageReference` pin in the web project fails with `NU1510` (package pruned by the
   framework), so **no package pin is possible**. `dotnet list package --vulnerable` may keep reporting them at the version of the build SDK

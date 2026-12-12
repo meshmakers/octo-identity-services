@@ -5,6 +5,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (security): the image runs on the base image `meshmakers/dotnet_aspnetcore-runtime-node:1.5.0.0` (.NET shared runtime 10.0.16) instead of 1.4.0.0 (runtime 10.0.15 or lower, GHSA-jhxf-6qff-p2jg, AB#10860).
 - Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the
   `Identity.Method` event of a refused method call. The tenant is unchanged (request tenant, system event log without
