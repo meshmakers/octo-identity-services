@@ -898,6 +898,28 @@ judged with every tier of its `xt_` chain: locking the home user stops its shado
 session, a cross-tenant token minted before the lock and an access token all stop working at the boundary. A chain tier whose
 tenant cannot be read blocks nothing here (it already requires the second factor).
 
+**A shadow user's e-mail is confirmed only when the home user's is.** Invariant: a shadow user's e-mail
+counts as confirmed only when the home-tenant user's e-mail is confirmed; e-mail domain group rules apply to a
+cross-tenant first login only then. `CrossTenantAuthResult.EmailConfirmed` carries the home user's flag (for an `xt_`
+source: the home user at the end of its chain, same address only, fail closed to `false`);
+`CrossTenantUserProvisioningService` stores it on a new shadow user and syncs it on every login (before, every shadow user
+was created with `EmailConfirmed = true`, so an unverified home e-mail joined the rule targets of a self-registering Octo
+tenant provider). Memberships granted before the fix stay. Second factor: the cross-tenant challenge reads the
+**source** user (`ICrossTenantSecondFactorVerifier.GetOptionsAsync` -> `IsEmailConfirmedAsync` of the home user in its
+tenant), never the shadow user, so `canUseEmailCode` is offered only for a confirmed home e-mail - unchanged by this rule;
+a shadow user has no password and therefore no local 2FA challenge of its own. With `SignIn.RequireConfirmedEmail` set, a
+shadow user of an unconfirmed home e-mail is refused like its home user (off by default). The home user's flag stays
+bound to its address: `PUT /users/{userName}` (`UserMapping.ApplyTo`) resets `EmailConfirmed` when the normalized
+address changes, so an administrator's change to an unverified address never carries a confirmation over. Entry points
+that create a shadow user: the password login and its 2FA step and `cross-tenant-login` (all through
+`AuthApiController.SignInCrossTenantUserAsync`, the only caller of the first-login group assignment), the tenant switch
+and the token exchange (`TenantExchangeProcessor`); the last two take the same flag but assign no groups. When the home
+user cannot be read, a warn line names the tenant and the reason, never a user name. Tests:
+`CrossTenantShadowUserEmailConfirmationTests` (HTTP, real child tenant with a self-registering Octo tenant provider, a
+default group and an e-mail domain rule; password login with and without 2FA, cross-tenant token, a stale flag on an
+existing shadow user, an administrator's address change), `UserMappingTests`, `CrossTenantAuthenticationServiceTests`,
+`CrossTenantUserProvisioningServiceTests`.
+
 Tests: `tests/IdentityServices.IntegrationTests/Api/Auth/CrossTenantSecondFactorTests.cs` (real child tenant, real 2FA
 enrollment, real authorization-code tokens; every entry point above, with and without 2FA), plus unit tests in
 `CrossTenantAuthenticationServiceTests` and `CrossTenantLoginTests`.

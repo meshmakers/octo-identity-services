@@ -9,6 +9,20 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the
   `Identity.Method` event of a refused method call. The tenant is unchanged (request tenant, system event log without
   one). Real failures stay Error. Docs: `docs/role-guards.md`.
+- Fix (security): a cross-tenant shadow user's e-mail counts as confirmed only when the home-tenant user's
+  e-mail is confirmed. Before, every shadow user was created with `EmailConfirmed = true`, so a home user with an
+  unverified address of a rule's domain joined the e-mail domain rule targets of a child tenant through a
+  self-registering Octo tenant provider. `CrossTenantAuthResult.EmailConfirmed` carries the home user's flag (for an
+  `xt_` source the home user at the end of its chain decides, same address only; a chain that cannot be unwound or read
+  gives `false`); `CrossTenantUserProvisioningService` stores it on new shadow users and syncs it on every later login
+  like the address, so existing shadow users created with `true` lose it on their next login (memberships granted
+  earlier stay). The provider's default group still applies. The cross-tenant second factor already read the home
+  user's confirmation and is unchanged. `PUT /users/{userName}` resets `EmailConfirmed` when the normalized
+  address changes (a case-only change keeps it), so a confirmation never moves to an address an administrator set.
+  The two warn lines of an unreadable home user name the tenant and the reason only, never a user name. Tests:
+  `CrossTenantShadowUserEmailConfirmationTests` (password login, cross-tenant token, a stale flag, an administrator's
+  address change), `UserMappingTests`, `CrossTenantAuthenticationServiceTests`,
+  `CrossTenantUserProvisioningServiceTests`.
 - Fix (security): no identity log line names a subject (`sub`) any more - the user's id is no log field. The
   lines of consent, grants, logout, device authorization, grant redemption, authorize, JWT validation, the identity API
   role and tenant checks, the secret-management warn lines, delegation, agent exchange, confirm token, token exchange,
