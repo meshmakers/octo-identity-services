@@ -5,6 +5,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- New (security, AB#10818): a provisioning service client (`ClientProvisioning`) may give a client it provisioned itself
+  a role from the allow list `Identity:ClientProvisioning:AllowedRoleNames` with `Client.AddRole` (System.Identity
+  3.11.0). Empty list (the default) = no role; platform roles never; every other client, role and token is refused
+  before a role is read. Narrows the AB#10092 rule "a provisioned client never gets a role" by exactly this case.
+  **Operators:** set the list to `AgentSessionReporter` where agent hosts enrol (AI service). Docs:
+  `docs/identity-methods.md`, `docs/configuration.md`.
 - Fix (security): the image runs on the base image `meshmakers/dotnet_aspnetcore-runtime-node:1.5.0.0` (.NET shared runtime 10.0.16) instead of 1.4.0.0 (runtime 10.0.15 or lower, GHSA-jhxf-6qff-p2jg, AB#10860).
 - Fix (audit): a REST refusal of the role change guard (self-grant, role-not-held, last-administrator, with its detail)
   writes the `Identity.RoleChangeRefused` record at level Warning instead of Error, the same level as the

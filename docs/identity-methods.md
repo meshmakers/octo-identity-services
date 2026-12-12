@@ -533,10 +533,23 @@ updates (enable, disable, secret, name, lifetime) and deletes only those, with i
   the octo defaults, redirect, post-logout, CORS, client, front- and back-channel URIs, `allowOfflineAccess` = true,
   `requireClientSecret` = false, `autoProvisionInChildTenants` = true and a rename (`clientId` other than the stored one). The
   create needs `clientSecret` (`METHOD_VALIDATION_FAILED` on `clientSecret` otherwise) and sets `RequireClientSecret`, no PKCE, no browser tokens, no offline access, no mirrors and only `client_credentials`.
-- **No roles, no grants.** `Client.SetRoles`/`AddRole`/`RemoveRole`, `Group.AddMember`, the secret methods and the mirror
-  methods keep their roles, so a provisioner cannot give its clients a role, a group, an impersonation edge or a mirror
+- **No grants beyond the allow-listed role.** `Client.SetRoles`/`RemoveRole`, `Group.AddMember`, the secret methods and
+  the mirror methods keep their roles, so a provisioner cannot give its clients a group, an impersonation edge or a mirror
   (`METHOD_FORBIDDEN`, `role-required`). No method and no REST endpoint a provisioner reaches writes an impersonation
   edge (`MayActAs`).
+- **Allow-listed roles (System.Identity 3.11.0, AB#10818, decision F5a).** This narrows the earlier rule "a provisioned
+  client never gets a role" (AB#10092) by exactly one method: `Client.AddRole` admits `ClientProvisioning`, and the handler
+  (`ClientAddRoleHandler`, rules `ClientProvisioningRules.CheckRoleAssignment`) assigns a role only (1) with the caller's own
+  service token, (2) to a client the caller provisioned itself (prefix and `ProvisionedByClientId`, else
+  `provisioning-not-owner` / `provisioning-prefix-not-allowed`) and (3) when the role name is on
+  `Identity:ClientProvisioning:AllowedRoleNames` (case-insensitive; production content: `AgentSessionReporter` only).
+  An empty or missing list assigns nothing (fail-closed); a platform role name on the list (`TenantManagement`,
+  `ClientProvisioning`, ...) is ignored. Otherwise `METHOD_FORBIDDEN`, `reason` = `provisioning-role-not-allowed`, also
+  for a name several roles carry. All three checks run before any role is read. A provisioner cannot read roles under
+  Enforce, so the role of an allowed name is then read without the caller's data permission
+  (`IProvisioningRoleLookup`); nothing else is read or written with it. The role change guard's grant rule does not apply
+  on this path (the allow list is the operator's decision); a grant to the caller's own client is still `self-grant`.
+  The grant stays in identity (audited, `provisionedRole` in the audit details; deleting the client removes it).
 - **Secret.** On its own clients the role is the right to set and rotate the secret through `clientSecret` (no
   `SecretManagement`); the secret is stored as a hash and never returned, logged or audited.
 - **Data permission.** The seed grants the role `identity.clientProvisioning` (660…56) through `ClientProvisioningPolicy`
@@ -549,11 +562,14 @@ updates (enable, disable, secret, name, lifetime) and deletes only those, with i
   through the methods and REST by a caller who does not hold it (platform role, `role-not-held`). Admin provisioning
   (`ProvisionCurrentUser` and its repair) never gives it (`AdminProvisioningService.IsNeverProvisionedRole`, as
   `AiBudgetAdmin`), and `Client.SetMirrorRoles` never mirrors it (`ClientMirrorRoleRules.DeniedRoleNames`).
-- **Audit details:** `provisioning` (`true`/`false`), `clientId`, `clientSecretSet`, `reason`.
+- **Audit details:** `provisioning` (`true`/`false`), `clientId`, `clientSecretSet`, `reason`, `provisionedRole`.
 - **Tests:** `Api/Methods/ClientProvisioningMethodTests` (one test per abuse case: another owner, another or no prefix, an
   unsafe prefix configuration, a rename, every wider shape on create and update, the role, membership, secret and mirror
   methods, `act`, `sub`, user, missing, foreign and malformed tokens, a missing scope; the end-to-end token lifetime and
-  revocation test), `ClientProvisioningRoleSeedTests`.
+  revocation test), `Api/Methods/ClientProvisioningRoleMethodTests` (allow-listed role: a role off the list, another
+  provisioner's and an administrator's client, a missing and a blank list, a platform role on the list, an ambiguous
+  name, a lookup that never sees a name off the list, `act`/`sub`/missing tokens, SetRoles and RemoveRole, provisioning
+  without roles unchanged, the administrator path unchanged), `ClientProvisioningRoleSeedTests`.
 
 ### Per-client access-token lifetime and revocation
 

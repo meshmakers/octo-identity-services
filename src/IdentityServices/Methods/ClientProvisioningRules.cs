@@ -1,4 +1,5 @@
 using IdentityServerPersistence;
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
@@ -26,6 +27,15 @@ public sealed class ClientProvisioningOptions
     ///     that covers a reserved client id family (<c>xt_</c>, <c>octo-</c>) is ignored.
     /// </summary>
     public List<string> AllowedClientIdPrefixes { get; set; } = [];
+
+    /// <summary>
+    ///     The role names a holder of <c>ClientProvisioning</c> may assign to a client it provisioned itself with
+    ///     <c>Client.AddRole</c> (AB#10818, decision F5a; e.g. <c>AgentSessionReporter</c>). Empty (the default) means the
+    ///     provisioner assigns no role at all (fail-closed). A name of a platform role (<c>System.Identity.Bootstrap</c>, e.g.
+    ///     <c>TenantManagement</c> or <c>ClientProvisioning</c>) is ignored. Environment variable form:
+    ///     <c>OCTO_Identity__ClientProvisioning__AllowedRoleNames__0=AgentSessionReporter</c>.
+    /// </summary>
+    public List<string> AllowedRoleNames { get; set; } = [];
 }
 
 /// <summary>Values of the <c>reason</c> parameter of a refused provisioning call (<c>METHOD_FORBIDDEN</c>).</summary>
@@ -39,15 +49,31 @@ internal static class ClientProvisioningReasons
 
     /// <summary>The target client was not created by the calling service client.</summary>
     public const string NotOwner = "provisioning-not-owner";
+
+    /// <summary>
+    ///     The role is not on the configured allow list (<see cref="ClientProvisioningOptions.AllowedRoleNames" />), the list
+    ///     is empty, or the name is carried by more than one role or by a platform role (AB#10818).
+    /// </summary>
+    public const string RoleNotAllowed = "provisioning-role-not-allowed";
 }
 
 /// <summary>
 ///     The rules of the client provisioning path: a service client holding <c>ClientProvisioning</c> (and none of the
 ///     tenant administration roles) creates, updates and deletes only clients it created itself, whose client id starts
-///     with a configured prefix, as confidential <c>client_credentials</c> clients without roles, URIs, offline access or
-///     child-tenant mirrors. The role methods, group membership, impersonation edges and the mirror methods are not
-///     admitted for the role, so such a client never gets a role or a grant beyond <c>client_credentials</c>.
+///     with a configured prefix, as confidential <c>client_credentials</c> clients without URIs, offline access or
+///     child-tenant mirrors. Group membership, impersonation edges, the mirror methods, <c>Client.SetRoles</c> and
+///     <c>Client.RemoveRole</c> are not admitted for the role.
 /// </summary>
+/// <remarks>
+///     <b>Roles (AB#10818, decision F5a; narrows the AB#10092 rule "a provisioned client never gets a role").</b> The one
+///     exception is <c>Client.AddRole</c>: the provisioner may assign a role to a client <b>it provisioned itself</b>, and
+///     only a role named on <see cref="ClientProvisioningOptions.AllowedRoleNames" /> (content: <c>AgentSessionReporter</c>
+///     only). An empty or missing list assigns nothing (fail-closed); a platform role name on the list is ignored. The name
+///     is checked against the list before any role is read: because the provisioner cannot read roles under Enforce, the
+///     role entity of an allowed name is looked up without the caller's data permission (<see cref="IProvisioningRoleLookup" />),
+///     and only that role is read and assigned. Nothing else is admitted; the grant stays in identity (auditable, deleting
+///     the client removes it).
+/// </remarks>
 internal static class ClientProvisioningRules
 {
     /// <summary>The shortest prefix that counts; a shorter one would cover too many client ids.</summary>
@@ -129,6 +155,66 @@ internal static class ClientProvisioningRules
     public static bool IsAllowedClientId(string? clientId, ClientProvisioningOptions options) =>
         !string.IsNullOrEmpty(clientId) &&
         EffectivePrefixes(options).Any(p => clientId.Length > p.Length && clientId.StartsWith(p, StringComparison.Ordinal));
+
+    /// <summary>
+    ///     The role names of <see cref="ClientProvisioningOptions.AllowedRoleNames" /> that count: trimmed, not empty and not
+    ///     the name of a platform role (the catalog answers every name as a platform role when it cannot read the seed, so the
+    ///     list is then empty: fail-closed).
+    /// </summary>
+    public static IReadOnlyList<string> EffectiveRoleNames(ClientProvisioningOptions options,
+        IPlatformRoleCatalog platformRoles) =>
+        options.AllowedRoleNames
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Select(n => n.Trim())
+            .Where(n => !platformRoles.IsPlatformRoleName(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>
+    ///     The allow-list entry <paramref name="roleName" /> names (case-insensitive, trimmed), or <c>null</c> when the name
+    ///     is not on the effective list. Checked before any role is read.
+    /// </summary>
+    public static string? AllowedRoleName(string? roleName, ClientProvisioningOptions options,
+        IPlatformRoleCatalog platformRoles)
+    {
+        if (string.IsNullOrWhiteSpace(roleName))
+        {
+            return null;
+        }
+
+        var trimmed = roleName.Trim();
+        return EffectiveRoleNames(options, platformRoles)
+            .FirstOrDefault(n => string.Equals(n, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    ///     The rules of <c>Client.AddRole</c> on the provisioning path, before anything about roles is read: the caller is its
+    ///     own service token, the client carries an allowed prefix and was provisioned by the caller, and the role name is on
+    ///     the allow list. <c>null</c> when the call may go on; the allowed name is returned in
+    ///     <paramref name="allowedRoleName" />.
+    /// </summary>
+    public static CkMethodFailure? CheckRoleAssignment(IdentityMethodCall call, RtClient client, string? roleName,
+        out string? allowedRoleName)
+    {
+        allowedRoleName = null;
+        if (CheckCaller(call) is { } callerDenied)
+        {
+            return callerDenied;
+        }
+
+        if (CheckOwnedClient(call, client) is { } notOwned)
+        {
+            return notOwned;
+        }
+
+        var options = call.Services.GetRequiredService<IOptionsMonitor<ClientProvisioningOptions>>().CurrentValue;
+        allowedRoleName = AllowedRoleName(roleName, options, call.Services.GetRequiredService<IPlatformRoleCatalog>());
+        return allowedRoleName == null ? Forbidden(call, ClientProvisioningReasons.RoleNotAllowed) : null;
+    }
+
+    /// <summary>The refusal of a role the provisioner may not assign.</summary>
+    public static CkMethodFailure RoleNotAllowed(IdentityMethodCall call) =>
+        Forbidden(call, ClientProvisioningReasons.RoleNotAllowed);
 
     /// <summary>
     ///     The prefix and ownership rule on an existing client: its client id carries an allowed prefix and its owner is the

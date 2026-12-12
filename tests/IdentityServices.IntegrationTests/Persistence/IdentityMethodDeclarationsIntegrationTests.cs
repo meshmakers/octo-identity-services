@@ -242,7 +242,8 @@ public class IdentityMethodDeclarationsIntegrationTests : IClassFixture<Identity
 
         // System.Identity 3.10.0: the client CRUD also admits ClientProvisioning, which the handlers narrow to the caller's
         // own prefixed client_credentials clients (ClientProvisioningMethodTests).
-        foreach (var id in new[] { "CreateClient-1", "UpdateClient-1", "DeleteClient-1" })
+        // System.Identity 3.11.0 (AB#10818): AddRole too, narrowed to the caller's own clients and the allow-listed roles.
+        foreach (var id in new[] { "CreateClient-1", "UpdateClient-1", "DeleteClient-1", "AddRole-1" })
         {
             client.AllMethods[id].Definition.Authorization!.Roles.Should()
                 .BeEquivalentTo([TenantManagement, UserManagement, "ClientProvisioning"], id);
@@ -266,7 +267,7 @@ public class IdentityMethodDeclarationsIntegrationTests : IClassFixture<Identity
 
         // System.Identity 3.3.0: the client role and overlay methods carry the REST policy of ClientsController
         // (IdentityTenantAdministrationWritePolicy: TenantManagement or UserManagement).
-        foreach (var id in new[] { "SetRoles-1", "AddRole-1", "RemoveRole-1", "ApplyOverlayUris-1", "CleanOverlayEntries-1" })
+        foreach (var id in new[] { "SetRoles-1", "RemoveRole-1", "ApplyOverlayUris-1", "CleanOverlayEntries-1" })
         {
             client.AllMethods[id].Definition.Authorization!.Roles.Should()
                 .BeEquivalentTo([TenantManagement, UserManagement], id);
