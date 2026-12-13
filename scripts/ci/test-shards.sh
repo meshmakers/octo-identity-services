@@ -59,6 +59,18 @@ case "${1:-}" in
     FILTER="$(cat "$FILTER_FILE")"
     mkdir -p "$RESULTS"
 
+    # The test build output holds absolute paths of the build job's sources folder (static web assets manifest, the
+    # [CallerFilePath] of the golden files). The agents of the pool use different work folders (/azp/_work/<n>/s), so make the
+    # build job's path resolve to this checkout with a symlink. Refuse to touch a real directory: it belongs to another job.
+    BUILD_ROOT="${CI_BUILD_SOURCES_DIR:-}"
+    if [ -n "$BUILD_ROOT" ] && [ "$BUILD_ROOT" != "$PWD" ] && [ "${BUILD_ROOT#\$(}" = "$BUILD_ROOT" ]; then
+      if [ -e "$BUILD_ROOT" ] && [ ! -L "$BUILD_ROOT" ]; then
+        fail "[shards] the build job's sources folder $BUILD_ROOT exists on this agent as a real directory; the test build output refers to it. Re-run the shard (it lands on another agent)."
+      fi
+      mkdir -p "$(dirname "$BUILD_ROOT")" && ln -sfn "$PWD" "$BUILD_ROOT" || fail "[shards] cannot link $BUILD_ROOT to $PWD."
+      echo "Build job sources folder $BUILD_ROOT -> $PWD"
+    fi
+
     # A pipeline artifact does not keep the Unix execute bit. xunit v3 starts the test assembly's own executable (the apphost
     # next to the dll, a file without extension) as a process: restore the bit, or discovery fails with "Permission denied".
     for dll in tests/*/bin/"${CONFIGURATION}"/net10.0/*.dll; do

@@ -86,6 +86,7 @@ steps:
         TESTCONTAINERS_RYUK_DISABLED: 'true'
         TESTCONTAINERS_HOST_OVERRIDE: '172.17.0.1'
         OCTO_TEST_HOST_ERROR_LOG_DIR: '$(Agent.TempDirectory)/identity-host-errors'
+        CI_BUILD_SOURCES_DIR: $(BuildSourcesDir)
     - task: PublishTestResults@2
       displayName: 'Publish test results (shard ${{ parameters.shardIndex }})'
       condition: and(succeededOrFailed(), ne(variables['CiGuardEnded'], 'true'))

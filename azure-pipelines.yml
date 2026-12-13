@@ -198,6 +198,7 @@ stages:
               - script: |
                   echo "##vso[task.setvariable variable=testBin;isOutput=true]test-bin-$(System.JobAttempt)"
                   echo "##vso[task.setvariable variable=publishInputs;isOutput=true]publish-inputs-$(System.JobAttempt)"
+                  echo "##vso[task.setvariable variable=sourcesDir;isOutput=true]$(Build.SourcesDirectory)"
                 name: artifactNames
                 displayName: 'Export artifact names'
                 condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
@@ -213,6 +214,9 @@ stages:
                   name: meshmakers-ci-agents
                 variables:
                   TestBinArtifact: $[ dependencies.build.outputs['artifactNames.testBin'] ]
+                  # The test build output holds absolute paths of the build agent's work folder (static web assets
+                  # manifest, [CallerFilePath] of the golden files); the shard makes that path resolve (test-shards.sh).
+                  BuildSourcesDir: $[ dependencies.build.outputs['artifactNames.sourcesDir'] ]
                 steps:
                   - checkout: self
                     clean: true
