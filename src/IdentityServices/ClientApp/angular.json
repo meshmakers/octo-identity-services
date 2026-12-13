@@ -32,9 +32,15 @@
                 "glob": "**/*",
                 "input": "src/assets",
                 "output": "assets"
+              },
+              {
+                "glob": "*.txt",
+                "input": "node_modules/@meshmakers/octo-theme/fonts/licenses",
+                "output": "licenses"
               }
             ],
             "styles": [
+              "node_modules/@meshmakers/octo-theme/fonts/fonts.css",
               "src/styles/styles.scss"
             ],
             "scripts": []

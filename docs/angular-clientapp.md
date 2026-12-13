@@ -131,6 +131,20 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
 - Spec: `octo-frontend-refinery-studio/docs/concepts/ui-concept-ai-os.md` §6. Wireframe of the sign-in card:
   `docs/wireframes/identity-sign-in-wireframe.html`.
 
+## Fonts (self-hosted, AB#8541)
+
+Montserrat (display), Roboto (UI) and Roboto Mono come from `@meshmakers/octo-theme/fonts/fonts.css` (first entry of
+`styles` in `angular.json`; latin and latin-ext, Montserrat 400/500/600/700, Roboto 400/500/700, Roboto Mono 400/500,
+`font-display: swap`). The Angular build emits the `.woff2` files with content-hashed names under `media/`, and the
+OFL licences from `@meshmakers/octo-theme/fonts/licenses` go to `/licenses` (an `assets` entry), so they are in the
+build output and in the image. `index.html` loads nothing from Google (no `fonts.googleapis.com` /
+`fonts.gstatic.com`); `font-face.spec.ts` guards the `angular.json` wiring. The package copies the files from `@meshmakers/shared-ui`
+`fonts/` at its build (one source); the identity app does not depend on shared-ui and its Angular peers.
+
+Known limitation: `Program.cs` sets `Cache-Control` only for `index.html` (no-store); the hashed `media/` fonts get
+no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). Long-lived `immutable` caching needs an
+`OnPrepareResponse` change there (server side, follow-up outside AB#8537).
+
 ## Sign-in card (AB#8542)
 
 - `shared/components/auth-card` (`<app-auth-card [title]="…">`) is the flat Deep Sea card of every sign-in surface
