@@ -55,7 +55,8 @@ parameters:
       - 'off'
   # One entry per shard; the plan (scripts/ci/test-shards.js) balances the test classes over them. Every shard takes
   # one agent of the shared pool while a main run lasts. The condition of the publish job names every shard and is
-  # written for 3: another count needs that condition extended (until then publish stays skipped).
+  # written for the entries 1, 2, 3: any other value fails the run red in the first step of the build job
+  # ('Shard count check') until that condition is extended, so a run never ends green without an image.
   - name: testShards
     type: object
     default:
@@ -143,12 +144,21 @@ stages:
             pool:
               name: meshmakers-ci-agents
             steps:
+              # The publish job below names test_shard_1..3 in its condition (an expression cannot loop). Another
+              # testShards value would leave publish skipped on a green run: fail red here instead, as the first step.
+              - ${{ if ne(join(',', parameters.testShards), '1,2,3') }}:
+                  - script: |
+                      echo "##vso[task.logissue type=error]testShards is '$TEST_SHARDS' but the condition of the publish job in azure-pipelines.yml names exactly the shards 1,2,3. Extend that condition (one in(dependencies.test_shard_<n>.result, ...) line per shard) together with testShards; otherwise no image would be pushed."
+                      exit 1
+                    displayName: 'Shard count check (testShards differs from the publish condition)'
+                    env:
+                      TEST_SHARDS: ${{ join(',', parameters.testShards) }}
               - template: scripts/ci/steps/prepare-and-build.yml
                 parameters:
                   octoCoreLibVersion: ${{ parameters.octoCoreLibVersion }}
                   octoCommVersion: ${{ parameters.octoCommVersion }}
-              - script: node --test scripts/ci/test-shards.test.js
-                displayName: 'Shard script tests'
+              - script: node --test scripts/ci/test-shards.test.js scripts/ci/classify-changes.test.js
+                displayName: 'CI script tests'
                 condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'), ne(variables['RunDotnetTests'], 'false'))
               # Discovers the tests of the Release build and writes the plan: which class runs in which shard.
               - script: scripts/ci/test-shards.sh plan "$(Build.ArtifactStagingDirectory)/test-bin/.ci-shard-plan" ${{ length(parameters.testShards) }}
@@ -239,16 +249,18 @@ stages:
                   - test_shard_${{ shard }}
             # Every shard must have succeeded or been skipped (change filter). A shard that hit its job timeout is
             # Canceled, not Failed, so `not(failed())` alone would let the image through: the condition names the
-            # result of every shard. An expression cannot loop over the shards, so it is written out for the shard
-            # count it knows (3); any other testShards value leaves this job skipped (fail closed) until the
-            # condition is extended.
-            ${{ if eq(length(parameters.testShards), 3) }}:
+            # result of every shard. SucceededWithIssues counts as success: a continueOnError step (sources-link cleanup,
+            # hang evidence, Testcontainers cleanup) that fails ends a shard with issues, while the Test
+            # step itself has no continueOnError, so red tests are Failed. An expression cannot loop over the shards, so
+            # it is written out for the entries 1, 2, 3; the step 'Shard count check' of the build job fails the run red
+            # for any other testShards value (the fallback below keeps publish skipped, never half-wired).
+            ${{ if eq(join(',', parameters.testShards), '1,2,3') }}:
               condition: >-
                 and(succeeded('build'),
                 ne(dependencies.build.outputs['guardEnded.ended'], 'true'),
-                in(dependencies.test_shard_1.result, 'Succeeded', 'Skipped'),
-                in(dependencies.test_shard_2.result, 'Succeeded', 'Skipped'),
-                in(dependencies.test_shard_3.result, 'Succeeded', 'Skipped'))
+                in(dependencies.test_shard_1.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                in(dependencies.test_shard_2.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                in(dependencies.test_shard_3.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'))
             ${{ else }}:
               condition: eq(1, 0)
             timeoutInMinutes: 45

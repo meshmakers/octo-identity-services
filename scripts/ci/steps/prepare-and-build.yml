@@ -21,7 +21,7 @@ steps:
       sshPublicKey: '$(SSHPublicKey)'
       sshPassphrase: '$(SSHPassphrase)'
       sshKeySecureFile: '$(SSHPrivateKeyFile)'
-  # fetchDepth 0: the change filter below compares with the last successful run's commit (the repository is small).
+  # fetchDepth 0: the change filter below compares the merge commit of a pull request with its first parent (the repository is small).
   - checkout: self
     clean: true
     submodules: recursive
@@ -42,20 +42,16 @@ steps:
     displayName: 'Export guard decision'
     env:
       CI_GUARD_ENDED: $(CiGuardEnded)
-  # Path filter: a change that only touches the npm dependency files of the client skips the .NET tests
-  # (Build and image build still run). Decision and reasons: scripts/ci/classify-changes.sh.
+  # Path filter: a pull request that only touches the npm dependency files of the client skips the .NET tests
+  # (Build and image build still run). Pull request builds only: every other build reason (main included) runs the
+  # tests. Decision and reasons: scripts/ci/classify-changes.sh.
   - script: scripts/ci/classify-changes.sh
     name: classify
     displayName: 'Change filter (which tests does this change need?)'
     condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
     env:
       BUILD_REASON: $(Build.Reason)
-      SOURCE_BRANCH: $(Build.SourceBranch)
-      COLLECTION_URI: $(System.CollectionUri)
-      PROJECT: $(System.TeamProject)
-      DEFINITION_ID: $(System.DefinitionId)
       FORCE: $(CiForceDotnetTests)
-      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
   - template: templates/steps/set-version.yml@pipelineTemplates
     parameters:
       condition: ne(variables['CiGuardEnded'], 'true')

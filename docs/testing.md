@@ -327,7 +327,7 @@ plus the plan in `.ci-shard-plan/`) and `publish-inputs-<attempt>` (packages, CK
 Docker diagnostics, hang sampler, test run and evidence steps of the single layout; no restore or build. `publish`: runs when
 every shard is green or skipped and publishes what the single job published after its tests (CK validation and publish,
 multi-arch image, artifacts) from the build job's restore results, so the image is checked against the restore that built the
-tests. A failing shard turns the run red and nothing is pushed; a shard that hits its job timeout is Canceled, not Failed, so the condition of `publish` names the result of every shard (Succeeded or Skipped) instead of testing for failure.
+tests. A failing shard turns the run red and nothing is pushed; a shard that hits its job timeout is Canceled, not Failed, so the condition of `publish` names the result of every shard (Succeeded, SucceededWithIssues or Skipped) instead of testing for failure. SucceededWithIssues (a `continueOnError` step such as the sources-link cleanup or the hang evidence failed) does not block the image: the Test step has no `continueOnError`, so red tests are always Failed.
 
 The test build output holds the absolute sources path of the build job (`/azp/_work/<n>/s`: static web assets manifest, the
 `[CallerFilePath]` of the golden files), and the agents of the pool number their work folders differently. A shard therefore
@@ -343,7 +343,10 @@ test projects are one more item of weight 150 and run in the shard that gets it.
 A **new test class lands in a shard on its own**; there is nothing to register. To rebalance after a measurement, give a class a
 weight in `tests/IdentityServices.IntegrationTests/test-shards.json` (`classWeights`: `{"Ns.Class": 120}`), or change
 `classCost` / `unitTestsWeight`. To run more or fewer shards change the `testShards` parameter of `azure-pipelines.yml`
-(one entry per shard; every shard takes one agent of the pool).
+(one entry per shard; every shard takes one agent of the pool). The condition of the `publish` job names every shard
+(`test_shard_1..3`; an expression cannot loop), so a count other than 3 needs that condition extended in the same change: until
+then the first step of the `build` job (*Shard count check*) fails the run red with a message that names the condition. A run never ends
+green without an image.
 
 **Every test in exactly one shard.** The plan is a partition of the discovered tests (script tests:
 `node --test scripts/ci/test-shards.test.js`, run by the `build` job). Each shard then discovers the tests its VSTest filter
@@ -352,14 +355,17 @@ fails that shard before it runs anything. A class is never split, so a class fix
 
 **Shard time warning.** A shard that runs longer than the pipeline variable `IntegrationTestShardWarnMinutes` (12, set in `azure-pipelines.yml`) writes a
 pipeline warning (`##vso[task.logissue type=warning]`) so that growing test time shows before it breaks the 20-minute target.
-Fix it by rebalancing (`test-shards.json`) or by adding a shard (`testShards`).
+Fix it by rebalancing (`test-shards.json`) or by adding a shard (`testShards` and the `publish` condition together, see above).
+The warning itself leaves the shard *Succeeded*; a failing `continueOnError` step ends it as *SucceededWithIssues*, which the `publish` condition accepts.
 
 **Path filter for npm-only changes** (`scripts/ci/classify-changes.sh`). When the only changed files are
 `src/IdentityServices/ClientApp/package.json` and `package-lock.json` (an npm Dependabot PR), the .NET test jobs are skipped; the
 build still runs (`npm run build` of the client is what covers such a change) and so does the image build. The comparison is
-`HEAD^1..HEAD` of the pull request's merge commit, or the last successful run of the definition on the branch for a CI build.
-Anything else runs the tests: a build reason other than pull request or CI, an empty change list (a rebuild for new upstream
-packages), an unreadable last run, a file outside the two names. Pipeline variable `CiForceDotnetTests=true` turns the filter
+`HEAD^1..HEAD` of the pull request's merge commit. **The filter applies to pull request builds only.** Every other build reason
+runs the tests, in particular every commit on `main` (CI or manual) and `dev/*`, `test/*`: the restore takes upstream packages from the floating
+`0.1.*` range, so a main commit that changes only npm files can still bring untested upstream packages, and a main build pushes the image
+(AB#10966). Anything else runs the tests too: a pull request build without a merge commit, an empty change list, a file outside the two names.
+Script test: `node --test scripts/ci/classify-changes.test.js` (run by the `build` job). Pipeline variable `CiForceDotnetTests=true` turns the filter
 off. To add another file to the npm-only list change `NPM_ONLY_REGEX` in the script.
 
 **Reading a shard run.** Test results are published per shard (run title *Identity integration tests, shard n*); the hang
