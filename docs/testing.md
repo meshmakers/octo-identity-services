@@ -288,7 +288,7 @@ whole step. A stall now leaves evidence in three places; read them in this order
    more than about 50 min can reach the step timeout first; the long-running notice and the Mongo samples remain), and the log names the tests in flight. No memory dump is written (GBs), only
    `Sequence_*.xml`. The steps *Collect hang evidence* and *Publish hang evidence* print the tests that had started and
    not completed, end with **one error line in the build summary** (`Test host aborted with N test(s) in flight: <first 10
-   names>`, or that the Sequence file names none; AB#10903) and publish the pipeline artifact **`hang-evidence-<attempt>`** (`Sequence_*.xml`, `samples.log`, `host-errors/`) when the
+   names>`, or that the Sequence file names none; AB#10903) and publish the pipeline artifact **`hang-evidence-<job>-<attempt>`** (one per job: `linux`, or `test_shard_<n>` on a main build) (`Sequence_*.xml`, `samples.log`, `host-errors/`) when the
    job failed. `host-errors/` holds the server errors (log level Error and above) of the in-process test hosts, one file
    per test process, written to the directory named by `OCTO_TEST_HOST_ERROR_LOG_DIR` (secrets redacted); the step also
    prints the first 200 lines of each file.
@@ -306,3 +306,56 @@ whole step. A stall now leaves evidence in three places; read them in this order
 The Test step no longer has `retryCountOnTaskFailure` (a retry re-ran the whole suite and could hide red tests); restore and
 build keep theirs. Locally the sampler works the same way (set `MONGO_DIAG_CONTAINER_ID` to pin one container when several suites run on the machine): `scripts/ci/mongo-hang-diagnostics.sh start <dir> 10`, run the
 tests, then `scripts/ci/mongo-hang-diagnostics.sh report <dir> Failed`.
+
+
+## CI layout: integration test shards (AB#10904)
+
+A green identity CI run on `main` takes less than 15 minutes because the integration tests run in parallel jobs, each with
+its own Docker daemon and its own MongoDB Testcontainer (the Mongo of one agent pod is never shared). Capacity decision
+(AB#10904, comments 6755246 and 6755248): step 1 only. **Main builds are sharded; every other build keeps one test job**,
+because three agents per run do not fit the 8-agent pool `meshmakers-ci-agents` when several runs overlap.
+
+| Build | Layout | Jobs |
+|---|---|---|
+| `main` (CI or manual) | sharded | `build` -> `test_shard_1..3` (parallel) -> `publish` |
+| pull request, `dev/*`, `test/*`, release tag `r*` | single | `linux` (restore, build, all tests, image) |
+| any branch, queued by hand with `shardIntegrationTests=on` / main with `off` | forced | proves the sharded layout without a push to `main` / the way back |
+
+**Jobs of the sharded layout.** `build`: version, checkout, guard, change filter, restore, Octo chain check, build (once), the
+script tests of the shard plan, the shard plan, and two artifacts: `test-bin-<attempt>` (the Release output of the test projects
+plus the plan in `.ci-shard-plan/`) and `publish-inputs-<attempt>` (packages, CK library output, `obj/project.assets.json` and
+`packages.lock.json` of the build's restore). `test_shard_<n>`: checkout of the same commit, download of `test-bin`, then the
+Docker diagnostics, hang sampler, test run and evidence steps of the single layout; no restore or build. `publish`: runs when
+every shard is green or skipped and publishes what the single job published after its tests (CK validation and publish,
+multi-arch image, artifacts) from the build job's restore results, so the image is checked against the restore that built the
+tests. A failing shard turns the run red and nothing is pushed.
+
+**Shard plan** (`scripts/ci/test-shards.js`, called by `scripts/ci/test-shards.sh`). Nothing is listed by hand. The build job
+discovers the tests of `IdentityServices.IntegrationTests.dll` (`dotnet test --list-tests`) and distributes the test **classes**
+heaviest first to the lightest shard; the weight of a class is its number of tests plus 3 (one test host per class). The unit
+test projects are one more item of weight 150 and run in the shard that gets it. The same discovery list gives the same plan.
+A **new test class lands in a shard on its own**; there is nothing to register. To rebalance after a measurement, give a class a
+weight in `tests/IdentityServices.IntegrationTests/test-shards.json` (`classWeights`: `{"Ns.Class": 120}`), or change
+`classCost` / `unitTestsWeight`. To run more or fewer shards change the `testShards` parameter of `azure-pipelines.yml`
+(one entry per shard; every shard takes one agent of the pool).
+
+**Every test in exactly one shard.** The plan is a partition of the discovered tests (script tests:
+`node --test scripts/ci/test-shards.test.js`, run by the `build` job). Each shard then discovers the tests its VSTest filter
+selects and compares them with the tests the plan gave it (`test-shards.js check`); a test that would run twice or not at all
+fails that shard before it runs anything. A class is never split, so a class fixture is never started in two shards.
+
+**Shard time warning.** A shard that runs longer than the pipeline variable `IntegrationTestShardWarnMinutes` (12) writes a
+pipeline warning (`##vso[task.logissue type=warning]`) so that growing test time shows before it breaks the 20-minute target.
+Fix it by rebalancing (`test-shards.json`) or by adding a shard (`testShards`).
+
+**Path filter for npm-only changes** (`scripts/ci/classify-changes.sh`). When the only changed files are
+`src/IdentityServices/ClientApp/package.json` and `package-lock.json` (an npm Dependabot PR), the .NET test jobs are skipped; the
+build still runs (`npm run build` of the client is what covers such a change) and so does the image build. The comparison is
+`HEAD^1..HEAD` of the pull request's merge commit, or the last successful run of the definition on the branch for a CI build.
+Anything else runs the tests: a build reason other than pull request or CI, an empty change list (a rebuild for new upstream
+packages), an unreadable last run, a file outside the two names. Pipeline variable `CiForceDotnetTests=true` turns the filter
+off. To add another file to the npm-only list change `NPM_ONLY_REGEX` in the script.
+
+**Reading a shard run.** Test results are published per shard (run title *Identity integration tests, shard n*); the hang
+evidence artifact is `hang-evidence-test_shard_<n>-<attempt>`. The plan table is on the build summary page. The `[Long Running Test]`
+lines, the blame-hang evidence and the Mongo samples of "Hang evidence in CI" apply to every shard unchanged.
