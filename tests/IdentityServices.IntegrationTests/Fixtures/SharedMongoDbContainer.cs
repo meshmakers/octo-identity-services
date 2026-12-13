@@ -137,6 +137,7 @@ internal static class SharedMongoDbContainer
 
             var container = new MongoDbBuilder(options.MongoDbImage)
                 .WithReplicaSet()
+                .WithTmpfsMount("/data/db") // AB#10863 TEMPORARY experiment
                 .WithName($"mongodb-identity-test-shared-{Guid.NewGuid():N}")
                 .WithUsername(options.AdminUser)
                 .WithPassword(options.AdminUserPassword)

@@ -135,7 +135,6 @@ public abstract class ServiceCollectionFixture : ITestOutputHelperAccessor, IAsy
 
     protected virtual Task InitializeServicesAsync()
     {
-        IdentityServices.IntegrationTests.Infrastructure.Ab10863SystemContextProxy.Decorate(Services);
         Provider = Services.BuildServiceProvider();
         // AB#10903: counted and leak-guarded like the web hosts (TestHostTracker).
         _providerRegistration = IdentityServices.IntegrationTests.Infrastructure.TestHostTracker.Register(
