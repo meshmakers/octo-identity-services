@@ -21,7 +21,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     tenants and checks that every tenant holds exactly its seed, every seed association exactly once, and that no
 ///     duplicate warning was logged.
 /// </summary>
-[Collection("Sequential")]
 public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<IdentityServicesWithBootstrapFixture>
 {
     private const int ChildTenants = 6;

@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     Each test uses its own child tenant. The fixture registers no blueprint catalog, so the clients are inserted
 ///     in-test in the shape a tenant provisioned before blueprint 1.8.0 holds them.
 /// </summary>
-[Collection("Sequential")]
 public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string DeviceCode = "urn:ietf:params:oauth:grant-type:device_code";

@@ -24,7 +24,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     does not register the System.Identity.Bootstrap blueprint catalog (Program.cs-only), so the roles and
 ///     the TenantOwners group are materialised in-test at their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class SecretManagementAdminGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");

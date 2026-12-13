@@ -28,7 +28,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     (accounting, pipeline service accounts, System.Ai.Knowledge), which must keep every edge they create. Every role and
 ///     client a test writes is removed afterwards.
 /// </summary>
-[Collection("Sequential")]
 public class DeclaredRolePolicyConsumerIntegrationTests : IClassFixture<IdentityServicesFixture>, IAsyncDisposable
 {
     private const string UserManagement = CommonConstants.UserManagementRole;

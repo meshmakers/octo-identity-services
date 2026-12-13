@@ -26,7 +26,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     </para>
 ///     Invariant: the upgrade adds exactly the role and its TenantOwners edge and loses nothing.
 /// </summary>
-[Collection("Sequential")]
 public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId WorkloadDeploymentRtId = new("660000000000000000000065");

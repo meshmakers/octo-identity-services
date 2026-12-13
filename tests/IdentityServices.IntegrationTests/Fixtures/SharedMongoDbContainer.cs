@@ -137,7 +137,6 @@ internal static class SharedMongoDbContainer
 
             var container = new MongoDbBuilder(options.MongoDbImage)
                 .WithReplicaSet()
-                .WithTmpfsMount("/data/db") // AB#10863 TEMPORARY experiment
                 .WithName($"mongodb-identity-test-shared-{Guid.NewGuid():N}")
                 .WithUsername(options.AdminUser)
                 .WithPassword(options.AdminUserPassword)
@@ -148,7 +147,7 @@ internal static class SharedMongoDbContainer
 
             try
             {
-                await IdentityServerPersistence.Ab10863Timing.TimeAsync("mongo.start", () => container.StartAsync(startCts.Token));
+                await container.StartAsync(startCts.Token);
 
                 _container = container;
                 var host = $"localhost:{container.GetMappedPublicPort()}";

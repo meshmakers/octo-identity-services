@@ -23,7 +23,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     already carries the Reporting-based FileRoleGrant marker (the bad test-2 tenants), exclusion of shadow users,
 ///     groups, clients and mappings, idempotency and the separate run-once marker. Each test uses its own child tenant.
 /// </summary>
-[Collection("Sequential")]
 public class TenantAdministratorFileRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId ReportingManagementRtId = new("660000000000000000000009");

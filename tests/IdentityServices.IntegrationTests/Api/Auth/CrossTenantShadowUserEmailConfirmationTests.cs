@@ -430,7 +430,6 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     /// <summary>The cached tenant registry sees a new tenant only after its miss-refresh interval (see CrossTenantSecondFactorTests).</summary>
     private async Task WaitUntilRegistryKnowsAsync(string tenantId)
     {
-        using var ab10863Measure = IdentityServerPersistence.Ab10863Timing.Measure("test.registryWait");
         var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
         while (DateTimeOffset.UtcNow < deadline)
         {

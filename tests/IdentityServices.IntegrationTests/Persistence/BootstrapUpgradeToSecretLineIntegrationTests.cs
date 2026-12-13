@@ -33,7 +33,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     result: nothing the tenant had is lost and the SECRET delta is exactly the role, its TenantOwners edge
 ///     and the grants to the existing administrators.
 /// </remarks>
-[Collection("Sequential")]
 public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");

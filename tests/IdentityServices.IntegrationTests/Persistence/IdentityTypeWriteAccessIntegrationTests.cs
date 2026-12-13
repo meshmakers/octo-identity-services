@@ -27,7 +27,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     write nodes - is refused by the engine with message 144 before anything is written. Real MongoDB, the real model of
 ///     this repository.
 /// </summary>
-[Collection("Sequential")]
 public class IdentityTypeWriteAccessIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string IdentityWriteChannel = "System.Identity/IdentityService";

@@ -92,8 +92,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
         // No container of its own (AB#5117): the shared one is started by whichever fixture needs a
         // database first, and this factory isolates itself through _systemDatabaseName instead.
-        var ab10863Total = System.Diagnostics.Stopwatch.StartNew();
-        _databaseHost = await IdentityServerPersistence.Ab10863Timing.TimeAsync("factory.acquireMongo", () => SharedMongoDbContainer.GetHostAsync(_options));
+        _databaseHost = await SharedMongoDbContainer.GetHostAsync(_options);
 
         Console.Error.WriteLine(
             $"[WebFactory] MongoDB available at: {_databaseHost}, database '{_systemDatabaseName}'");
@@ -106,7 +105,6 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         Console.Error.WriteLine("[WebFactory] Initializing system tenant...");
         Console.Error.Flush();
         await InitializeSystemTenantAsync();
-        IdentityServerPersistence.Ab10863Timing.Record("factory.init", ab10863Total.Elapsed.TotalMilliseconds);
         Console.Error.WriteLine("[WebFactory] System tenant initialized");
         Console.Error.Flush();
     }
@@ -160,7 +158,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         Console.Error.WriteLine("[WebFactory] Ensuring system CK model...");
         Console.Error.Flush();
         // Ensure the system CK model is available
-        await IdentityServerPersistence.Ab10863Timing.TimeAsync("factory.ensureSystemCk", () => systemContext.EnsureSystemCkModelAsync());
+        await systemContext.EnsureSystemCkModelAsync();
         Console.Error.WriteLine("[WebFactory] System CK model ensured");
         Console.Error.Flush();
 
@@ -207,7 +205,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // Create system tenant
         Console.Error.WriteLine("[WebFactory] Creating system tenant...");
         Console.Error.Flush();
-        await IdentityServerPersistence.Ab10863Timing.TimeAsync("factory.createSystemTenant", () => systemContext.CreateSystemTenantAsync());
+        await systemContext.CreateSystemTenantAsync();
         Console.Error.WriteLine("[WebFactory] System tenant created");
         Console.Error.Flush();
     }
@@ -220,7 +218,6 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // so the shared server does not accumulate the databases of every finished test class.
         // AB#10903: first the derived hosts a test left undisposed (the base class no longer knows them, see
         // WithWebHostBuilder), then this factory's own host.
-        var ab10863Dispose = System.Diagnostics.Stopwatch.StartNew();
         await DisposeDerivedFactoriesAsync();
         await base.DisposeAsync();
 
@@ -234,7 +231,6 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // AB#10903 leak guard: every host this factory built (its own and every WithWebHostBuilder derivative) must be
         // disposed by now; one that is not keeps its whole service graph for the rest of the test process.
         TestHostTracker.AssertOwnerReleased(this);
-        IdentityServerPersistence.Ab10863Timing.Record("factory.dispose", ab10863Dispose.Elapsed.TotalMilliseconds);
     }
 
     /// <summary>
@@ -247,19 +243,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
     private (IHost Host, TestHostTracker.Registration Registration) CreateTrackedHost(IHostBuilder builder)
     {
-        var ab10863Sw = System.Diagnostics.Stopwatch.StartNew();
-        var ab10863PrevScope = IdentityServerPersistence.Ab10863Timing.Scope;
-        IdentityServerPersistence.Ab10863Timing.Scope = "host";
-        IHost host;
-        try
-        {
-            host = base.CreateHost(builder);
-        }
-        finally
-        {
-            IdentityServerPersistence.Ab10863Timing.Scope = ab10863PrevScope;
-            IdentityServerPersistence.Ab10863Timing.Record("factory.createHost", ab10863Sw.Elapsed.TotalMilliseconds, GetType().Name);
-        }
+        var host = base.CreateHost(builder);
         var registration = TestHostTracker.Register(TestHostKind.WebHost, this, host);
         host.Services.GetRequiredService<TestHostLifetimeMarker>().Attach(registration);
         return (host, registration);

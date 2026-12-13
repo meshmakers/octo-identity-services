@@ -551,7 +551,6 @@ public class GroupRoleChangeGuardTests : IntegrationTestBase, IDisposable
 
         // The services read tenants through the cached registry of the host the requests go to (miss refresh throttled);
         // wait until it knows the new tenant.
-        using var ab10863Measure = IdentityServerPersistence.Ab10863Timing.Measure("test.registryWait");
         var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
         var known = false;
         while (!known && DateTimeOffset.UtcNow < deadline)

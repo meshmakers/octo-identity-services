@@ -23,7 +23,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     id as the system tenant id (the grant compares the two), "child tenant" by passing another id. The roles and the
 ///     TenantOwners group are materialised in-test at their blueprint rtIds (the fixture has no blueprint catalog).
 /// </summary>
-[Collection("Sequential")]
 public class AiBudgetAdminGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");

@@ -35,7 +35,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 /// <c>AssignedRole</c> edge are exercised for real.
 /// </para>
 /// </summary>
-[Collection("Sequential")]
 public class ServiceAccountClientProvisioningIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
