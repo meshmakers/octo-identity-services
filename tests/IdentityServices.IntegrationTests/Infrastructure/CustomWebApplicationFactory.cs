@@ -681,6 +681,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             // registration, so the container owns and disposes it), after it released NLog's static reference to it.
             services.AddSingleton(_ => new TestHostLifetimeMarker(ReleaseNLogServiceLocator));
 
+            Ab10863SystemContextProxy.Decorate(services);
             Console.Error.WriteLine("[WebFactory] ConfigureTestServices completed");
             Console.Error.Flush();
         });

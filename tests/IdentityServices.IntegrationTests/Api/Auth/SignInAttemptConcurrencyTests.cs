@@ -406,6 +406,7 @@ public class SignInAttemptConcurrencyTests : IntegrationTestBase
             await session.CommitTransactionAsync();
         }
 
+        using var ab10863Measure = IdentityServerPersistence.Ab10863Timing.Measure("test.registryWait");
         var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
         while (DateTimeOffset.UtcNow < deadline)
         {

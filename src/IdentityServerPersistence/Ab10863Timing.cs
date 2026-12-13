@@ -60,6 +60,15 @@ public static class Ab10863Timing
         }
     }
 
+    public static IDisposable Measure(string evt) => new Measurement(evt);
+
+    private sealed class Measurement(string evt) : IDisposable
+    {
+        private readonly Stopwatch _sw = Stopwatch.StartNew();
+
+        public void Dispose() => Record(evt, _sw.Elapsed.TotalMilliseconds);
+    }
+
     public static async Task TimeAsync(string evt, Func<Task> action, string? detail = null)
     {
         var sw = Stopwatch.StartNew();
