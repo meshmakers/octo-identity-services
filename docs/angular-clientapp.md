@@ -176,7 +176,8 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
   `returnUri`, otherwise "Sign in again". The error page never shows raw server text in its body: known OAuth codes
   (`OAUTH_ERROR_MESSAGES`, from the resolved error context) and the fixed sentences of the external-login callback
   (`EXTERNAL_LOGIN_ERROR_MESSAGES`) map to one sentence-case explanation, everything else gets `ERROR_PAGE.MSG_GENERIC`;
-  the raw values stay in the collapsed technical details. An error id for support (activity id, else request id, else
+  raw codes, descriptions and server or exception texts never reach the DOM (no technical-details block: the page
+  is unauthenticated). An error id for support (activity id, else request id, else
   the opaque `errorId`, also when its lookup fails) sits in a read-only field with a copy button. The primary action
   goes back to the application when the server resolved its registered ClientUri, otherwise to sign-in
   (`error.component.spec.ts`, `logout.component.spec.ts`). The front-channel `logout/callback` page runs in a hidden

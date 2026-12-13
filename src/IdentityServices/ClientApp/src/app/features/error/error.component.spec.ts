@@ -59,12 +59,12 @@ describe('ErrorComponent on the sign-in card (AB#8544)', () => {
     expect(fixture.nativeElement.querySelector('.auth-links a')?.getAttribute('href')).toBe('/meshtest/login');
   });
 
-  it('explains access_denied in a sentence and keeps the code in the technical details', () => {
+  it('explains access_denied in a sentence without showing the raw code', () => {
     const { fixture } = create({ errorId: 'e1' }, of({ kind: 'generic', error: 'access_denied' }));
     fixture.detectChanges();
 
     expect(message(fixture)).toBe(en.ERROR_PAGE.MSG_OAUTH_ACCESS_DENIED);
-    expect(el(fixture, 'error-technical')?.textContent).toContain('access_denied');
+    expect(fixture.nativeElement.textContent).not.toContain('access_denied');
     expect(el(fixture, 'error-primary')?.getAttribute('href')).toBe('/meshtest/login');
   });
 
@@ -82,18 +82,37 @@ describe('ErrorComponent on the sign-in card (AB#8544)', () => {
 
     expect(getErrorContext).not.toHaveBeenCalled();
     expect(message(fixture)).toBe(en.ERROR_PAGE.MSG_NO_SELF_REGISTRATION);
-    expect(el(fixture, 'error-technical')).toBeNull();
+    expect(supportField(fixture)).toBeNull();
   });
 
-  it('never puts unmapped server text into the page body, only into the collapsed details', () => {
+  it('never puts unmapped server or exception text into the DOM', () => {
     const raw = 'System.InvalidOperationException: Sequence contains no elements';
-    const { fixture } = create({ error: raw, requestId: 'req-42' });
+    const description = 'Stack trace at Meshmakers.Octo.Internal.Foo()';
+    const { fixture } = create({ error: raw, error_description: description, requestId: 'req-42' });
 
     expect(message(fixture)).toBe(en.ERROR_PAGE.MSG_GENERIC);
-    expect(el(fixture, 'error-message')?.textContent).not.toContain('Exception');
-    expect(el(fixture, 'error-technical')?.tagName).toBe('DETAILS');
-    expect(el(fixture, 'error-technical')?.textContent).toContain(raw);
+    const dom = (fixture.nativeElement as HTMLElement).innerHTML;
+    expect(dom).not.toContain('InvalidOperationException');
+    expect(dom).not.toContain('Sequence contains no elements');
+    expect(dom).not.toContain('Meshmakers.Octo.Internal');
+    expect(fixture.nativeElement.querySelector('details')).toBeNull();
     expect(supportField(fixture)?.value).toBe('req-42');
+  });
+
+  it('keeps an unmapped OAuth code and its description out of the DOM of the resolved context', () => {
+    const { fixture } = create({ errorId: 'e3' }, of({
+      kind: 'generic',
+      error: 'server_error_internal_xyz',
+      errorDescription: 'NullReferenceException in TokenService',
+      clientId: 'internal-client'
+    }));
+    fixture.detectChanges();
+
+    expect(message(fixture)).toBe(en.ERROR_PAGE.MSG_GENERIC);
+    const dom = (fixture.nativeElement as HTMLElement).innerHTML;
+    expect(dom).not.toContain('server_error_internal_xyz');
+    expect(dom).not.toContain('NullReferenceException');
+    expect(supportField(fixture)?.value).toBe('e3');
   });
 
   it('keeps the configuration copy for a client that is not registered', () => {

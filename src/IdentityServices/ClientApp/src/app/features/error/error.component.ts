@@ -15,9 +15,9 @@ import {
  *
  * It says in one sentence-case sentence what happened (known OAuth codes and the fixed sentences of
  * the external-login callback are translated; anything else gets the generic sentence - raw server
- * text never reaches the page body, only the collapsed technical details), shows an error id for
- * support in a read-only, copyable field and offers one primary way back: to the application when
- * the server resolved its registered ClientUri, otherwise to sign-in.
+ * or exception text never reaches the DOM, the page is unauthenticated), shows an error id for
+ * support in a read-only, copyable field when one is present and offers one primary way back: to the
+ * application when the server resolved its registered ClientUri, otherwise to sign-in.
  *
  * Presentation only: the query parameters and the error-context lookup are read as before.
  */
@@ -70,37 +70,6 @@ import {
         </a>
       }
 
-      @if (hasTechnicalDetails) {
-        <details class="error-technical" data-testid="error-technical">
-          <summary>{{ 'ERROR_PAGE.TECHNICAL_DETAILS' | translate }}</summary>
-          <dl>
-            @if (error.error) {
-              <dt>{{ 'ERROR_PAGE.DETAIL_ERROR' | translate }}</dt>
-              <dd><code>{{ error.error }}</code></dd>
-            }
-            @if (detailMessage) {
-              <dt>{{ 'ERROR_PAGE.DETAIL_DESCRIPTION' | translate }}</dt>
-              <dd><code>{{ detailMessage }}</code></dd>
-            }
-            @if (error.errorDescription) {
-              <dt>{{ 'ERROR_PAGE.DETAIL_DESCRIPTION' | translate }}</dt>
-              <dd><code>{{ error.errorDescription }}</code></dd>
-            }
-            @if (error.clientId) {
-              <dt>{{ 'ERROR_PAGE.DETAIL_APPLICATION' | translate }}</dt>
-              <dd><code>{{ error.clientId }}</code></dd>
-            }
-            @if (error.requestId) {
-              <dt>{{ 'ERROR_PAGE.DETAIL_REQUEST_ID' | translate }}</dt>
-              <dd><code>{{ error.requestId }}</code></dd>
-            }
-            @if (error.activityId) {
-              <dt>{{ 'ERROR_PAGE.DETAIL_ACTIVITY_ID' | translate }}</dt>
-              <dd><code>{{ error.activityId }}</code></dd>
-            }
-          </dl>
-        </details>
-      }
     </app-auth-card>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -168,20 +137,6 @@ export class ErrorComponent implements OnInit {
       default:
         return null;
     }
-  }
-
-  /** A server text that is not translated: kept for support, only in the technical details. */
-  get detailMessage(): string | undefined {
-    const raw = this.error.errorMessage?.trim();
-    if (!raw || serverMessageKey(raw, EXTERNAL_LOGIN_ERROR_MESSAGES)) {
-      return undefined;
-    }
-    return raw;
-  }
-
-  get hasTechnicalDetails(): boolean {
-    return !!(this.error.error || this.detailMessage || this.error.errorDescription || this.error.clientId
-      || this.error.requestId || this.error.activityId);
   }
 
   ngOnInit(): void {

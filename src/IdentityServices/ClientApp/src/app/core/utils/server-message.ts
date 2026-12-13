@@ -92,7 +92,7 @@ export const RESET_PASSWORD_MESSAGES: ServerMessageMap = {
 /**
  * Sentences the external-login callback puts into `/{tenant}/error?error=...` (AuthApiController
  * ExternalLoginCallback). The error page shows the translation; an unmapped text never reaches the
- * page body, only the collapsed technical details (AB#8544).
+ * page at all (AB#8544).
  */
 export const EXTERNAL_LOGIN_ERROR_MESSAGES: ServerMessageMap = {
   'External authentication failed': 'ERROR_PAGE.MSG_EXTERNAL_FAILED',
@@ -104,7 +104,7 @@ export const EXTERNAL_LOGIN_ERROR_MESSAGES: ServerMessageMap = {
 /**
  * OAuth 2.0 / OpenID Connect error codes (RFC 6749 §4.1.2.1, OIDC Core §3.1.2.6) the error page
  * explains in a sentence (AB#8544). Compared like the server sentences; an unknown code gets the
- * generic text and stays visible in the technical details.
+ * generic text; the raw code is never shown.
  */
 export const OAUTH_ERROR_MESSAGES: ServerMessageMap = {
   'invalid_client': 'ERROR_PAGE.MSG_OAUTH_INVALID_CLIENT',

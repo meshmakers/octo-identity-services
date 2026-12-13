@@ -2390,8 +2390,10 @@ Two rules this endpoint deliberately follows:
 
 The SPA (`features/error/error.component.ts`) calls the endpoint only when an `errorId` is present and
 falls back to the pre-existing `?error=`/`?errorDescription=` query parameters — which the external-login
-callback still produces — whenever it is absent or the call fails. Raw OAuth codes, the description and
-the request/activity ids live in a collapsed "Technical details" block rather than in the headline.
+callback still produces — whenever it is absent or the call fails. Raw OAuth codes, descriptions and
+server or exception texts never reach the page (it is unauthenticated); known codes and sentences map to a
+translated sentence, anything else to the generic one. Only the support id (activity id, else request id,
+else the opaque `errorId`) is shown, in a copyable field.
 
 ## Resource Indicators (RFC 8707)
 
