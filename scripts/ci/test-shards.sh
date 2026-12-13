@@ -61,11 +61,15 @@ case "${1:-}" in
 
     # The test build output holds absolute paths of the build job's sources folder (static web assets manifest, the
     # [CallerFilePath] of the golden files). The agents of the pool use different work folders (/azp/_work/<n>/s), so make the
-    # build job's path resolve to this checkout with a symlink. Refuse to touch a real directory: it belongs to another job.
+    # build job's path resolve to this checkout with a symlink. The folder can exist on this agent as a real directory: the
+    # leftover workspace of an earlier job (an agent runs one job at a time; this job's own sources are $PWD). It is removed
+    # only when it has the shape of an agent work folder (/azp/_work/<n>/s); anything else stops the shard.
     BUILD_ROOT="${CI_BUILD_SOURCES_DIR:-}"
     if [ -n "$BUILD_ROOT" ] && [ "$BUILD_ROOT" != "$PWD" ] && [ "${BUILD_ROOT#\$(}" = "$BUILD_ROOT" ]; then
       if [ -e "$BUILD_ROOT" ] && [ ! -L "$BUILD_ROOT" ]; then
-        fail "[shards] the build job's sources folder $BUILD_ROOT exists on this agent as a real directory; the test build output refers to it. Re-run the shard (it lands on another agent)."
+        [[ "$BUILD_ROOT" =~ ^/azp/_work/[0-9]+/s$ ]] || fail "[shards] the build job's sources folder $BUILD_ROOT exists on this agent as a real directory that is not an agent work folder; the test build output refers to it."
+        echo "Removing the leftover workspace $BUILD_ROOT of an earlier job on this agent"
+        rm -rf -- "$BUILD_ROOT" || fail "[shards] cannot remove the leftover workspace $BUILD_ROOT."
       fi
       mkdir -p "$(dirname "$BUILD_ROOT")" && ln -sfn "$PWD" "$BUILD_ROOT" || fail "[shards] cannot link $BUILD_ROOT to $PWD."
       echo "Build job sources folder $BUILD_ROOT -> $PWD"

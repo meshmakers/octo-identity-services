@@ -330,6 +330,12 @@ every shard is green or skipped and publishes what the single job published afte
 multi-arch image, artifacts) from the build job's restore results, so the image is checked against the restore that built the
 tests. A failing shard turns the run red and nothing is pushed.
 
+The test build output holds the absolute sources path of the build job (`/azp/_work/<n>/s`: static web assets manifest, the
+`[CallerFilePath]` of the golden files), and the agents of the pool number their work folders differently. A shard therefore
+links that path to its own checkout (`test-shards.sh run`). If the path exists on the agent as a real directory (the leftover
+workspace of an earlier job), the shard removes it first, but only when it has the shape `/azp/_work/<n>/s`; any other real
+directory stops the shard.
+
 **Shard plan** (`scripts/ci/test-shards.js`, called by `scripts/ci/test-shards.sh`). Nothing is listed by hand. The build job
 discovers the tests of `IdentityServices.IntegrationTests.dll` (`dotnet test --list-tests`) and distributes the test **classes**
 heaviest first to the lightest shard; the weight of a class is its number of tests plus 3 (one test host per class). The unit
