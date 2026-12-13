@@ -161,6 +161,15 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
   `auth-alert` (`--error`, `--warning`, `--success`, `--info`; messages carry `role="alert"`), `auth-loading`,
   `auth-state`, `auth-option-list` / `auth-option` (selection = accent border + `--theme-bg-selected`, keyboard focus =
   focus ring). No glows, scanlines or pulses; radius 2–6 px; mint only on the primary button, links, focus and selection.
+  AB#8543 adds `auth-tabs` / `auth-tab` (2FA method switch, `aria-pressed`), `auth-input--code` (one-time codes,
+  mono), `auth-field__error` and `a.auth-btn` (link as button).
+- Error texts (AB#8543, `core/utils/server-message.ts`): a code the server sends wins (today only HTTP 429 of the
+  sign-in rate limit → `COMMON.ERROR_TOO_MANY_ATTEMPTS`), then a known fixed sentence of `AuthApiController` maps to a
+  translated text that says what to do next (`TWO_FACTOR_MESSAGES`, `LDAP_MESSAGES`, `FORGOT_PASSWORD_MESSAGES`,
+  `RESET_PASSWORD_MESSAGES`), and any unmapped server text is shown unchanged; the page fallback appears only when the
+  server sent no text. Text matching is a stopgap until the API sends stable error codes (Known limitation of AB#8537).
+  An expired reset token adds "Request new link" to the inline alert; password-rule errors stay in ASP.NET Identity's
+  words under a translated heading.
 - External providers (`shared/components/external-provider-button`): Google ("G" mark, "Sign in with Google" /
   "Über Google anmelden") and Microsoft (four-square logo, "Sign in with Microsoft") in the light and dark variants of
   their brand guidelines; LDAP, parent tenants and every other provider are neutral secondary buttons with icon and the

@@ -1,72 +1,58 @@
-<div class="lcars-auth-container">
-  <app-lcars-panel>
-    <app-lcars-header
-      [subtitle]="'LDAP_LOGIN.SUBTITLE' | translate: { provider: providerName }"
-      [showUserMenu]="false">
-    </app-lcars-header>
+<!-- LDAP sign-in (AB#8543): the flat Deep Sea card of the login page; primitives in styles/_auth.scss. -->
+<app-auth-card [title]="'LDAP_LOGIN.SUBTITLE' | translate: { provider: providerName }">
+  <p class="auth-intro">{{ 'LDAP_LOGIN.DESCRIPTION' | translate }}</p>
 
-    <!-- Provider Info -->
-    <div class="lcars-provider-info">
-      <div class="lcars-provider-info__icon">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="32" height="32">
-          <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
-        </svg>
-      </div>
-      <div class="lcars-provider-info__name">{{ providerName }}</div>
-      <div class="lcars-provider-info__description">
-        {{ 'LDAP_LOGIN.DESCRIPTION' | translate }}
-      </div>
+  @if (errorMessage) {
+    <div class="auth-alert auth-alert--error" role="alert" id="ldap-error">{{ errorMessage }}</div>
+  }
+
+  <form (ngSubmit)="onSubmit()" #ldapForm="ngForm" novalidate>
+    <div class="auth-field">
+      <label for="username">{{ 'COMMON.USERNAME' | translate }}</label>
+      <input
+        class="auth-input"
+        type="text"
+        id="username"
+        name="username"
+        [(ngModel)]="username"
+        required
+        autocomplete="username"
+        autocapitalize="off"
+        spellcheck="false"
+        [disabled]="submitting"
+        [attr.aria-describedby]="errorMessage ? 'ldap-error' : null"
+        [placeholder]="'LDAP_LOGIN.USERNAME_PLACEHOLDER' | translate" />
     </div>
 
-    <!-- Error Message -->
-    <div *ngIf="errorMessage" class="lcars-error-message">
-      {{ errorMessage }}
+    <div class="auth-field">
+      <label for="password">{{ 'COMMON.PASSWORD' | translate }}</label>
+      <input
+        class="auth-input"
+        type="password"
+        id="password"
+        name="password"
+        [(ngModel)]="password"
+        required
+        autocomplete="current-password"
+        [disabled]="submitting"
+        [attr.aria-describedby]="errorMessage ? 'ldap-error' : null"
+        [placeholder]="'LOGIN.PASSWORD_PLACEHOLDER' | translate" />
     </div>
 
-    <!-- Login Form -->
-    <form (ngSubmit)="onSubmit()" #ldapForm="ngForm">
-      <div class="lcars-form-group">
-        <label for="username">{{ 'COMMON.USERNAME' | translate }}</label>
-        <input
-          type="text"
-          id="username"
-          name="username"
-          [(ngModel)]="username"
-          required
-          autocomplete="username"
-          [disabled]="submitting"
-          [placeholder]="'LDAP_LOGIN.USERNAME_PLACEHOLDER' | translate" />
-      </div>
-
-      <div class="lcars-form-group">
-        <label for="password">{{ 'COMMON.PASSWORD' | translate }}</label>
-        <input
-          type="password"
-          id="password"
-          name="password"
-          [(ngModel)]="password"
-          required
-          autocomplete="current-password"
-          [disabled]="submitting"
-          [placeholder]="'LOGIN.PASSWORD_PLACEHOLDER' | translate" />
-      </div>
-
-      <div class="lcars-actions lcars-actions--stacked">
-        <button
-          type="submit"
-          class="lcars-button-primary"
-          [disabled]="submitting || !username || !password">
-          <span *ngIf="!submitting">{{ 'COMMON.SIGN_IN' | translate }}</span>
-          <span *ngIf="submitting">{{ 'COMMON.SIGNING_IN' | translate }}</span>
-        </button>
-        <button
-          type="button"
-          class="lcars-button-secondary"
-          (click)="onCancel()"
-          [disabled]="submitting">
-          {{ 'COMMON.BACK_TO_LOGIN' | translate }}
-        </button>
-      </div>
-    </form>
-  </app-lcars-panel>
-</div>
+    <button
+      type="submit"
+      class="auth-btn auth-btn--primary"
+      [attr.aria-busy]="submitting"
+      [disabled]="submitting || !username || !password">
+      @if (submitting) {
+        <span class="auth-spinner" aria-hidden="true"></span>
+        {{ 'COMMON.SIGNING_IN' | translate }}
+      } @else {
+        {{ 'COMMON.SIGN_IN' | translate }}
+      }
+    </button>
+    <button type="button" class="auth-btn auth-btn--secondary" (click)="onCancel()" [disabled]="submitting">
+      {{ 'COMMON.BACK_TO_LOGIN' | translate }}
+    </button>
+  </form>
+</app-auth-card>

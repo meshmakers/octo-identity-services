@@ -377,3 +377,70 @@
     box-shadow: var(--theme-focus-ring);
   }
 }
+
+// --- Method switch (2FA: authenticator | email | recovery; AB#8543) ---
+// A row of toggle buttons (aria-pressed): the active one = accent border and the selected
+// background, keyboard focus = the focus ring - the same pair as .auth-option.
+
+.auth-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 var(--theme-space-4);
+}
+
+.auth-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 var(--theme-space-2);
+  border: 1px solid var(--theme-border-default);
+  border-radius: var(--theme-radius-sm);
+  background: transparent;
+  color: var(--theme-text-secondary);
+  font: 500 13px/18px var(--theme-font-ui);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+
+  &:hover {
+    background: var(--theme-bg-hover);
+    color: var(--theme-text-primary);
+  }
+
+  &--active {
+    border-color: var(--theme-accent);
+    background: var(--theme-bg-selected);
+    color: var(--theme-text-accent);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--theme-focus-ring);
+  }
+}
+
+// One-time codes read better in the mono face with wider tracking.
+.auth-field .auth-input--code {
+  font-family: var(--theme-font-mono);
+  letter-spacing: 0.12em;
+}
+
+// Error list under an alert (server-side password rules, AB#8543).
+.auth-alert ul {
+  margin: var(--theme-space-1) 0 0;
+  padding-left: var(--theme-space-4);
+}
+
+// Field-level message under an input (e.g. "Passwords do not match").
+.auth-field__error {
+  font-size: 12px;
+  color: var(--theme-status-error);
+}
+
+// A link styled as a button (state pages: "Back to sign-in", "Request new link").
+a.auth-btn {
+  text-decoration: none;
+}
+
+.auth-alert a {
+  color: var(--theme-text-accent);
+}

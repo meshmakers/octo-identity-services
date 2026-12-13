@@ -16,6 +16,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 - New (AB#8541): the sign-in pages load Montserrat, Roboto and Roboto Mono from the identity service
   (`@meshmakers/octo-theme/fonts`, OFL licences under `/licenses`) instead of Google Fonts, so no request with the
   user's IP address goes to Google before sign-in.
+- New (AB#8543): two-factor login, LDAP login, forgot password and reset password use the same Deep Sea sign-in card.
+  Failures show inline, screen-reader-announced messages: known API sentences become translated texts that say what
+  to do next (retry, use a recovery code, request a new link), the rate limit (429) has its own text, and any other
+  server text is shown unchanged (`core/utils/server-message.ts`). Sign-in logic is unchanged.
 - Fix (AB#10983): browsers no longer fill a saved e-mail address into the user code field of the device code page.
 
 - New (security, AB#10818): a provisioning service client (`ClientProvisioning`) may give a client it provisioned itself
