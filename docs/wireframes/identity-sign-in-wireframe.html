@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OctoMesh Identity sign-in wireframe (AB#8537 / AB#8542)</title>
+<!--
+  Wireframe for AB#8542 (Feature AB#8537): login card and tenant discovery on the Deep Sea theme.
+  Static HTML, no build, no external requests (fonts fall back to system fonts; the real pages
+  self-host Montserrat/Roboto, AB#8541). Token values are those of @meshmakers/octo-theme
+  (octo-ui runtime-browser/styles/_theme.scss): each frame carries .t-dark or .t-light, so both
+  modes are shown side by side. Format follows octo-frontend-refinery-studio/docs/wireframes/secrets-ui-wireframe.html.
+-->
+<style>
+.t-dark {
+  color-scheme: dark;
+  --theme-bg-app: #07172b; --theme-bg-surface: #0c1e35; --theme-bg-elevated: #122540; --theme-bg-input: #0a1a2f;
+  --theme-text-primary: #e6edf5; --theme-text-secondary: #9aa8bb; --theme-text-muted: #77869c;
+  --theme-text-on-accent: #07172b; --theme-text-accent: #64ceb9;
+  --theme-border-subtle: rgba(200, 214, 229, 0.08); --theme-border-default: rgba(200, 214, 229, 0.14); --theme-border-strong: rgba(200, 214, 229, 0.26);
+  --theme-accent: #64ceb9; --theme-accent-hover: #7fd8c6; --theme-accent-subtle: rgba(100, 206, 185, 0.12);
+  --theme-status-error: #f0708f; --theme-status-error-subtle: rgba(240, 112, 143, 0.14);
+  --theme-status-info: #3fb9e6; --theme-status-info-subtle: rgba(63, 185, 230, 0.14);
+  --theme-focus-ring: 0 0 0 2px #07172b, 0 0 0 4px #64ceb9;
+  --theme-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
+  /* provider brand variants (dark) */
+  --idp-google-bg: #131314; --idp-google-border: #8e918f; --idp-google-text: #e3e3e3;
+  --idp-ms-bg: #2f2f2f; --idp-ms-border: #2f2f2f; --idp-ms-text: #ffffff;
+  --frame-bg: #040d1a; --note-bg: #0a1a2e;
+}
+.t-light {
+  color-scheme: light;
+  --theme-bg-app: #f4f6f9; --theme-bg-surface: #ffffff; --theme-bg-elevated: #ffffff; --theme-bg-input: #ffffff;
+  --theme-text-primary: #0f1c2e; --theme-text-secondary: #4b5a6e; --theme-text-muted: #657189;
+  --theme-text-on-accent: #ffffff; --theme-text-accent: #2c7d6d;
+  --theme-border-subtle: rgba(7, 23, 43, 0.08); --theme-border-default: rgba(7, 23, 43, 0.12); --theme-border-strong: rgba(7, 23, 43, 0.22);
+  --theme-accent: #2c7d6d; --theme-accent-hover: #24685a; --theme-accent-subtle: rgba(44, 125, 109, 0.1);
+  --theme-status-error: #c0385f; --theme-status-error-subtle: rgba(192, 56, 95, 0.1);
+  --theme-status-info: #0277a6; --theme-status-info-subtle: rgba(2, 119, 166, 0.1);
+  --theme-focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #2c7d6d;
+  --theme-shadow-panel: 0 1px 2px rgba(7, 23, 43, 0.08);
+  --idp-google-bg: #ffffff; --idp-google-border: #747775; --idp-google-text: #1f1f1f;
+  --idp-ms-bg: #ffffff; --idp-ms-border: #8c8c8c; --idp-ms-text: #5e5e5e;
+  --frame-bg: #e3e8ef; --note-bg: #ffffff;
+}
+:root {
+  --font-display: 'Montserrat', 'Segoe UI', system-ui, sans-serif;
+  --font-ui: 'Roboto', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Roboto Mono', ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; font: 14px/20px var(--font-ui); background: #e3e8ef; color: #0f1c2e; }
+h1.page { font: 600 18px/24px var(--font-display); margin: 0 0 4px; }
+p.lead { margin: 0 0 16px; color: #4b5a6e; max-width: 960px; }
+section.screen { margin: 0 0 32px; }
+section.screen > h2 { font: 600 15px/20px var(--font-display); margin: 0 0 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.frame { background: var(--theme-bg-app); border-radius: 6px; padding: 32px 16px; display: flex; justify-content: center; width: 460px; }
+.frame.narrow { width: 360px; padding: 24px 0; }
+.frame-label { font: 500 11px/16px var(--font-mono); color: #4b5a6e; margin: 0 0 4px; }
+.note { background: #ffffff; border: 1px solid rgba(7, 23, 43, 0.12); border-radius: 6px; padding: 12px 14px; max-width: 360px; font-size: 13px; }
+.note ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* --- the sign-in card --- */
+.card { width: 100%; max-width: 400px; background: var(--theme-bg-surface); color: var(--theme-text-primary);
+  border: 1px solid var(--theme-border-default); border-radius: 6px; box-shadow: var(--theme-shadow-panel); font-family: var(--font-ui); }
+.frame.narrow .card { max-width: 344px; }
+.card-body { padding: 24px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.brand .mark { width: 32px; height: 32px; border-radius: 4px; display: grid; place-items: center; background: var(--theme-accent-subtle); color: var(--theme-text-accent); font: 700 14px var(--font-display); }
+.brand .name { font: 600 14px var(--font-display); }
+.title { font: 600 20px/28px var(--font-display); margin: 0 0 4px; }
+.subtitle { color: var(--theme-text-secondary); margin: 0 0 20px; }
+.tenant-chip { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--theme-text-secondary); background: var(--theme-bg-elevated); border: 1px solid var(--theme-border-default); border-radius: 4px; padding: 2px 8px; margin-bottom: 16px; }
+.tenant-chip b { color: var(--theme-text-primary); font-weight: 500; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.field label { font-size: 12px; font-weight: 500; color: var(--theme-text-secondary); }
+.input { height: 36px; padding: 0 12px; border-radius: 4px; border: 1px solid var(--theme-border-strong); background: var(--theme-bg-input); color: var(--theme-text-primary); font: inherit; }
+.input.invalid { border-color: var(--theme-status-error); }
+.input.focus { border-color: var(--theme-accent); box-shadow: var(--theme-focus-ring); }
+.row-between { display: flex; justify-content: space-between; align-items: center; margin: 2px 0 16px; font-size: 13px; }
+.check { display: inline-flex; gap: 6px; align-items: center; color: var(--theme-text-secondary); }
+.check span.box { width: 16px; height: 16px; border-radius: 2px; border: 1px solid var(--theme-border-strong); }
+a { color: var(--theme-text-accent); text-decoration: none; }
+.btn { height: 36px; width: 100%; border-radius: 4px; font: 500 14px var(--font-ui); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+.btn-primary { background: var(--theme-accent); border: 1px solid var(--theme-accent); color: var(--theme-text-on-accent); }
+.btn-secondary { background: transparent; border: 1px solid var(--theme-border-strong); color: var(--theme-text-primary); }
+.divider { display: flex; align-items: center; gap: 10px; color: var(--theme-text-muted); font-size: 12px; margin: 18px 0; }
+.divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--theme-border-default); }
+.providers { display: flex; flex-direction: column; gap: 8px; }
+.btn-google { background: var(--idp-google-bg); border: 1px solid var(--idp-google-border); color: var(--idp-google-text); font-family: 'Roboto', var(--font-ui); }
+.btn-ms { background: var(--idp-ms-bg); border: 1px solid var(--idp-ms-border); color: var(--idp-ms-text); font-family: 'Segoe UI', var(--font-ui); font-weight: 600; }
+.alert { display: flex; gap: 8px; padding: 10px 12px; border-radius: 4px; margin-bottom: 16px; font-size: 13px; border: 1px solid; }
+.alert-error { background: var(--theme-status-error-subtle); border-color: var(--theme-status-error); color: var(--theme-text-primary); }
+.alert-error b { color: var(--theme-status-error); }
+.alert-info { background: var(--theme-status-info-subtle); border-color: var(--theme-status-info); color: var(--theme-text-primary); }
+.field-error { font-size: 12px; color: var(--theme-status-error); }
+.card-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 24px 12px; border-top: 1px solid var(--theme-border-subtle); font: 11px var(--font-mono); color: var(--theme-text-muted); }
+.foot-actions { display: flex; gap: 6px; align-items: center; }
+.icon-btn { width: 28px; height: 28px; border-radius: 4px; border: 1px solid var(--theme-border-default); background: transparent; color: var(--theme-text-secondary); display: grid; place-items: center; font-size: 13px; }
+.lang { font: 500 11px var(--font-ui); color: var(--theme-text-secondary); border: 1px solid var(--theme-border-default); border-radius: 4px; padding: 5px 6px; }
+.tenant-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.tenant { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid var(--theme-border-default); border-radius: 4px; background: var(--theme-bg-elevated); }
+.tenant small { color: var(--theme-text-muted); font-family: var(--font-mono); font-size: 11px; }
+.tenant.selected { border-color: var(--theme-accent); box-shadow: var(--theme-focus-ring); }
+.links { text-align: center; margin-top: 16px; font-size: 13px; color: var(--theme-text-secondary); }
+</style>
+</head>
+<body>
+
+<h1 class="page">Identity sign-in on Deep Sea - wireframe for AB#8542</h1>
+<p class="lead">One flat card with the Octo mark (ui-concept-ai-os.md §6): no glows, scanlines or pulses, radius 4-6 px,
+mint only as accent (primary button, links, focus), Montserrat 600 titles, Roboto body, sentence case. Each screen is
+shown in dark (default) and light. The card footer holds the version, the language switch and the theme toggle.
+Every colour is a <code>--theme-*</code> token, except the provider brand colours (one file in the app).</p>
+
+<!-- ============ 1. Login: local + external providers ============ -->
+<section class="screen">
+  <h2>1. Login - local account and external identity providers</h2>
+  <div class="row">
+    <div>
+      <p class="frame-label">dark (default)</p>
+      <div class="frame t-dark"><div class="card" role="main">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="tenant-chip">Tenant <b>meshtest</b></div>
+          <div class="field"><label for="u1">Email or username</label><input id="u1" class="input focus" value="anna@example.com"></div>
+          <div class="field"><label for="p1">Password</label><input id="p1" class="input" type="password" value="password"></div>
+          <div class="row-between"><span class="check"><span class="box"></span>Remember me</span><a href="#">Forgot password?</a></div>
+          <button class="btn btn-primary">Sign in</button>
+          <div class="divider">or continue with</div>
+          <div class="providers">
+            <button class="btn btn-google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Sign in with Google</button>
+            <button class="btn btn-ms"><svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>Sign in with Microsoft</button>
+            <button class="btn btn-secondary"><span aria-hidden="true">&#9919;</span>Sign in with Company LDAP</button>
+          </div>
+          <p class="links">No account? <a href="#">Register</a></p>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to light mode">&#9788;</button></span></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="frame-label">light (OS preference or toggle)</p>
+      <div class="frame t-light"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="tenant-chip">Tenant <b>meshtest</b></div>
+          <div class="field"><label>Email or username</label><input class="input" value="anna@example.com"></div>
+          <div class="field"><label>Password</label><input class="input" type="password" value="password"></div>
+          <div class="row-between"><span class="check"><span class="box"></span>Remember me</span><a href="#">Forgot password?</a></div>
+          <button class="btn btn-primary">Sign in</button>
+          <div class="divider">or continue with</div>
+          <div class="providers">
+            <button class="btn btn-google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Sign in with Google</button>
+            <button class="btn btn-ms"><svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>Sign in with Microsoft</button>
+            <button class="btn btn-secondary"><span aria-hidden="true">&#9919;</span>Sign in with Company LDAP</button>
+          </div>
+          <p class="links">No account? <a href="#">Register</a></p>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to dark mode">&#9790;</button></span></div>
+      </div></div>
+    </div>
+    <div class="note">
+      <b>Notes</b>
+      <ul>
+        <li>Tab order: email &rarr; password &rarr; remember me &rarr; forgot password &rarr; sign in &rarr; providers &rarr; register &rarr; language &rarr; theme toggle. Enter submits.</li>
+        <li>Google: official "G" mark, neutral light (#fff / #747775 border / #1f1f1f text) and dark (#131314 / #8e918f / #e3e3e3) variants, label "Sign in with Google" (Google Sign-In branding guidelines).</li>
+        <li>Microsoft: four-square logo, light (#fff / #8c8c8c / #5e5e5e) and dark (#2f2f2f / #fff) variants, label "Sign in with Microsoft" (Microsoft identity platform branding).</li>
+        <li>Other providers (LDAP, generic OIDC, Facebook, Apple): neutral secondary button with icon and "Sign in with &lt;display name&gt;".</li>
+        <li>Brand colours live in <code>ClientApp/src/styles/_provider-brands.scss</code> only.</li>
+        <li>Hidden when the tenant has no local login / no external providers, exactly as today.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2. Login via parent ============ -->
+<section class="screen">
+  <h2>2. Cross-tenant "login via parent"</h2>
+  <div class="row">
+    <div>
+      <p class="frame-label">dark</p>
+      <div class="frame t-dark"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="tenant-chip">Tenant <b>child-a</b></div>
+          <div class="alert alert-info" role="note">Your account belongs to the parent tenant <b>&nbsp;meshtest</b>. Sign in there to continue.</div>
+          <button class="btn btn-primary">Sign in via meshtest</button>
+          <div class="divider">or</div>
+          <button class="btn btn-secondary">Use an account of child-a</button>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to light mode">&#9788;</button></span></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="frame-label">light</p>
+      <div class="frame t-light"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="tenant-chip">Tenant <b>child-a</b></div>
+          <div class="alert alert-info" role="note">Your account belongs to the parent tenant <b>&nbsp;meshtest</b>. Sign in there to continue.</div>
+          <button class="btn btn-primary">Sign in via meshtest</button>
+          <div class="divider">or</div>
+          <button class="btn btn-secondary">Use an account of child-a</button>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to dark mode">&#9790;</button></span></div>
+      </div></div>
+    </div>
+    <div class="note">
+      <b>Notes</b>
+      <ul>
+        <li>Presentation only: the existing cross-tenant logic (<code>login.component.cross-tenant.spec.ts</code>) decides when this shows and where the button goes; the device-flow return URL is kept.</li>
+        <li>Wording is a proposal; the final strings come from the existing i18n keys, rewritten in sentence case (en and de).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3. Inline error ============ -->
+<section class="screen">
+  <h2>3. Inline error state (wrong password, locked account, unknown tenant)</h2>
+  <div class="row">
+    <div>
+      <p class="frame-label">dark</p>
+      <div class="frame t-dark"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="alert alert-error" role="alert"><span><b>Email or password is wrong.</b> Check your entries and try again, or reset your password.</span></div>
+          <div class="field"><label>Email or username</label><input class="input invalid" value="anna@example.com" aria-invalid="true"></div>
+          <div class="field"><label>Password</label><input class="input invalid" type="password" value="password" aria-invalid="true"><span class="field-error">Enter your password.</span></div>
+          <button class="btn btn-primary">Sign in</button>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to light mode">&#9788;</button></span></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="frame-label">light</p>
+      <div class="frame t-light"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="alert alert-error" role="alert"><span><b>Your account is locked.</b> Try again in 15 minutes or contact your administrator.</span></div>
+          <div class="field"><label>Email or username</label><input class="input" value="anna@example.com"></div>
+          <div class="field"><label>Password</label><input class="input" type="password" value=""></div>
+          <button class="btn btn-primary">Sign in</button>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to dark mode">&#9790;</button></span></div>
+      </div></div>
+    </div>
+    <div class="note">
+      <b>Notes</b>
+      <ul>
+        <li>The message sits above the form inside the card, <code>role="alert"</code>, error token colours, and always says what to do next.</li>
+        <li>Field-level hints below the field with <code>aria-invalid</code> and <code>aria-describedby</code>.</li>
+        <li>The error texts come from the server responses as today; only their presentation and wording (sentence case) change.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4. Tenant discovery ============ -->
+<section class="screen">
+  <h2>4. Tenant discovery</h2>
+  <div class="row">
+    <div>
+      <p class="frame-label">dark</p>
+      <div class="frame t-dark"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Choose your organisation</h1>
+          <p class="subtitle">Enter your email or pick a tenant to sign in.</p>
+          <div class="field"><label>Email</label><input class="input" placeholder="name@company.com"></div>
+          <button class="btn btn-primary">Continue</button>
+          <div class="divider">or pick a tenant</div>
+          <div class="tenant-list" role="listbox" aria-label="Tenants">
+            <div class="tenant selected" role="option" aria-selected="true"><span>Meshtest</span><small>meshtest</small></div>
+            <div class="tenant" role="option"><span>Child A</span><small>child-a</small></div>
+          </div>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to light mode">&#9788;</button></span></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="frame-label">light</p>
+      <div class="frame t-light"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Choose your organisation</h1>
+          <p class="subtitle">Enter your email or pick a tenant to sign in.</p>
+          <div class="field"><label>Email</label><input class="input" placeholder="name@company.com"></div>
+          <button class="btn btn-primary">Continue</button>
+          <div class="divider">or pick a tenant</div>
+          <div class="tenant-list" role="listbox" aria-label="Tenants">
+            <div class="tenant" role="option"><span>Meshtest</span><small>meshtest</small></div>
+            <div class="tenant" role="option"><span>Child A</span><small>child-a</small></div>
+          </div>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to dark mode">&#9790;</button></span></div>
+      </div></div>
+    </div>
+    <div class="note">
+      <b>Notes</b>
+      <ul>
+        <li>Shows what the current page offers (email lookup and/or tenant list of the app host's subtree, AB#5311); no new behaviour.</li>
+        <li>The list is keyboard-navigable; the selected tenant uses the focus ring, not a glow.</li>
+        <li>Unknown tenant: inline error of screen 3 ("We could not find this organisation. Check the address or ask your administrator.").</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5. 360 px ============ -->
+<section class="screen">
+  <h2>5. Narrow screen (360 px)</h2>
+  <div class="row">
+    <div>
+      <p class="frame-label">dark, 360 px</p>
+      <div class="frame narrow t-dark"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="field"><label>Email or username</label><input class="input"></div>
+          <div class="field"><label>Password</label><input class="input" type="password"></div>
+          <button class="btn btn-primary">Sign in</button>
+          <div class="divider">or continue with</div>
+          <div class="providers">
+            <button class="btn btn-google">Sign in with Google</button>
+            <button class="btn btn-ms">Sign in with Microsoft</button>
+          </div>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to light mode">&#9788;</button></span></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="frame-label">light, 360 px</p>
+      <div class="frame narrow t-light"><div class="card">
+        <div class="card-body">
+          <div class="brand"><div class="mark" aria-hidden="true">O</div><span class="name">OctoMesh</span></div>
+          <h1 class="title">Sign in</h1>
+          <p class="subtitle">to continue to Refinery Studio</p>
+          <div class="field"><label>Email or username</label><input class="input"></div>
+          <div class="field"><label>Password</label><input class="input" type="password"></div>
+          <button class="btn btn-primary">Sign in</button>
+          <div class="divider">or continue with</div>
+          <div class="providers">
+            <button class="btn btn-google">Sign in with Google</button>
+            <button class="btn btn-ms">Sign in with Microsoft</button>
+          </div>
+        </div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-actions"><span class="lang">EN</span><button class="icon-btn" aria-label="Switch to dark mode">&#9790;</button></span></div>
+      </div></div>
+    </div>
+    <div class="note">
+      <b>Notes</b>
+      <ul>
+        <li>Card fills the width minus 8 px margins; no horizontal scrolling; buttons stay full width.</li>
+        <li>The provider marks are omitted here only to keep the wireframe short; the real buttons keep them.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
