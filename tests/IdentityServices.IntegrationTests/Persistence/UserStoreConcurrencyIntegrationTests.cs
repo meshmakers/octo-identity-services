@@ -360,7 +360,14 @@ public class UserStoreConcurrencyIntegrationTests : IClassFixture<IdentityServic
         await Task.WhenAll(tasks);
     }
 
-    private async Task<ITenantRepository> CreateTenantRepositoryAsync()
+    /// <summary>
+    ///     One tenant per class (its setup imports the whole seed): every test works on users of its own
+    ///     (<see cref="CreateUserAsync" /> names them uniquely), so the tests do not share any state.
+    /// </summary>
+    private Task<ITenantRepository> CreateTenantRepositoryAsync()
+        => _fixture.GetOrCreateSharedAsync("tenant", CreateTenantRepositoryCoreAsync);
+
+    private async Task<ITenantRepository> CreateTenantRepositoryCoreAsync()
     {
         var systemContext = _fixture.GetSystemContext();
         var tenantId = $"lockout-{Guid.NewGuid():N}"[..20];

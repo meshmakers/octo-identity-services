@@ -90,6 +90,17 @@ public abstract class ServiceCollectionFixture : ITestOutputHelperAccessor, IAsy
 
     public ITestOutputHelper? OutputHelper { get; set; }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<object>>> _shared = new();
+
+    /// <summary>
+    ///     Builds a value once per fixture (that is once per test class) and hands the same value to every later
+    ///     call with the same <paramref name="key" />. For the expensive arrangement a class's tests only read (tenant
+    ///     hierarchies, seeded tenants: every tenant setup imports the whole seed, seconds on a CI agent); a test that
+    ///     writes into it uses its own users or compares before and after, so the tests stay independent of their order.
+    /// </summary>
+    public async Task<T> GetOrCreateSharedAsync<T>(string key, Func<Task<T>> factory) where T : notnull
+        => (T)await _shared.GetOrAdd(key, _ => new Lazy<Task<object>>(async () => await factory())).Value;
+
     public void EnsureInitialized()
     {
         if (!_isInitialized)

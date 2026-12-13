@@ -352,15 +352,15 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
     [Fact]
     public async Task ShadowNameThatAlsoReadsAsAnotherTenantsClient_IsRefused()
     {
-        // Adds a tenant to the hierarchy, so it gets a hierarchy of its own.
-        var h = await ArrangeFreshAsync();
+        // Adds a tenant to the hierarchy, so it gets a hierarchy of its own: only the two tenants the case needs.
+        var (g, a) = await ArrangeParentAndChildAsync();
         // Tenant "<A>_b" exists, so xt_<A>_b_svc names client "b_svc" of A as well as client "svc" of "<A>_b".
-        await CreateTenantAsync(h.G, $"{h.A}_b");
-        var client = await CreateServiceAccountAsync(h.A, clientId: "b_svc");
-        await ProvisionShadowAsync(h.G, h.A, client, "TargetReader");
-        _permitted.Add((h.A, h.G));
+        await CreateTenantAsync(g, $"{a}_b");
+        var client = await CreateServiceAccountAsync(a, clientId: "b_svc");
+        await ProvisionShadowAsync(g, a, client, "TargetReader");
+        _permitted.Add((a, g));
 
-        var decision = await CreateGate().EvaluateAsync(h.A, client, h.G);
+        var decision = await CreateGate().EvaluateAsync(a, client, g);
 
         decision.Refusal.Should().Be(ServiceAccountExchangeRefusal.AmbiguousSubject);
     }
@@ -370,20 +370,20 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
     {
         // Tenant ids may start with '_'. Tenants "_u" and "_u_b" both exist, so xt__u_b_svc names client "b_svc" of
         // "_u" as well as client "svc" of "_u_b": every split point counts, also the ones after a leading '_'.
-        var h = await ArrangeFreshAsync();
-        var underscored = await CreateTenantAsync(h.G, "_" + NewId("u"));
-        var underscoredB = await CreateTenantAsync(h.G, $"{underscored}_b");
+        var (g, _) = await ArrangeParentAndChildAsync();
+        var underscored = await CreateTenantAsync(g, "_" + NewId("u"));
+        var underscoredB = await CreateTenantAsync(g, $"{underscored}_b");
         var gate = CreateGate();
 
         var longClient = await CreateServiceAccountAsync(underscored, clientId: "b_svc");
-        await ProvisionShadowAsync(h.G, underscored, longClient, "TargetReader");
-        _permitted.Add((underscored, h.G));
+        await ProvisionShadowAsync(g, underscored, longClient, "TargetReader");
+        _permitted.Add((underscored, g));
 
         var shortClient = await CreateServiceAccountAsync(underscoredB, clientId: "svc");
         await ProvisionShadowAsync(underscored, underscoredB, shortClient, "TargetReader");
         _permitted.Add((underscoredB, underscored));
 
-        (await gate.EvaluateAsync(underscored, longClient, h.G)).Refusal.Should()
+        (await gate.EvaluateAsync(underscored, longClient, g)).Refusal.Should()
             .Be(ServiceAccountExchangeRefusal.AmbiguousSubject);
         (await gate.EvaluateAsync(underscoredB, shortClient, underscored)).Refusal.Should()
             .Be(ServiceAccountExchangeRefusal.AmbiguousSubject);
@@ -431,18 +431,42 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
         }
     }
 
-    private async Task<Hierarchy> ArrangeFreshAsync()
+    /// <summary>
+    ///     A parent with one child under the system tenant, for the tests that change the tenant structure and need
+    ///     no more than that (each tenant setup imports the whole seed, so the full hierarchy costs about 20 s).
+    /// </summary>
+    private async Task<(string Parent, string Child)> ArrangeParentAndChildAsync()
+    {
+        var systemContext = await EnsureSystemTenantSetupAsync();
+        var parent = await CreateTenantAsync(systemContext.TenantId, NewId("g"));
+        return (parent, await CreateTenantAsync(parent, NewId("a")));
+    }
+
+    /// <summary>Initializes the fixture and sets the system tenant up, once per fixture.</summary>
+    private async Task<ISystemContext> EnsureSystemTenantSetupAsync()
     {
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(systemContext.TenantId);
+        await _fixture.GetOrCreateSharedAsync("system-setup", async () =>
+        {
+            await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(systemContext.TenantId);
+            return true;
+        });
+        return systemContext;
+    }
 
-        var g = await CreateTenantAsync(systemContext.TenantId, NewId("g"));
-        var a = await CreateTenantAsync(g, NewId("a"));
-        var b = await CreateTenantAsync(g, NewId("b"));
-        var c = await CreateTenantAsync(a, NewId("c"));
-        var x = await CreateTenantAsync(systemContext.TenantId, NewId("x"));
-        var y = await CreateTenantAsync(x, NewId("y"));
+    private async Task<Hierarchy> ArrangeFreshAsync()
+    {
+        var systemContext = await EnsureSystemTenantSetupAsync();
+
+        // The tenants are created first and their setups (each imports the whole seed) run side by side afterwards.
+        var g = await CreateTenantAsync(systemContext.TenantId, NewId("g"), setup: false);
+        var a = await CreateTenantAsync(g, NewId("a"), setup: false);
+        var b = await CreateTenantAsync(g, NewId("b"), setup: false);
+        var c = await CreateTenantAsync(a, NewId("c"), setup: false);
+        var x = await CreateTenantAsync(systemContext.TenantId, NewId("x"), setup: false);
+        var y = await CreateTenantAsync(x, NewId("y"), setup: false);
+        await Task.WhenAll(new[] { g, a, b, c, x, y }.Select(SetupTenantAsync));
         return new Hierarchy(systemContext.TenantId, g, a, b, c, x, y);
     }
 
@@ -463,7 +487,10 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
 
     private static string NewId(string prefix) => $"sa{prefix}-{Guid.NewGuid():N}"[..16];
 
-    private async Task<string> CreateTenantAsync(string parentTenantId, string tenantId)
+    private Task SetupTenantAsync(string tenantId)
+        => _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(tenantId);
+
+    private async Task<string> CreateTenantAsync(string parentTenantId, string tenantId, bool setup = true)
     {
         var systemContext = _fixture.GetSystemContext();
         ITenantContext parent = parentTenantId == systemContext.TenantId
@@ -484,7 +511,11 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
             }
         }
 
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(tenantId);
+        if (setup)
+        {
+            await SetupTenantAsync(tenantId);
+        }
+
         return tenantId;
     }
 
