@@ -121,7 +121,7 @@ variables:
   - name: isTest
     value: ${{ startsWith(variables['Build.SourceBranch'], 'refs/heads/test') }}
   # A shard that runs longer than this many minutes writes a pipeline warning (AB#10904): the CI target is 20 minutes per
-  # run, so growing test time shows before it breaks the target. Pipeline variable, change it without a commit.
+  # run, so growing test time shows before it breaks the target. Pipeline variable, set in this file (one line).
   - name: IntegrationTestShardWarnMinutes
     value: 12
 

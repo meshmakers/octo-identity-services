@@ -344,7 +344,7 @@ weight in `tests/IdentityServices.IntegrationTests/test-shards.json` (`classWeig
 selects and compares them with the tests the plan gave it (`test-shards.js check`); a test that would run twice or not at all
 fails that shard before it runs anything. A class is never split, so a class fixture is never started in two shards.
 
-**Shard time warning.** A shard that runs longer than the pipeline variable `IntegrationTestShardWarnMinutes` (12) writes a
+**Shard time warning.** A shard that runs longer than the pipeline variable `IntegrationTestShardWarnMinutes` (12, set in `azure-pipelines.yml`) writes a
 pipeline warning (`##vso[task.logissue type=warning]`) so that growing test time shows before it breaks the 20-minute target.
 Fix it by rebalancing (`test-shards.json`) or by adding a shard (`testShards`).
 
