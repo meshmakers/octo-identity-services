@@ -51,7 +51,7 @@ public class CredentialsNotInUrlTests : IntegrationTestBase, IAsyncDisposable
     }
 
     /// <summary>
-    ///     AB#10903: each test builds its own host (<see cref="_traceHost" />); dispose it with the test, otherwise every test's
+    ///     Each test builds its own host (<see cref="_traceHost" />); dispose it with the test, otherwise every test's
     ///     host stays alive until the class ends.
     /// </summary>
     public async ValueTask DisposeAsync()

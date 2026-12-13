@@ -216,25 +216,25 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // process by SharedMongoDbContainerDisposer. This factory's databases (system database and every
         // tenant database its registry names) are dropped once the host and its derived hosts are disposed,
         // so the shared server does not accumulate the databases of every finished test class.
-        // AB#10903: first the derived hosts a test left undisposed (the base class no longer knows them, see
+        // First the derived hosts a test left undisposed (the base class no longer knows them, see
         // WithWebHostBuilder), then this factory's own host.
         await DisposeDerivedFactoriesAsync();
         await base.DisposeAsync();
 
-        // AB#10903: base.DisposeAsync can return before the host's container is disposed. Program's app.Run() disposes the
+        // Base.DisposeAsync can return before the host's container is disposed. Program's app.Run() disposes the
         // host on the entry-point thread as soon as the host stops, at the same time as the factory; whichever comes
         // second returns at once (the container disposes only once). Wait for the container of every host of this
         // factory before its databases are dropped and before the leak guard looks.
         await TestHostTracker.WaitForReleaseAsync(this);
         _ = FixtureDatabaseCleanup.ScheduleDropOfFixtureDatabases(_systemDatabaseName);
 
-        // AB#10903 leak guard: every host this factory built (its own and every WithWebHostBuilder derivative) must be
+        // Leak guard: every host this factory built (its own and every WithWebHostBuilder derivative) must be
         // disposed by now; one that is not keeps its whole service graph for the rest of the test process.
         TestHostTracker.AssertOwnerReleased(this);
     }
 
     /// <summary>
-    ///     AB#10903: registers every host of this factory with <see cref="TestHostTracker" />. Derived factories
+    ///     Registers every host of this factory with <see cref="TestHostTracker" />. Derived factories
     ///     (<c>WithWebHostBuilder</c>) build their hosts through this method of the factory they came from, so their hosts
     ///     belong to this factory too. The registration ends when the host's service provider disposes its
     ///     <see cref="TestHostLifetimeMarker" />.
@@ -250,7 +250,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     }
 
     /// <summary>
-    ///     AB#10903: the derived hosts of this factory that are not disposed yet. Unlike the base class, which keeps every
+    ///     The derived hosts of this factory that are not disposed yet. Unlike the base class, which keeps every
     ///     derived factory in a private list until this factory ends (also the ones a test already disposed, so each kept
     ///     its whole service graph and test server for the rest of the test class), a derived factory leaves this set when
     ///     it is disposed and is collectable from then on.
@@ -258,7 +258,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     private readonly HashSet<DerivedWebApplicationFactory> _derivedFactories = [];
 
     /// <summary>
-    ///     AB#10903: creates a host with additional configuration, like <see cref="WebApplicationFactory{TEntryPoint}.WithWebHostBuilder" />,
+    ///     Creates a host with additional configuration, like <see cref="WebApplicationFactory{TEntryPoint}.WithWebHostBuilder" />,
     ///     but as a factory instance of its own that this factory does not keep after it was disposed. Hides the base method
     ///     for every caller that holds a <see cref="CustomWebApplicationFactory" />; dispose the result in the test (or the
     ///     test class's <c>DisposeAsync</c>), otherwise it lives until this factory ends. A derivative of the result
@@ -311,7 +311,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     }
 
     /// <summary>
-    ///     AB#10903: a derived host of a <see cref="CustomWebApplicationFactory" /> (see
+    ///     A derived host of a <see cref="CustomWebApplicationFactory" /> (see
     ///     <see cref="CustomWebApplicationFactory.WithWebHostBuilder" />). It builds its host with the configuration, host
     ///     creation and client setup of its parent plus its own configuration, as the base class's delegated factory does,
     ///     and leaves its parent's set when it is disposed.
@@ -348,7 +348,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         {
             await base.DisposeAsync();
 
-            // AB#10903: the host's container may still be disposing on the entry-point thread (see the parent's
+            // The host's container may still be disposing on the entry-point thread (see the parent's
             // DisposeAsync); a disposed derivative is disposed completely when this returns.
             if (_registration is { } registration)
             {
@@ -368,13 +368,13 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     /// </summary>
     public AdjustableTimeProvider SecurityStampClock { get; } = new();
 
-    /// <summary>AB#10903: NLog provider option that registers the host's service provider in NLog's static LogFactory.</summary>
+    /// <summary>NLog provider option that registers the host's service provider in NLog's static LogFactory.</summary>
     internal const string NLogRegisterServiceProviderKey = "Logging:NLog:RegisterServiceProvider";
 
     private static readonly IServiceProvider NoServices = new ServiceCollection().BuildServiceProvider();
 
     /// <summary>
-    ///     AB#10903: Program's <c>UseNLog()</c> stores the service provider of every host it builds in a static of
+    ///     Program's <c>UseNLog()</c> stores the service provider of every host it builds in a static of
     ///     NLog.Web (<c>ServiceLocator.ServiceProvider</c>, set through <c>RegisterNLogWeb(serviceProvider)</c> whenever a
     ///     host creates its NLog logger provider), so the last host built stayed reachable after its dispose (memory dump of
     ///     the guard test: the only root of the disposed host). NLog offers no way to clear it; its public
@@ -418,7 +418,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         // Identity:DataProtectionKeysPath made tests fail on developer machines only). Inherited by WithWebHostBuilder.
         builder.UseSetting(UserSecretsConfiguration.DisableSettingKey, "true");
 
-        // AB#10903: Program's UseNLog() registers every host's service provider in NLog's process-wide LogFactory
+        // Program's UseNLog() registers every host's service provider in NLog's process-wide LogFactory
         // (LogManager.LogFactory.ServiceRepository), which keeps the provider of the last host built reachable after its
         // dispose - with a whole service graph per host, and the leak guard cannot see a disposed host collected. The
         // test hosts need no services in NLog (nlog.config resolves none), so they do not register it. A host setting
@@ -661,7 +661,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             // stops before the server; derived factories (WithWebHostBuilder) inherit it.
             services.AddHostedService<RateLimiterReleaser>();
 
-            // AB#10903: ends the host's TestHostTracker registration when the host's container is disposed (a factory
+            // Ends the host's TestHostTracker registration when the host's container is disposed (a factory
             // registration, so the container owns and disposes it), after it released NLog's static reference to it.
             services.AddSingleton(_ => new TestHostLifetimeMarker(ReleaseNLogServiceLocator));
 

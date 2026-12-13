@@ -230,7 +230,7 @@ and every fixture service provider, samples working set, managed heap, GC heap s
 `[TestHosts] summary` line at the end of the run (`webHosts`, `peakLiveWebHosts`, peak memory, the ten classes with most
 hosts). CI prints the last sample and the summary in *Collect hang evidence* and publishes the file with the hang evidence.
 The leak guard: a factory or fixture whose hosts are not all disposed when it ends fails its class
-(`AB#10903 host leak: …`, naming the hosts and the class that built them); `TestHostLeakGuardTests` pins that the guard counts
+(`Host leak: …`, naming the hosts and the class that built them); `TestHostLeakGuardTests` pins that the guard counts
 and fails, and that a disposed derived host is collectable while its class fixture still runs. For leak hunting set
 `OCTO_TEST_HOST_RETENTION_PROBE=1` (or put an empty file of that name next to the test assembly): every 60 s a forced full GC
 counts the disposed hosts that are still reachable, per class (off by default, because the forced collections lower the peak

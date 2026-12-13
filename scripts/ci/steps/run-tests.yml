@@ -102,6 +102,13 @@ steps:
         searchFolder: '$(Agent.TempDirectory)/shard-results'
         testRunTitle: 'Identity integration tests, shard ${{ parameters.shardIndex }}'
         failTaskOnFailedTests: false
+  # The 20 slowest tests of this job and the summed test time, read from the TRX files the test step left in the agent's
+  # temp directory (every shard has its own agent), in the log and on the build summary page, on every run. It never
+  # fails the job: the report is a diagnostic (scripts/ci/test-duration-report.js).
+  - script: node scripts/ci/test-duration-report.js "$(Agent.TempDirectory)" --top 20 --slow-seconds 30 --summary "$(Agent.TempDirectory)/test-duration/test-duration-summary.md" --title "Slowest tests ($(System.JobName))"
+    displayName: 'Slowest tests (top 20)'
+    condition: and(succeededOrFailed(), ne(variables['CiGuardEnded'], 'true'), ne(variables['RunDotnetTests'], 'false'))
+    continueOnError: true
   # Must run before the cleanup step below, which removes the Mongo container.
   - script: scripts/ci/mongo-hang-diagnostics.sh report "$(Agent.TempDirectory)/mongo-hang" "$(Agent.JobStatus)"
     displayName: 'Mongo hang evidence (on a failed Test step)'
