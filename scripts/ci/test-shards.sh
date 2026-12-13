@@ -111,7 +111,7 @@ case "${1:-}" in
     ELAPSED=$(( $(date +%s) - START ))
     echo "Shard $INDEX ran $((ELAPSED / 60)) min $((ELAPSED % 60)) s (warning threshold: $WARN_MINUTES min)."
     if [ "$ELAPSED" -gt $(( WARN_MINUTES * 60 )) ]; then
-      echo "##vso[task.logissue type=warning]Integration test shard $INDEX ran $((ELAPSED / 60)) min, over the $WARN_MINUTES min warning threshold (IntegrationTestShardWarnMinutes): the CI target is 20 min per run. Rebalance the shards (tests/IdentityServices.IntegrationTests/test-shards.json) or add a shard (testShards parameter)."
+      echo "##vso[task.logissue type=warning]Integration test shard $INDEX ran $((ELAPSED / 60)) min, over the $WARN_MINUTES min warning threshold (IntegrationTestShardWarnMinutes): the CI target is 20 min per run. Rebalance the shards (tests/IdentityServices.IntegrationTests/test-shards.json) or add a shard (testShards parameter AND the condition of the publish job in azure-pipelines.yml, which names every shard: a testShards value other than 1, 2, 3 fails the run red until both match)."
     fi
     exit "$RC"
     ;;
