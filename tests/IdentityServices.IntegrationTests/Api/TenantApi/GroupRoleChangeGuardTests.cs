@@ -556,8 +556,7 @@ public class GroupRoleChangeGuardTests : IntegrationTestBase, IDisposable
         while (!known && DateTimeOffset.UtcNow < deadline)
         {
             using var scope = _host.Services.CreateScope();
-            known = await scope.ServiceProvider.GetRequiredService<ITenantRegistry>()
-                .TryGetRepositoryAsync(sourceTenantId) != null;
+            known = await scope.ServiceProvider.IsTenantKnownAsync(sourceTenantId);
             if (!known)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);

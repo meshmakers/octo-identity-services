@@ -5,7 +5,7 @@ using Xunit;
 namespace IdentityServices.IntegrationTests.Infrastructure;
 
 /// <summary>
-///     AB#10903: the host leak guard of <see cref="TestHostTracker" />. A host that outlives its owner, or a disposed host
+///     The host leak guard of <see cref="TestHostTracker" />. A host that outlives its owner, or a disposed host
 ///     that is still reachable, keeps its whole service graph for the rest of the test process; with several hundred
 ///     hosts per run that filled the 12 Gi CI agent (OutOfMemoryException, <c>Test Run Aborted</c>).
 /// </summary>
@@ -80,7 +80,7 @@ public class TestHostLeakGuardTests
 
             var derivedServices = await StartUseAndDisposeDerivedHostAsync(factory);
             factory.UndisposedDerivedFactoryCount.Should().Be(0,
-                "a derivative the test disposed must leave its class fixture's list (AB#10903)");
+                "a derivative the test disposed must leave its class fixture's list");
 
             // The host's entry point (Program's app.Run() on its own thread) ends shortly after the dispose and holds the
             // host until then: give it a few seconds, far less than a test class runs.
@@ -96,7 +96,7 @@ public class TestHostLeakGuardTests
 
             derivedServices.IsAlive.Should().BeFalse(
                 "a host a test disposed must not stay reachable until the end of its test class: every test that builds " +
-                "a derived host (WithWebHostBuilder) would otherwise keep one full service graph per test (AB#10903)");
+                "a derived host (WithWebHostBuilder) would otherwise keep one full service graph per test");
             GC.KeepAlive(factory);
         }
         finally
