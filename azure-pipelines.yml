@@ -250,7 +250,7 @@ stages:
             # Every shard must have succeeded or been skipped (change filter). A shard that hit its job timeout is
             # Canceled, not Failed, so `not(failed())` alone would let the image through: the condition names the
             # result of every shard. SucceededWithIssues counts as success: a continueOnError step (sources-link cleanup,
-            # hang evidence, Testcontainers cleanup) or the shard time warning ends a shard with issues, while the Test
+            # hang evidence, Testcontainers cleanup) that fails ends a shard with issues, while the Test
             # step itself has no continueOnError, so red tests are Failed. An expression cannot loop over the shards, so
             # it is written out for the entries 1, 2, 3; the step 'Shard count check' of the build job fails the run red
             # for any other testShards value (the fallback below keeps publish skipped, never half-wired).

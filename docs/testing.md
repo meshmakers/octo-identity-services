@@ -327,7 +327,7 @@ plus the plan in `.ci-shard-plan/`) and `publish-inputs-<attempt>` (packages, CK
 Docker diagnostics, hang sampler, test run and evidence steps of the single layout; no restore or build. `publish`: runs when
 every shard is green or skipped and publishes what the single job published after its tests (CK validation and publish,
 multi-arch image, artifacts) from the build job's restore results, so the image is checked against the restore that built the
-tests. A failing shard turns the run red and nothing is pushed; a shard that hits its job timeout is Canceled, not Failed, so the condition of `publish` names the result of every shard (Succeeded, SucceededWithIssues or Skipped) instead of testing for failure. SucceededWithIssues (a `continueOnError` step such as the sources-link cleanup or the hang evidence failed, or the shard time warning) does not block the image: the Test step has no `continueOnError`, so red tests are always Failed.
+tests. A failing shard turns the run red and nothing is pushed; a shard that hits its job timeout is Canceled, not Failed, so the condition of `publish` names the result of every shard (Succeeded, SucceededWithIssues or Skipped) instead of testing for failure. SucceededWithIssues (a `continueOnError` step such as the sources-link cleanup or the hang evidence failed) does not block the image: the Test step has no `continueOnError`, so red tests are always Failed.
 
 The test build output holds the absolute sources path of the build job (`/azp/_work/<n>/s`: static web assets manifest, the
 `[CallerFilePath]` of the golden files), and the agents of the pool number their work folders differently. A shard therefore
@@ -356,7 +356,7 @@ fails that shard before it runs anything. A class is never split, so a class fix
 **Shard time warning.** A shard that runs longer than the pipeline variable `IntegrationTestShardWarnMinutes` (12, set in `azure-pipelines.yml`) writes a
 pipeline warning (`##vso[task.logissue type=warning]`) so that growing test time shows before it breaks the 20-minute target.
 Fix it by rebalancing (`test-shards.json`) or by adding a shard (`testShards` and the `publish` condition together, see above).
-A warning (like a failing `continueOnError` step) ends the shard as *SucceededWithIssues*, which the `publish` condition accepts.
+The warning itself leaves the shard *Succeeded*; a failing `continueOnError` step ends it as *SucceededWithIssues*, which the `publish` condition accepts.
 
 **Path filter for npm-only changes** (`scripts/ci/classify-changes.sh`). When the only changed files are
 `src/IdentityServices/ClientApp/package.json` and `package-lock.json` (an npm Dependabot PR), the .NET test jobs are skipped; the
