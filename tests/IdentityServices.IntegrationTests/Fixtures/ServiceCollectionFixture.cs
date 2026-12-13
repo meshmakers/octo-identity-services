@@ -119,7 +119,18 @@ public abstract class ServiceCollectionFixture : ITestOutputHelperAccessor, IAsy
             return;
         }
 
-        await InitializeServicesAsync();
+        var ab10863Sw = System.Diagnostics.Stopwatch.StartNew();
+        var ab10863PrevScope = IdentityServerPersistence.Ab10863Timing.Scope;
+        IdentityServerPersistence.Ab10863Timing.Scope = "fixture";
+        try
+        {
+            await InitializeServicesAsync();
+        }
+        finally
+        {
+            IdentityServerPersistence.Ab10863Timing.Scope = ab10863PrevScope;
+            IdentityServerPersistence.Ab10863Timing.Record("fixture.init", ab10863Sw.Elapsed.TotalMilliseconds, GetType().Name);
+        }
     }
 
     protected virtual Task InitializeServicesAsync()

@@ -147,7 +147,7 @@ internal static class SharedMongoDbContainer
 
             try
             {
-                await container.StartAsync(startCts.Token);
+                await IdentityServerPersistence.Ab10863Timing.TimeAsync("mongo.start", () => container.StartAsync(startCts.Token));
 
                 _container = container;
                 var host = $"localhost:{container.GetMappedPublicPort()}";

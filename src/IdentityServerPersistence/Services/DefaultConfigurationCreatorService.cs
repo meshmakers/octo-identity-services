@@ -192,6 +192,14 @@ internal class DefaultConfigurationCreatorService(
 
     protected override async Task SetupTenantAsync(string tenantId)
     {
+        // AB#10863 TEMPORARY spike instrumentation
+        await Ab10863Timing.TimeAsync("setup.total", () => SetupTenantCoreAsync(tenantId),
+            tenantId == systemContext.TenantId ? "system" : "child");
+    }
+
+    private async Task SetupTenantCoreAsync(string tenantId)
+    {
+        var ab10863Sw = System.Diagnostics.Stopwatch.StartNew();
         // Capture schema versions BEFORE any CK model updates
         // This must happen FIRST so we can detect version changes for migration
         IReadOnlyDictionary<string, string>? previousSchemaVersions = null;
@@ -253,7 +261,9 @@ internal class DefaultConfigurationCreatorService(
             : await systemContext.GetChildTenantContextAsync(tenantId);
 
         // Ensure that the identity ck model and notification ck model is imported
+        Ab10863Timing.Record("setup.pre", ab10863Sw.Elapsed.TotalMilliseconds); ab10863Sw.Restart();
         await ImportCkModel(tenantContext);
+        Ab10863Timing.Record("setup.importCk", ab10863Sw.Elapsed.TotalMilliseconds); ab10863Sw.Restart();
 
         // Run CK model data migrations (transforms existing runtime entities).
         //
@@ -279,6 +289,7 @@ internal class DefaultConfigurationCreatorService(
         }
 
         await RunCkModelMigrationsAsync(tenantContext, previousSchemaVersions);
+        Ab10863Timing.Record("setup.ckMigrations", ab10863Sw.Elapsed.TotalMilliseconds); ab10863Sw.Restart();
 
         // we run the infrastructure migrations for each tenant context
         if (migrationService != null)
@@ -308,8 +319,10 @@ internal class DefaultConfigurationCreatorService(
         // RefreshTenantStateAsync so both the cold-init path (here) and the lifecycle-event
         // path (refresh on existing tenants) get the same URI-lifecycle behaviour. See
         // ApplyServiceManagedBlueprintsWithUriPreservationAsync below for the contract.
+        Ab10863Timing.Record("setup.migrationService", ab10863Sw.Elapsed.TotalMilliseconds); ab10863Sw.Restart();
         await ApplyServiceManagedBlueprintsWithUriPreservationAsync(
             tenantContext, tenantId, throwOnFailure: true);
+        Ab10863Timing.Record("setup.blueprints", ab10863Sw.Elapsed.TotalMilliseconds); ab10863Sw.Restart();
 
         // Phase 3 PR #4 post-blueprint restore: PreBlueprintCleanupMigration captures every
         // User → Role and ExternalTenantUserMapping → Role assignment by role NAME into
@@ -526,6 +539,8 @@ internal class DefaultConfigurationCreatorService(
                 "Adding the token-exchange grant to the octo-cli client failed for tenant '{TenantId}'; " +
                 "retried on the next tenant setup", tenantId);
         }
+
+        Ab10863Timing.Record("setup.grants", ab10863Sw.Elapsed.TotalMilliseconds);
     }
 
     /// <summary>
