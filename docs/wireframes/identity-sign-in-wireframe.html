@@ -113,6 +113,7 @@ a { color: var(--theme-text-accent); text-decoration: none; }
 .tenant.selected .radio { border: 4px solid var(--theme-accent); }
 .tenant.focused { box-shadow: var(--theme-focus-ring); }
 .card-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 24px 12px; border-top: 1px solid var(--theme-border-subtle); font: 11px var(--font-mono); color: var(--theme-text-muted); }
+.foot-controls { display: inline-flex; align-items: center; gap: 8px; }
 .theme-switch { display: inline-flex; border: 1px solid var(--theme-border-default); border-radius: 4px; overflow: hidden; }
 .theme-switch span { width: 26px; height: 24px; display: grid; place-items: center; color: var(--theme-text-secondary); font-size: 12px; font-family: var(--font-ui); }
 .theme-switch span.on { background: var(--theme-accent-subtle); color: var(--theme-text-accent); }
@@ -124,8 +125,8 @@ a { color: var(--theme-text-accent); text-decoration: none; }
 <p class="lead">One flat card with the Octo mark (ui-concept-ai-os.md §6): no glows, scanlines or pulses, radius 4-6 px,
 mint only as accent (primary button, links, focus, selection), Montserrat 600 titles, Roboto body, sentence case.
 Only today's flows and states are shown; presentation changes, logic does not. Each screen: dark (default) left,
-light right. The card head holds the Octo mark and the language switch (as today), the card foot the version and the
-theme switch (system | light | dark). All colours are <code>--theme-*</code> tokens, except the provider brand colours
+light right. The card head holds the Octo mark, the card foot the version, the language switch and the theme switch
+(system | light | dark); the language switch moved from the head to the foot so DOM order = visual order (AB#8542). All colours are <code>--theme-*</code> tokens, except the provider brand colours
 (one file in the app).</p>
 
 <!-- ======================================================================= -->
@@ -135,7 +136,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Sign in to meshtest</h1>
           <div class="client"><span class="logo" aria-hidden="true"></span><b>Refinery Studio</b></div>
@@ -150,7 +151,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
           <button class="btn btn-secondary"><span aria-hidden="true">&#128273;</span>Company LDAP</button>
           <div class="links"><a href="#">Forgot password?</a></div>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch" role="radiogroup" aria-label="Theme"><span class="on" title="System">A</span><span title="Light">&#9788;</span><span title="Dark">&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch" role="radiogroup" aria-label="Theme"><span class="on" title="System">A</span><span title="Light">&#9788;</span><span title="Dark">&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note">
@@ -159,7 +160,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
         <li>Same sections and conditions as today: client info when the request names a client; local form only when local login is on; "Remember me" only when allowed; divider only with both; one button per provider of <code>context.externalProviders</code>.</li>
         <li>Login via parent is a normal provider entry (<code>provider.isParentTenant</code>, building icon, the server's display name; the server's English fallback "Login via &lt;id&gt;" is shown as the translated <code>LOGIN.SIGN_IN_VIA_PARENT</code>). The silent hand-off runs only when the parent is the <em>only external provider</em> (local login on or off), a <code>returnUrl</code> exists and the parent session is alive (<code>login.component.ts</code>, <code>soleParentTenantId</code>); otherwise this card shows the parent button.</li>
         <li>Google: official "G" mark, light (#fff / #747775 / #1f1f1f) and dark (#131314 / #8e918f / #e3e3e3) variants, "Sign in with Google". Microsoft: four-square logo, light (#fff / #8c8c8c / #5e5e5e) and dark (#2f2f2f / #fff) variants, "Sign in with Microsoft". Other providers: neutral secondary button with icon and the server's display name. Brand colours only in <code>styles/_provider-brands.scss</code>.</li>
-        <li>Tab order: language &rarr; username &rarr; password &rarr; remember me &rarr; sign in &rarr; providers &rarr; forgot password &rarr; theme switch. Enter submits.</li>
+        <li>Tab order (decided by Odin, AB#8542): username &rarr; password &rarr; remember me &rarr; sign in &rarr; providers &rarr; links (forgot password) &rarr; language &rarr; theme switch. Enter submits. The empty username field gets the focus when the form appears, unless another field already has it. Covered by <code>login.component.focus.spec.ts</code>.</li>
         <li>Sign in stays disabled until username and password are filled (today's rule).</li>
       </ul>
     </div>
@@ -173,7 +174,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Sign in to meshtest</h1>
           <div class="field"><label>Username</label><input class="input" value="anna" disabled></div>
@@ -182,7 +183,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
           <div class="divider">or continue with</div>
           <button class="btn btn-ms" disabled>Sign in with Microsoft</button>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -199,7 +200,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Sign in to meshtest</h1>
           <div class="alert alert-error" role="alert">&lt;message from the server, e.g. the lockout or invalid-credentials text&gt;</div>
@@ -208,7 +209,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
           <button class="btn btn-primary" disabled>Sign in</button>
           <div class="links"><a href="#">Forgot password?</a></div>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -226,7 +227,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Sign in to meshtest</h1>
           <div class="state">
@@ -237,7 +238,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
           <button class="btn btn-primary">Continue to profile</button>
           <button class="btn btn-secondary">Sign in as a different user</button>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -254,12 +255,12 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Sign in to meshtest</h1>
           <div class="alert alert-warning" role="alert">This tenant is not available. Please contact your administrator.</div>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -276,14 +277,14 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Select your organization</h1>
           <p class="intro">Enter your email address or username to find your organization.</p>
           <div class="field"><label>Email or username</label><input class="input" placeholder="e.g. user@example.com"></div>
           <button class="btn btn-primary" disabled>Continue</button>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -300,12 +301,12 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Select your organization</h1>
           <div class="loading" role="status"><span class="spinner" aria-hidden="true"></span>Looking up your organization</div>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul><li><code>role="status"</code> so screen readers announce the wait.</li></ul></div>
@@ -319,7 +320,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Select your organization</h1>
           <p class="intro">Multiple organizations found for <b>anna@example.com</b>. Select your organization:</p>
@@ -331,7 +332,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
           <button class="btn btn-primary">Continue</button>
           <button class="btn btn-secondary">Back</button>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -349,13 +350,13 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark</p>
       <div class="frame t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Select your organization</h1>
           <div class="alert alert-error" role="alert">Unable to determine your organization. Please contact your administrator.</div>
           <button class="btn btn-secondary">Try again</button>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -371,7 +372,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark, 360 px</p>
       <div class="frame narrow t-dark"><div class="card">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span class="on">EN</span><span>DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Sign in to meshtest</h1>
           <div class="field"><label>Username</label><input class="input" placeholder="Enter your username"></div>
@@ -382,7 +383,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
           <button class="btn btn-ms">Sign in with Microsoft</button>
           <div class="links"><a href="#">Forgot password?</a></div>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span class="on">EN</span><span>DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
@@ -399,7 +400,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="pair">
       <p class="frame-label">dark, de</p>
       <div class="frame t-dark"><div class="card" lang="de">
-        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"><span class="lang"><span>EN</span><span class="on">DE</span></span></div>
+        <div class="card-head"><img src="../../src/IdentityServices/ClientApp/src/assets/images/logo.svg" alt="OctoMesh"></div>
         <div class="card-body">
           <h1 class="title">Anmeldung bei meshtest</h1>
           <div class="field"><label>Benutzername</label><input class="input" placeholder="Benutzernamen eingeben"></div>
@@ -410,7 +411,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
           <button class="btn btn-ms">Mit Microsoft anmelden</button>
           <div class="links"><a href="#">Passwort vergessen?</a></div>
         </div>
-        <div class="card-foot"><span>v999.0.0</span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></div>
+        <div class="card-foot"><span>v999.0.0</span><span class="foot-controls"><span class="lang"><span>EN</span><span class="on">DE</span></span><span class="theme-switch"><span class="on">A</span><span>&#9788;</span><span>&#9790;</span></span></span></div>
       </div></div>
     </div>
     <div class="note"><b>German wording (Sie-Form, sentence case as in de.json today)</b><ul>

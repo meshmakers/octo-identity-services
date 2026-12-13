@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ElementRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -56,6 +56,29 @@ export class LoginComponent implements OnInit {
   // Computed
   returnUrl = '';
   tenantId = 'System';
+
+  /**
+   * Autofocus of the username field (AB#8542): when the local form appears, the empty username field
+   * gets the focus, unless the user (or the browser) already put it somewhere else. A field the
+   * browser filled in keeps its value and is left alone.
+   */
+  @ViewChild('usernameInput')
+  set usernameInput(ref: ElementRef<HTMLInputElement> | undefined) {
+    if (ref) {
+      this.focusUsernameIfIdle(ref.nativeElement);
+    }
+  }
+
+  private focusUsernameIfIdle(input: HTMLInputElement): void {
+    if (this.username || input.value) {
+      return;
+    }
+    const active = input.ownerDocument.activeElement;
+    if (active && active !== input.ownerDocument.body && active !== input) {
+      return;
+    }
+    input.focus();
+  }
 
   ngOnInit(): void {
     this.tenantId = this.route.snapshot.params['tenantId'] || 'System';

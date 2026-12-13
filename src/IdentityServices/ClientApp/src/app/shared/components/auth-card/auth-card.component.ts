@@ -10,8 +10,11 @@ import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
 
 /**
  * The flat Deep Sea sign-in card (AB#8542, ui-concept-ai-os.md §6; wireframe
- * docs/wireframes/identity-sign-in-wireframe.html). Head: Octo mark and language switch. Body: the
- * title and the page content. Foot: version and the system | light | dark theme switch.
+ * docs/wireframes/identity-sign-in-wireframe.html). Head: Octo mark. Body: the title and the page
+ * content. Foot: version, the EN/DE language switch and the system | light | dark theme switch.
+ *
+ * The language switch sits in the foot, after the page content, so DOM order = visual order and the
+ * keyboard reaches the form first (username ... links, then language and theme; AB#8542).
  *
  * Every sign-in surface uses it (login, tenant discovery, 2FA, LDAP, forgot/reset password, logout,
  * logged-out, error). Shared form primitives (`auth-field`, `auth-btn`, `auth-alert`, ...) live in
@@ -35,19 +38,6 @@ import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
               <img class="auth-card__logo" [src]="logo.url" [alt]="logo.appName" />
             }
           }
-          <div class="auth-card__lang" role="group" [attr.aria-label]="'HEADER.LANGUAGE' | translate">
-            @for (lang of languages; track lang) {
-              <button
-                type="button"
-                class="auth-card__lang-option"
-                [class.auth-card__lang-option--active]="languageService.currentLanguage() === lang"
-                [attr.aria-pressed]="languageService.currentLanguage() === lang"
-                [attr.lang]="lang"
-                (click)="selectLanguage(lang)">
-                {{ lang.toUpperCase() }}
-              </button>
-            }
-          </div>
         </header>
 
         <div class="auth-card__body">
@@ -59,7 +49,22 @@ import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
 
         <footer class="auth-card__foot">
           <span class="auth-card__version">v{{ version }}</span>
-          <app-theme-toggle></app-theme-toggle>
+          <div class="auth-card__controls">
+            <div class="auth-card__lang" role="group" [attr.aria-label]="'HEADER.LANGUAGE' | translate">
+              @for (lang of languages; track lang) {
+                <button
+                  type="button"
+                  class="auth-card__lang-option"
+                  [class.auth-card__lang-option--active]="languageService.currentLanguage() === lang"
+                  [attr.aria-pressed]="languageService.currentLanguage() === lang"
+                  [attr.lang]="lang"
+                  (click)="selectLanguage(lang)">
+                  {{ lang.toUpperCase() }}
+                </button>
+              }
+            </div>
+            <app-theme-toggle></app-theme-toggle>
+          </div>
         </footer>
       </section>
     </main>
@@ -110,6 +115,12 @@ import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
       height: 22px;
       width: auto;
       max-width: 60%;
+    }
+
+    .auth-card__controls {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--theme-space-2);
     }
 
     .auth-card__lang {

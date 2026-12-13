@@ -149,8 +149,10 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
 
 - `shared/components/auth-card` (`<app-auth-card [title]="…">`) is the flat Deep Sea card of every sign-in surface
   (login and tenant discovery now; 2FA, LDAP, forgot/reset password, logout, logged-out and error follow in AB#8543 /
-  AB#8544): head with the Octo mark and the EN/DE switch, body with the title (`h1`) and the page, foot with version
-  and theme switch. Layout per `docs/wireframes/identity-sign-in-wireframe.html` (rev 2, confirmed by Freya; her
+  AB#8544): head with the Octo mark, body with the title (`h1`) and the page, foot with version, EN/DE switch and
+  theme switch. The language switch sits in the foot so DOM order = visual order; on the login page the keyboard
+  order is username → password → remember me → sign in → providers → links → language → theme, and the empty
+  username field gets the focus when the form appears unless another field has it (`login.component.focus.spec.ts`). Layout per `docs/wireframes/identity-sign-in-wireframe.html` (rev 2, confirmed by Freya; her
   implementation notes are comment 6755454 on AB#8542).
 - The default Octo mark is a CSS mask of `assets/images/logo.svg` filled with `--theme-text-accent`, so it keeps its
   contrast in both modes; an OEM `logoUrl` is shown as an `<img>` unchanged.
@@ -183,7 +185,7 @@ pattern as the meshmakers-app (custom `TranslateLoader` over `HttpClient` in `ap
 (nested `GROUP.KEY` structure, one group per feature, keys **sorted alphabetically**; EN and DE key
 sets must stay identical). `LanguageService` (`core/services/language.service.ts`) picks the
 initial language: persisted override in `localStorage['identity-ui.language']` → browser language
-(prefix match en/de) → `en`; the EN/DE switcher sits in the head of the sign-in card (`auth-card`;
+(prefix match en/de) → `en`; the EN/DE switcher sits in the foot of the sign-in card (`auth-card`;
 `lcars-header` on the account pages) and persists the choice. Translations are loaded in the app initializer **before** first render, so
 `translate.instant(...)` is safe in every TypeScript code path. Rules:
 
