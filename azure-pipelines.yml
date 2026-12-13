@@ -58,7 +58,7 @@ resources:
       type: github
       name: meshmakers/octo-pipeline-templates
       endpoint: meshmakers-access-token
-      ref: refs/tags/tpl-v1.18.0
+      ref: refs/tags/tpl-v1.19.0
 
 trigger:
   batch: true
@@ -155,6 +155,11 @@ stages:
               command: 'restore'
               projects: '$(solutionFile)'
               restoreArguments: '/p:OctoNugetPrivateServer=$(nugetPrivateServer)'
+          # Octo chain check right after the restore (AB#10902): a package-lag run fails here, minutes into the run,
+          # not after the Test step. build-and-push-docker.yml below skips its own call for the same restore.
+          - template: templates/steps/verify-octo-chain.yml@pipelineTemplates
+            parameters:
+              condition: ne(variables['CiGuardEnded'], 'true')
           - task: DotNetCoreCLI@2
             condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
             retryCountOnTaskFailure: 2
