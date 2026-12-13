@@ -1,5 +1,4 @@
-@use '../../../../styles/lcars-variables' as *;
-@use '../../../../styles/lcars-mixins' as *;
+@use '../../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -15,7 +14,7 @@
 }
 
 .instruction-text {
-  color: $ash-blue;
+  color: var(--theme-text-secondary);
   font-size: var(--lcars-font-size-sm);
   line-height: 1.6;
   text-align: center;
@@ -28,10 +27,9 @@
 }
 
 .qr-code {
-  background: #ffffff;
+  background: var(--identity-qr-surface); // QR codes need a white quiet zone in both modes (shim)
   padding: var(--lcars-spacing-md);
   border-radius: var(--lcars-radius-md);
-  box-shadow: 0 0 20px rgba($octo-mint, 0.3);
 
   img {
     display: block;
@@ -44,11 +42,11 @@
   text-align: center;
   margin-bottom: var(--lcars-spacing-xl);
   padding-top: var(--lcars-spacing-lg);
-  border-top: 1px solid rgba($ash-blue, 0.2);
+  border-top: 1px solid color-mix(in srgb, var(--theme-text-secondary) 20%, transparent);
 }
 
 .manual-text {
-  color: $ash-blue;
+  color: var(--theme-text-secondary);
   font-size: var(--lcars-font-size-sm);
   margin-bottom: var(--lcars-spacing-md);
 }
@@ -58,15 +56,15 @@
   align-items: center;
   justify-content: center;
   gap: var(--lcars-spacing-md);
-  background: rgba($deep-sea, 0.8);
+  background: color-mix(in srgb, var(--theme-bg-app) 80%, transparent);
   padding: var(--lcars-spacing-md);
   border-radius: var(--lcars-radius-sm);
-  border: 1px solid rgba($octo-mint, 0.3);
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 30%, transparent);
 
   code {
     font-family: 'Roboto Mono', monospace;
     font-size: var(--lcars-font-size-sm);
-    color: $octo-mint;
+    color: var(--theme-text-accent);
     letter-spacing: 2px;
   }
 }
@@ -78,7 +76,7 @@
 }
 
 .verify-form {
-  border-top: 1px solid rgba($octo-mint, 0.2);
+  border-top: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
   padding-top: var(--lcars-spacing-lg);
 }
 
@@ -87,7 +85,7 @@
 
   label {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     text-align: center;
     display: block;
   }
@@ -131,15 +129,15 @@
   &__spinner {
     width: 40px;
     height: 40px;
-    border: 3px solid rgba($octo-mint, 0.2);
-    border-top-color: $octo-mint;
+    border: 3px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+    border-top-color: var(--theme-accent);
     border-radius: 50%;
     animation: spin 1s linear infinite;
   }
 
   &__text {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 }
 
@@ -148,10 +146,10 @@
 }
 
 .lcars-error-message {
-  background: rgba($bubblegum, 0.1);
-  border: 1px solid rgba($bubblegum, 0.3);
+  background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-error) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: $bubblegum;
+  color: var(--theme-status-error);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
   font-size: var(--lcars-font-size-sm);
@@ -166,24 +164,23 @@
   width: 64px;
   height: 64px;
   margin: 0 auto var(--lcars-spacing-lg);
-  color: #4caf50;
+  color: var(--theme-status-success);
 
   svg {
     width: 100%;
     height: 100%;
-    filter: drop-shadow(0 0 10px rgba(76, 175, 80, 0.5));
   }
 }
 
 .success-message {
-  color: #ffffff;
+  color: var(--theme-text-primary);
   font-size: var(--lcars-font-size-md);
   margin-bottom: var(--lcars-spacing-xl);
 }
 
 .recovery-codes-section {
-  background: rgba($deep-sea, 0.8);
-  border: 1px solid rgba($toffee, 0.5);
+  background: color-mix(in srgb, var(--theme-bg-app) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-warning) 50%, transparent);
   border-radius: var(--lcars-radius-md);
   padding: var(--lcars-spacing-lg);
   margin-bottom: var(--lcars-spacing-xl);
@@ -192,13 +189,13 @@
 
 .section-title {
   @include lcars-uppercase-label;
-  color: $toffee;
+  color: var(--theme-status-warning);
   font-size: var(--lcars-font-size-sm);
   margin-bottom: var(--lcars-spacing-sm);
 }
 
 .warning-text {
-  color: $toffee;
+  color: var(--theme-status-warning);
   font-size: var(--lcars-font-size-sm);
   margin-bottom: var(--lcars-spacing-md);
 }
@@ -213,10 +210,10 @@
 .recovery-code {
   font-family: 'Roboto Mono', monospace;
   font-size: var(--lcars-font-size-sm);
-  background: rgba($octo-mint, 0.1);
+  background: color-mix(in srgb, var(--theme-accent) 10%, transparent);
   padding: var(--lcars-spacing-xs) var(--lcars-spacing-sm);
   border-radius: var(--lcars-radius-sm);
-  color: $octo-mint;
+  color: var(--theme-text-accent);
   text-align: center;
 }
 

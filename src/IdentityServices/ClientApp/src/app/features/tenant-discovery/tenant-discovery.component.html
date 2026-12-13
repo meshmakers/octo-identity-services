@@ -1,107 +1,70 @@
-<div class="lcars-auth-container">
-  <app-lcars-panel>
-    <app-lcars-header
-      [subtitle]="'TENANT_DISCOVERY.SUBTITLE' | translate"
-      [showUserMenu]="false">
-    </app-lcars-header>
+<app-auth-card [title]="'TENANT_DISCOVERY.SUBTITLE' | translate">
+  <!-- Looking up -->
+  @if (loading) {
+    <div class="auth-loading" role="status">
+      <span class="auth-spinner" aria-hidden="true"></span>
+      <span>{{ 'TENANT_DISCOVERY.LOOKING_UP' | translate }}</span>
+    </div>
+  }
 
-    <!-- Loading State -->
-    <div *ngIf="loading" class="lcars-loading">
-      <div class="lcars-loading__spinner"></div>
-      <span class="lcars-loading__text">{{ 'TENANT_DISCOVERY.LOOKING_UP' | translate }}</span>
+  <!-- Step 1: email or username -->
+  @if (!loading && step === 'input') {
+    <p class="auth-intro" id="discovery-intro">{{ 'TENANT_DISCOVERY.INTRO' | translate }}</p>
+
+    <form (ngSubmit)="onLookup()" #discoveryForm="ngForm" novalidate>
+      <div class="auth-field">
+        <label for="emailOrUsername">{{ 'TENANT_DISCOVERY.EMAIL_OR_USERNAME' | translate }}</label>
+        <input
+          class="auth-input"
+          type="text"
+          id="emailOrUsername"
+          name="emailOrUsername"
+          [(ngModel)]="emailOrUsername"
+          required
+          autocomplete="username"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-describedby="discovery-intro"
+          [placeholder]="'TENANT_DISCOVERY.PLACEHOLDER' | translate" />
+      </div>
+
+      <button type="submit" class="auth-btn auth-btn--primary" [disabled]="!emailOrUsername.trim()">
+        {{ 'COMMON.CONTINUE' | translate }}
+      </button>
+    </form>
+  }
+
+  <!-- Step 2: several organizations -->
+  @if (!loading && step === 'select') {
+    <p class="auth-intro" id="discovery-select-prompt"
+       [innerHTML]="'TENANT_DISCOVERY.MULTIPLE_FOUND_SELECT' | translate: { name: boldName }"></p>
+
+    <div class="auth-option-list" role="radiogroup" aria-labelledby="discovery-select-prompt">
+      @for (tenant of discoveredTenants; track tenant) {
+        <label class="auth-option" [class.auth-option--selected]="selectedTenant === tenant">
+          <input type="radio" name="tenant" [value]="tenant" [(ngModel)]="selectedTenant" />
+          <span>{{ tenant }}</span>
+        </label>
+      }
     </div>
 
-    <!-- Step 1: Email/Username Input -->
-    <ng-container *ngIf="!loading && step === 'input'">
-      <div class="lcars-discovery-intro">
-        {{ 'TENANT_DISCOVERY.INTRO' | translate }}
-      </div>
+    <button type="button" class="auth-btn auth-btn--primary" [disabled]="!selectedTenant" (click)="onSelectTenant()">
+      {{ 'COMMON.CONTINUE' | translate }}
+    </button>
+    <button type="button" class="auth-btn auth-btn--secondary" (click)="onBack()">
+      {{ 'COMMON.BACK' | translate }}
+    </button>
+  }
 
-      <form (ngSubmit)="onLookup()" #discoveryForm="ngForm">
-        <div class="lcars-form-group">
-          <label for="emailOrUsername">{{ 'TENANT_DISCOVERY.EMAIL_OR_USERNAME' | translate }}</label>
-          <input
-            type="text"
-            id="emailOrUsername"
-            name="emailOrUsername"
-            [(ngModel)]="emailOrUsername"
-            required
-            autocomplete="username"
-            [placeholder]="'TENANT_DISCOVERY.PLACEHOLDER' | translate" />
-        </div>
-
-        <div class="lcars-actions lcars-actions--stacked">
-          <button
-            type="submit"
-            class="lcars-button-primary"
-            [disabled]="!emailOrUsername.trim()">
-            {{ 'COMMON.CONTINUE' | translate }}
-          </button>
-        </div>
-      </form>
-    </ng-container>
-
-    <!-- Step 2: Tenant Selection -->
-    <ng-container *ngIf="!loading && step === 'select'">
-      <div class="lcars-discovery-intro">
-        @if (emailOrUsername) {
-          {{ 'TENANT_DISCOVERY.MULTIPLE_FOUND' | translate }} <strong>{{ emailOrUsername }}</strong>.
-        }
-        {{ 'TENANT_DISCOVERY.SELECT_PROMPT' | translate }}
-      </div>
-
-      <div class="lcars-tenant-list">
-        <label
-          *ngFor="let tenant of discoveredTenants"
-          class="lcars-tenant-option"
-          [class.lcars-tenant-option--selected]="selectedTenant === tenant">
-          <input
-            type="radio"
-            name="tenant"
-            [value]="tenant"
-            [(ngModel)]="selectedTenant" />
-          <span class="lcars-tenant-option__name">{{ tenant }}</span>
-        </label>
-      </div>
-
-      <div class="lcars-actions lcars-actions--stacked">
-        <button
-          type="button"
-          class="lcars-button-primary"
-          [disabled]="!selectedTenant"
-          (click)="onSelectTenant()">
-          {{ 'COMMON.CONTINUE' | translate }}
-        </button>
-        <button
-          type="button"
-          class="lcars-button-secondary"
-          (click)="onBack()">
-          {{ 'COMMON.BACK' | translate }}
-        </button>
-      </div>
-    </ng-container>
-
-    <!-- Error State -->
-    <ng-container *ngIf="!loading && step === 'error'">
-      <div class="lcars-already-authenticated">
-        <div class="lcars-already-authenticated__icon">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="48" height="48">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
-          </svg>
-        </div>
-        <div class="lcars-already-authenticated__message">
-          {{ errorMessage }}
-        </div>
-      </div>
-
-      <div class="lcars-actions lcars-actions--stacked">
-        <button
-          type="button"
-          class="lcars-button-secondary"
-          (click)="onBack()">
-          {{ 'TENANT_DISCOVERY.TRY_AGAIN' | translate }}
-        </button>
-      </div>
-    </ng-container>
-  </app-lcars-panel>
-</div>
+  <!-- Error (rate limit = warning: a wait, not a failure) -->
+  @if (!loading && step === 'error') {
+    <div class="auth-alert" role="alert"
+         [class.auth-alert--error]="errorTone === 'error'"
+         [class.auth-alert--warning]="errorTone === 'warning'">
+      {{ errorMessage }}
+    </div>
+    <button type="button" class="auth-btn auth-btn--secondary" (click)="onBack()">
+      {{ 'TENANT_DISCOVERY.TRY_AGAIN' | translate }}
+    </button>
+  }
+</app-auth-card>

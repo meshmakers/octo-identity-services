@@ -5,6 +5,27 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
+  The ClientApp compiles its theme from `@meshmakers/octo-theme` 3.5.1080 (public npm release, AB#8539); the LCARS style and the Kendo Default theme
+  are gone, the account pages keep their classes in a temporary shim until AB#8538 (AB#8540). Login and tenant discovery
+  render on one flat card with the Octo mark, a system | light | dark theme switch, Google and Microsoft buttons per
+  their brand guidelines and translated, sentence-case texts in en and de (AB#8542). The EN/DE switch sits in the card
+  foot next to the theme switch, so the keyboard reaches the username field first; the empty username field gets the
+  focus when the login form appears; its selected language reads at ≥ 4.5:1 in both modes. The OEM colours write the Deep Sea
+  accent tokens instead of `--octo-mint`. Sign-in logic is unchanged. Docs: `docs/angular-clientapp.md`.
+- New (AB#8541): the sign-in pages load Montserrat, Roboto and Roboto Mono from the identity service
+  (`@meshmakers/octo-theme/fonts`, OFL licences under `/licenses`) instead of Google Fonts, so no request with the
+  user's IP address goes to Google before sign-in.
+- New (AB#8543): two-factor login, LDAP login, forgot password and reset password use the same Deep Sea sign-in card.
+  Failures show inline, screen-reader-announced messages: known API sentences become translated texts that say what
+  to do next (retry, use a recovery code, request a new link), the rate limit (429) has its own text, and any other
+  server text is shown unchanged (`core/utils/server-message.ts`). Sign-in logic is unchanged.
+- New (AB#8544): the logout confirmation, the logged-out page and the error page use the Deep Sea sign-in card with
+  one clear way back (to the application or to sign-in). The error page explains known OAuth errors and external
+  sign-in failures in one translated sentence, never puts raw server or exception text into the page (anything
+  unknown gets the generic sentence), and offers the error id for support in a copyable field when one is present. Logout and single logout are unchanged.
+- Fix (AB#10983): browsers no longer fill a saved e-mail address into the user code field of the device code page.
+
 - New (security, AB#10818): a provisioning service client (`ClientProvisioning`) may give a client it provisioned itself
   a role from the allow list `Identity:ClientProvisioning:AllowedRoleNames` with `Client.AddRole` (System.Identity
   3.11.0). Empty list (the default) = no role; platform roles never; every other client, role and token is refused

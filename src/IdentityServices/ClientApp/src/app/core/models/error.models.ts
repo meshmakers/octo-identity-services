@@ -11,7 +11,7 @@ export type ErrorContextKind =
 export interface ErrorContext {
   /** Drives which copy the page shows. */
   kind?: ErrorContextKind;
-  /** Raw OAuth error code — technical details only. */
+  /** Raw OAuth error code — only mapped to a sentence, never rendered. */
   error?: string;
   activityId?: string;
   tenantId?: string;

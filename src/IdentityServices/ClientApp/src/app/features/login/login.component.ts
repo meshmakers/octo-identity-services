@@ -1,10 +1,11 @@
-import { Component, OnInit, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ElementRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
+import { faCircleExclamation, faCircleUser } from '@fortawesome/free-solid-svg-icons';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 import { ExternalProviderButtonComponent } from '../../shared/components/external-provider-button/external-provider-button.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
 import { LoginContext, LoginRequest, ExternalProvider } from '../../core/models/login.models';
@@ -23,8 +24,8 @@ export const CROSS_TENANT_SOURCE_NOT_ANCESTOR = 'CrossTenantSourceNotAncestor';
     FormsModule,
     RouterLink,
     TranslatePipe,
-    LcarsPanelComponent,
-    LcarsHeaderComponent,
+    FontAwesomeModule,
+    AuthCardComponent,
     ExternalProviderButtonComponent
   ],
   templateUrl: './login.component.html',
@@ -36,6 +37,8 @@ export class LoginComponent implements OnInit {
   private router = inject(Router);
   private authApi = inject(AuthApiService);
   private translate = inject(TranslateService);
+
+  protected readonly icons = { unavailable: faCircleExclamation, user: faCircleUser };
 
   // State
   loading = true;
@@ -53,6 +56,29 @@ export class LoginComponent implements OnInit {
   // Computed
   returnUrl = '';
   tenantId = 'System';
+
+  /**
+   * Autofocus of the username field: when the local form appears, the empty username field
+   * gets the focus, unless the user (or the browser) already put it somewhere else. A field the
+   * browser filled in keeps its value and is left alone.
+   */
+  @ViewChild('usernameInput')
+  set usernameInput(ref: ElementRef<HTMLInputElement> | undefined) {
+    if (ref) {
+      this.focusUsernameIfIdle(ref.nativeElement);
+    }
+  }
+
+  private focusUsernameIfIdle(input: HTMLInputElement): void {
+    if (this.username || input.value) {
+      return;
+    }
+    const active = input.ownerDocument.activeElement;
+    if (active && active !== input.ownerDocument.body && active !== input) {
+      return;
+    }
+    input.focus();
+  }
 
   ngOnInit(): void {
     this.tenantId = this.route.snapshot.params['tenantId'] || 'System';

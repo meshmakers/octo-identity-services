@@ -17,7 +17,7 @@ import { OemService } from './core/services/oem.service';
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      background: var(--deep-sea);
+      background: var(--theme-bg-app);
     }
   `]
 })

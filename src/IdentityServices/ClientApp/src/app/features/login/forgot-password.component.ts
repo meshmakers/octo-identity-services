@@ -3,9 +3,11 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
+import { faEnvelopeCircleCheck } from '@fortawesome/free-solid-svg-icons';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
+import { FORGOT_PASSWORD_MESSAGES, httpErrorText } from '../../core/utils/server-message';
 
 @Component({
   selector: 'app-forgot-password',
@@ -15,126 +17,65 @@ import { AuthApiService } from '../../core/services/auth-api.service';
     FormsModule,
     RouterLink,
     TranslatePipe,
-    LcarsPanelComponent,
-    LcarsHeaderComponent
+    FontAwesomeModule,
+    AuthCardComponent
   ],
   template: `
-    <div class="lcars-auth-container">
-      <app-lcars-panel>
-        <app-lcars-header
-          [subtitle]="'FORGOT_PASSWORD.SUBTITLE' | translate"
-          [showUserMenu]="false">
-        </app-lcars-header>
-
-        <!-- Success State -->
-        <div *ngIf="submitted" class="success-message">
-          <div class="success-icon">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-              <polyline points="22 4 12 14.01 9 11.01"></polyline>
-            </svg>
+    <app-auth-card [title]="(submitted ? 'FORGOT_PASSWORD.CHECK_EMAIL_TITLE' : 'FORGOT_PASSWORD.SUBTITLE') | translate">
+      @if (submitted) {
+        <!-- The same confirmation whether or not the address exists (unchanged behaviour). -->
+        <div class="auth-state" data-state="link-sent">
+          <div class="auth-state__icon">
+            <fa-icon [icon]="icons.sent" aria-hidden="true"></fa-icon>
           </div>
-          <h3>{{ 'FORGOT_PASSWORD.CHECK_EMAIL_TITLE' | translate }}</h3>
-          <p>{{ 'FORGOT_PASSWORD.CHECK_EMAIL_TEXT' | translate: { email: email } }}</p>
-          <a [routerLink]="['/', tenantId, 'login']" class="lcars-button">
-            {{ 'COMMON.BACK_TO_LOGIN' | translate }}
-          </a>
+          <p class="auth-state__message" role="status">{{ 'FORGOT_PASSWORD.CHECK_EMAIL_TEXT' | translate: { email: email } }}</p>
         </div>
+        <a class="auth-btn auth-btn--primary" [routerLink]="['/', tenantId, 'login']">{{ 'COMMON.BACK_TO_LOGIN' | translate }}</a>
+      } @else {
+        <form (ngSubmit)="onSubmit()" novalidate>
+          <p class="auth-intro">{{ 'FORGOT_PASSWORD.DESCRIPTION' | translate }}</p>
 
-        <!-- Form State -->
-        <form *ngIf="!submitted" (ngSubmit)="onSubmit()" class="lcars-form">
-          <p class="form-description">
-            {{ 'FORGOT_PASSWORD.DESCRIPTION' | translate }}
-          </p>
+          @if (errorMessage) {
+            <div class="auth-alert auth-alert--error" role="alert" id="forgot-error">{{ errorMessage }}</div>
+          }
 
-          <div *ngIf="errorMessage" class="lcars-error-message">
-            {{ errorMessage }}
-          </div>
-
-          <div class="lcars-form-group">
-            <label class="lcars-label" for="email">{{ 'FORGOT_PASSWORD.EMAIL_LABEL' | translate }}</label>
+          <div class="auth-field">
+            <label for="email">{{ 'FORGOT_PASSWORD.EMAIL_LABEL' | translate }}</label>
             <input
+              class="auth-input"
               type="email"
               id="email"
               name="email"
-              class="lcars-input"
               [(ngModel)]="email"
               [disabled]="submitting"
               required
               autocomplete="email"
+              [attr.aria-describedby]="errorMessage ? 'forgot-error' : null"
               [placeholder]="'FORGOT_PASSWORD.EMAIL_PLACEHOLDER' | translate" />
           </div>
 
-          <div class="lcars-form-actions">
-            <button
-              type="submit"
-              class="lcars-button lcars-button--primary"
-              [disabled]="submitting || !email">
-              {{ (submitting ? 'COMMON.SENDING' : 'FORGOT_PASSWORD.SEND_LINK') | translate }}
-            </button>
-          </div>
+          <button type="submit" class="auth-btn auth-btn--primary" [attr.aria-busy]="submitting" [disabled]="submitting || !email">
+            @if (submitting) { <span class="auth-spinner" aria-hidden="true"></span> }
+            {{ (submitting ? 'COMMON.SENDING' : 'FORGOT_PASSWORD.SEND_LINK') | translate }}
+          </button>
 
-          <div class="form-footer">
-            <a [routerLink]="['/', tenantId, 'login']" class="back-link">
-              {{ 'COMMON.BACK_TO_LOGIN' | translate }}
-            </a>
+          <div class="auth-links">
+            <a [routerLink]="['/', tenantId, 'login']">{{ 'COMMON.BACK_TO_LOGIN' | translate }}</a>
           </div>
         </form>
-      </app-lcars-panel>
-    </div>
+      }
+    </app-auth-card>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
-  styles: [`
-    .form-description {
-      color: var(--ash-blue);
-      margin-bottom: var(--lcars-spacing-lg);
-      text-align: center;
-    }
-
-    .success-message {
-      text-align: center;
-      padding: var(--lcars-spacing-xl) 0;
-    }
-
-    .success-message .success-icon {
-      color: var(--octo-mint);
-      margin-bottom: var(--lcars-spacing-lg);
-    }
-
-    .success-message h3 {
-      color: var(--octo-mint);
-      font-size: var(--lcars-font-size-lg);
-      margin-bottom: var(--lcars-spacing-md);
-      text-transform: uppercase;
-    }
-
-    .success-message p {
-      color: var(--ash-blue);
-      margin-bottom: var(--lcars-spacing-xl);
-      line-height: 1.6;
-    }
-
-    .form-footer {
-      text-align: center;
-      margin-top: var(--lcars-spacing-lg);
-    }
-
-    .back-link {
-      color: var(--neo-cyan);
-      text-decoration: none;
-      font-size: var(--lcars-font-size-sm);
-    }
-
-    .back-link:hover {
-      text-decoration: underline;
-    }
-  `]
+  styles: [':host { display: block; }']
 })
 export class ForgotPasswordComponent {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private authApi = inject(AuthApiService);
   private translate = inject(TranslateService);
+
+  protected readonly icons = { sent: faEnvelopeCircleCheck };
 
   email = '';
   submitting = false;
@@ -162,7 +103,7 @@ export class ForgotPasswordComponent {
       },
       error: (error) => {
         this.submitting = false;
-        this.errorMessage = error.error?.errorMessage || this.translate.instant('FORGOT_PASSWORD.ERROR_GENERIC');
+        this.errorMessage = httpErrorText(this.translate, error, FORGOT_PASSWORD_MESSAGES, 'FORGOT_PASSWORD.ERROR_GENERIC');
       }
     });
   }

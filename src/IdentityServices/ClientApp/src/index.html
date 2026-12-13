@@ -6,11 +6,18 @@
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <meta name="color-scheme" content="dark light">
 
-  <!-- Google Fonts: Montserrat & Roboto -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+  <!-- Apply a stored light/dark choice before the first paint (no flash of the wrong theme).
+       Same key as ThemeService (THEME_STORAGE_KEY); without a choice the OS preference decides in CSS. -->
+  <script>
+    try {
+      var t = localStorage.getItem('identity-ui.theme');
+      if (t === 'light' || t === 'dark') { document.documentElement.setAttribute('data-theme', t); }
+    } catch (e) { /* storage unavailable: follow the OS preference */ }
+  </script>
+
+  <!-- Fonts are self-hosted: @meshmakers/octo-theme/fonts/fonts.css in angular.json "styles". -->
 </head>
 <body>
   <app-root></app-root>

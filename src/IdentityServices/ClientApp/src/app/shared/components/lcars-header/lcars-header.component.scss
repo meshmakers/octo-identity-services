@@ -1,5 +1,4 @@
-@use '../../../../styles/lcars-variables' as *;
-@use '../../../../styles/lcars-mixins' as *;
+@use '../../../../styles/legacy-shim' as *;
 
 .lcars-header {
   position: relative;
@@ -44,29 +43,27 @@
       font-size: var(--lcars-font-size-xl);
       font-weight: 700;
       letter-spacing: 2px;
-      color: $octo-mint;
-      text-shadow: 0 0 15px rgba($octo-mint, 0.6);
+      color: var(--theme-text-accent);
     }
 
     .title-main {
       font-size: var(--lcars-font-size-xl);
       font-weight: 700;
       letter-spacing: 2px;
-      color: $neo-cyan;
-      text-shadow: 0 0 15px rgba($neo-cyan, 0.6);
+      color: var(--theme-accent-2);
     }
 
     .title-suffix {
       font-size: var(--lcars-font-size-base);
       font-weight: 400;
       letter-spacing: 1px;
-      color: $ash-blue;
+      color: var(--theme-text-secondary);
       margin-left: 4px;
     }
   }
 
   &__subtitle {
-    color: var(--ash-blue);
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-base);
     margin: var(--lcars-spacing-sm) 0 0 0;
     font-weight: 400;
@@ -78,12 +75,12 @@
   align-items: center;
   gap: var(--lcars-spacing-md);
   padding: var(--lcars-spacing-sm) var(--lcars-spacing-md);
-  background: rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--theme-bg-sunken) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  border: 1px solid var(--octo-mint);
+  border: 1px solid var(--theme-accent);
 
   &__name {
-    color: var(--octo-mint);
+    color: var(--theme-text-accent);
     font-size: var(--lcars-font-size-sm);
     font-weight: 500;
     max-width: 200px;
@@ -94,8 +91,8 @@
 
   &__logout {
     background: transparent;
-    border: 1px solid var(--neo-cyan);
-    color: var(--neo-cyan);
+    border: 1px solid var(--theme-accent-2);
+    color: var(--theme-accent-2);
     padding: var(--lcars-spacing-xs) var(--lcars-spacing-sm);
     font-size: var(--lcars-font-size-xs);
     font-family: var(--font-primary);
@@ -106,17 +103,17 @@
     transition: all 0.2s ease;
 
     &:hover {
-      background: var(--neo-cyan);
-      color: var(--deep-sea);
+      background: var(--theme-accent-2);
+      color: var(--theme-bg-app);
     }
   }
 }
 
 .lang-button {
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--ash-blue);
+  background: color-mix(in srgb, var(--theme-bg-sunken) 30%, transparent);
+  border: 1px solid var(--theme-text-secondary);
   border-radius: var(--lcars-radius-sm);
-  color: var(--ash-blue);
+  color: var(--theme-text-secondary);
   cursor: pointer;
   font-family: inherit;
   font-size: var(--lcars-font-size-xs, 11px);
@@ -126,12 +123,12 @@
   transition: color 0.15s ease, border-color 0.15s ease;
 
   &:hover {
-    border-color: var(--neo-cyan);
-    color: var(--neo-cyan);
+    border-color: var(--theme-accent-2);
+    color: var(--theme-accent-2);
   }
 
   &--active {
-    border-color: var(--octo-mint);
-    color: var(--octo-mint);
+    border-color: var(--theme-accent);
+    color: var(--theme-text-accent);
   }
 }

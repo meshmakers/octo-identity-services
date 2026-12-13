@@ -1,5 +1,4 @@
-@use '../../../styles/lcars-variables' as *;
-@use '../../../styles/lcars-mixins' as *;
+@use '../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -11,20 +10,20 @@
 }
 
 .description {
-  color: $ash-blue;
+  color: var(--theme-text-secondary);
   margin-bottom: var(--lcars-spacing-lg);
 }
 
 .empty-state {
   text-align: center;
   padding: var(--lcars-spacing-xl);
-  color: $ash-blue;
+  color: var(--theme-text-secondary);
 
   .empty-icon {
     width: 64px;
     height: 64px;
     margin: 0 auto var(--lcars-spacing-md);
-    color: $octo-mint;
+    color: var(--theme-text-accent);
     opacity: 0.5;
 
     svg {
@@ -48,7 +47,7 @@
 .grant-card {
   @include lcars-panel(false);
   padding: var(--lcars-spacing-lg);
-  border-left: 4px solid $octo-mint;
+  border-left: 4px solid var(--theme-accent);
   display: flex;
   flex-direction: column;
 
@@ -58,14 +57,14 @@
     gap: var(--lcars-spacing-md);
     margin-bottom: var(--lcars-spacing-md);
     padding-bottom: var(--lcars-spacing-md);
-    border-bottom: 1px solid rgba($octo-mint, 0.2);
+    border-bottom: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
   }
 
   &__logo {
     width: 40px;
     height: 40px;
     border-radius: var(--lcars-radius-sm);
-    background: rgba($iron-navy, 0.5);
+    background: color-mix(in srgb, var(--theme-bg-elevated) 50%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -86,13 +85,13 @@
   }
 
   &__name {
-    color: #ffffff;
+    color: var(--theme-text-primary);
     font-weight: 600;
     font-size: var(--lcars-font-size-md);
   }
 
   &__url {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
   }
 
@@ -105,7 +104,7 @@
     display: flex;
     gap: var(--lcars-spacing-lg);
     margin-bottom: var(--lcars-spacing-md);
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
   }
 
@@ -120,7 +119,7 @@
 
   &__label {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-xs);
     display: block;
     margin-bottom: var(--lcars-spacing-xs);
@@ -138,14 +137,14 @@
   font-size: var(--lcars-font-size-xs);
   padding: 2px 8px;
   border-radius: var(--lcars-radius-sm);
-  background: rgba($octo-mint, 0.15);
-  color: $octo-mint;
-  border: 1px solid rgba($octo-mint, 0.3);
+  background: color-mix(in srgb, var(--theme-accent) 15%, transparent);
+  color: var(--theme-text-accent);
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 30%, transparent);
 
   &--api {
-    background: rgba($neo-cyan, 0.15);
-    color: $neo-cyan;
-    border-color: rgba($neo-cyan, 0.3);
+    background: color-mix(in srgb, var(--theme-accent-2) 15%, transparent);
+    color: var(--theme-accent-2);
+    border-color: color-mix(in srgb, var(--theme-accent-2) 30%, transparent);
   }
 }
 
@@ -167,20 +166,20 @@
 }
 
 .lcars-success-message {
-  background: rgba(#4caf50, 0.1);
-  border: 1px solid rgba(#4caf50, 0.3);
+  background: color-mix(in srgb, var(--theme-status-success) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-success) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: #4caf50;
+  color: var(--theme-status-success);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
   text-align: center;
 }
 
 .lcars-error-message {
-  background: rgba($bubblegum, 0.1);
-  border: 1px solid rgba($bubblegum, 0.3);
+  background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-error) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: $bubblegum;
+  color: var(--theme-status-error);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
 }
@@ -195,15 +194,15 @@
   &__spinner {
     width: 40px;
     height: 40px;
-    border: 3px solid rgba($octo-mint, 0.2);
-    border-top-color: $octo-mint;
+    border: 3px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+    border-top-color: var(--theme-accent);
     border-radius: 50%;
     animation: spin 1s linear infinite;
   }
 
   &__text {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 }
 

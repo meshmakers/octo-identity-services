@@ -1,13 +1,12 @@
-@use '../../../../styles/lcars-variables' as *;
-@use '../../../../styles/lcars-mixins' as *;
+@use '../../../../styles/legacy-shim' as *;
 
 .lcars-scope-list {
   &__header {
     @include lcars-uppercase-label;
-    color: var(--octo-mint);
+    color: var(--theme-text-accent);
     margin-bottom: var(--lcars-spacing-md);
     padding-bottom: var(--lcars-spacing-sm);
-    border-bottom: 1px solid rgba($octo-mint, 0.2);
+    border-bottom: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
   }
 
   &__items {
@@ -26,12 +25,12 @@
   transition: background var(--lcars-transition-fast);
 
   &:hover {
-    background: rgba($octo-mint, 0.05);
+    background: color-mix(in srgb, var(--theme-accent) 5%, transparent);
   }
 
   &--emphasized {
-    background: rgba($octo-mint, 0.08);
-    border-left: 3px solid var(--octo-mint);
+    background: color-mix(in srgb, var(--theme-accent) 8%, transparent);
+    border-left: 3px solid var(--theme-accent);
     padding-left: calc(var(--lcars-spacing-sm) - 3px);
   }
 
@@ -41,20 +40,20 @@
     height: 18px;
     margin-top: 2px;
     appearance: none;
-    border: 1px solid rgba($ash-blue, 0.5);
-    background: rgba($deep-sea, 0.8);
+    border: 1px solid color-mix(in srgb, var(--theme-text-secondary) 50%, transparent);
+    background: color-mix(in srgb, var(--theme-bg-app) 80%, transparent);
     border-radius: var(--lcars-radius-sm);
     cursor: pointer;
     transition: all var(--lcars-transition-fast);
     position: relative;
 
     &:hover:not(:disabled) {
-      border-color: rgba($octo-mint, 0.5);
+      border-color: color-mix(in srgb, var(--theme-accent) 50%, transparent);
     }
 
     &:checked {
-      background: var(--octo-mint);
-      border-color: var(--octo-mint);
+      background: var(--theme-accent);
+      border-color: var(--theme-accent);
 
       &::after {
         content: '';
@@ -63,7 +62,7 @@
         left: 6px;
         width: 4px;
         height: 8px;
-        border: solid #000;
+        border: solid var(--theme-text-on-accent);
         border-width: 0 2px 2px 0;
         transform: rotate(45deg);
       }
@@ -75,7 +74,7 @@
     }
 
     &:focus-visible {
-      outline: 2px solid var(--octo-mint);
+      outline: 2px solid var(--theme-accent);
       outline-offset: 2px;
     }
   }
@@ -89,7 +88,7 @@
   }
 
   &__name {
-    color: #ffffff;
+    color: var(--theme-text-primary);
     font-weight: 500;
     font-size: var(--lcars-font-size-base);
     display: flex;
@@ -98,16 +97,16 @@
   }
 
   &__description {
-    color: var(--ash-blue);
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
   }
 
   &__required {
     @include lcars-uppercase-label;
-    color: var(--toffee);
+    color: var(--theme-status-warning);
     font-size: var(--lcars-font-size-xs);
     padding: 2px 6px;
-    background: rgba($toffee, 0.15);
+    background: color-mix(in srgb, var(--theme-status-warning) 15%, transparent);
     border-radius: var(--lcars-radius-sm);
   }
 }

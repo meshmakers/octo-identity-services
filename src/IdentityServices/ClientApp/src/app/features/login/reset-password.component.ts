@@ -3,9 +3,18 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
+import { faCircleCheck, faCircleXmark } from '@fortawesome/free-solid-svg-icons';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  httpErrorMessage,
+  RESET_PASSWORD_MESSAGES,
+  serverMessageKey,
+  serverMessageText,
+  TOO_MANY_ATTEMPTS_KEY
+} from '../../core/utils/server-message';
 
 @Component({
   selector: 'app-reset-password',
@@ -15,175 +24,116 @@ import { AuthApiService } from '../../core/services/auth-api.service';
     FormsModule,
     RouterLink,
     TranslatePipe,
-    LcarsPanelComponent,
-    LcarsHeaderComponent
+    FontAwesomeModule,
+    AuthCardComponent
   ],
   template: `
-    <div class="lcars-auth-container">
-      <app-lcars-panel>
-        <app-lcars-header
-          [subtitle]="'RESET_PASSWORD.SUBTITLE' | translate"
-          [showUserMenu]="false">
-        </app-lcars-header>
-
-        <!-- Loading State -->
-        <div *ngIf="loading" class="lcars-loading">
-          <div class="lcars-loading__spinner"></div>
-          <span class="lcars-loading__text">{{ 'RESET_PASSWORD.VALIDATING' | translate }}</span>
+    <app-auth-card [title]="titleKey | translate">
+      @if (loading) {
+        <div class="auth-loading" role="status">
+          <span class="auth-spinner" aria-hidden="true"></span>
+          <span>{{ 'RESET_PASSWORD.VALIDATING' | translate }}</span>
         </div>
+      }
 
-        <!-- Invalid Token State -->
-        <div *ngIf="!loading && !tokenValid && !success" class="error-state">
-          <div class="error-icon">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"></circle>
-              <line x1="15" y1="9" x2="9" y2="15"></line>
-              <line x1="9" y1="9" x2="15" y2="15"></line>
-            </svg>
+      @if (!loading && !tokenValid && !success) {
+        <div class="auth-state" data-state="invalid-link">
+          <div class="auth-state__icon">
+            <fa-icon [icon]="icons.invalid" aria-hidden="true"></fa-icon>
           </div>
-          <h3>{{ 'RESET_PASSWORD.INVALID_LINK_TITLE' | translate }}</h3>
-          <p>{{ 'RESET_PASSWORD.INVALID_LINK_TEXT' | translate }}</p>
-          <a [routerLink]="['/', tenantId, 'forgot-password']" class="lcars-button">
-            {{ 'RESET_PASSWORD.REQUEST_NEW_LINK' | translate }}
-          </a>
+          <p class="auth-state__message" role="alert">{{ 'RESET_PASSWORD.INVALID_LINK_TEXT' | translate }}</p>
         </div>
-
-        <!-- Success State -->
-        <div *ngIf="success" class="success-message">
-          <div class="success-icon">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-              <polyline points="22 4 12 14.01 9 11.01"></polyline>
-            </svg>
-          </div>
-          <h3>{{ 'RESET_PASSWORD.SUCCESS_TITLE' | translate }}</h3>
-          <p>{{ 'RESET_PASSWORD.SUCCESS_TEXT' | translate }}</p>
-          <a [routerLink]="['/', tenantId, 'login']" class="lcars-button">
-            {{ 'COMMON.SIGN_IN' | translate }}
-          </a>
+        <a class="auth-btn auth-btn--primary" [routerLink]="['/', tenantId, 'forgot-password']">{{ 'RESET_PASSWORD.REQUEST_NEW_LINK' | translate }}</a>
+        <div class="auth-links">
+          <a [routerLink]="['/', tenantId, 'login']">{{ 'COMMON.BACK_TO_LOGIN' | translate }}</a>
         </div>
+      }
 
-        <!-- Form State -->
-        <form *ngIf="!loading && tokenValid && !success" (ngSubmit)="onSubmit()" class="lcars-form">
-          <div *ngIf="errorMessage" class="lcars-error-message">
-            {{ errorMessage }}
+      @if (success) {
+        <div class="auth-state" data-state="reset-done">
+          <div class="auth-state__icon">
+            <fa-icon [icon]="icons.done" aria-hidden="true"></fa-icon>
           </div>
+          <p class="auth-state__message" role="status">{{ 'RESET_PASSWORD.SUCCESS_TEXT' | translate }}</p>
+        </div>
+        <a class="auth-btn auth-btn--primary" [routerLink]="['/', tenantId, 'login']">{{ 'COMMON.SIGN_IN' | translate }}</a>
+      }
 
-          <div *ngIf="errors && errors.length > 0" class="lcars-error-list">
-            <ul>
-              <li *ngFor="let error of errors">{{ error }}</li>
-            </ul>
-          </div>
+      @if (!loading && tokenValid && !success) {
+        <form (ngSubmit)="onSubmit()" novalidate>
+          @if (errorMessage || errors?.length) {
+            <div class="auth-alert auth-alert--error" role="alert" id="reset-error">
+              @if (errorMessage) { <span>{{ errorMessage }}</span> }
+              @if (linkExpired) {
+                <span> <a [routerLink]="['/', tenantId, 'forgot-password']">{{ 'RESET_PASSWORD.REQUEST_NEW_LINK' | translate }}</a></span>
+              }
+              @if (errors?.length) {
+                <span>{{ 'RESET_PASSWORD.PASSWORD_RULES' | translate }}</span>
+                <ul>
+                  @for (error of errors; track $index) {
+                    <li>{{ error }}</li>
+                  }
+                </ul>
+              }
+            </div>
+          }
 
-          <div class="lcars-form-group">
-            <label class="lcars-label" for="newPassword">{{ 'RESET_PASSWORD.NEW_PASSWORD' | translate }}</label>
+          <div class="auth-field">
+            <label for="newPassword">{{ 'RESET_PASSWORD.NEW_PASSWORD' | translate }}</label>
             <input
+              class="auth-input"
               type="password"
               id="newPassword"
               name="newPassword"
-              class="lcars-input"
               [(ngModel)]="newPassword"
               [disabled]="submitting"
               required
               autocomplete="new-password"
+              [attr.aria-describedby]="errorMessage || errors?.length ? 'reset-error' : null"
               [placeholder]="'RESET_PASSWORD.NEW_PASSWORD_PLACEHOLDER' | translate" />
           </div>
 
-          <div class="lcars-form-group">
-            <label class="lcars-label" for="confirmPassword">{{ 'RESET_PASSWORD.CONFIRM_PASSWORD' | translate }}</label>
+          <div class="auth-field">
+            <label for="confirmPassword">{{ 'RESET_PASSWORD.CONFIRM_PASSWORD' | translate }}</label>
             <input
+              class="auth-input"
               type="password"
               id="confirmPassword"
               name="confirmPassword"
-              class="lcars-input"
               [(ngModel)]="confirmPassword"
               [disabled]="submitting"
               required
               autocomplete="new-password"
+              [attr.aria-invalid]="passwordMismatch"
+              [attr.aria-describedby]="passwordMismatch ? 'reset-mismatch' : null"
               [placeholder]="'RESET_PASSWORD.CONFIRM_PASSWORD_PLACEHOLDER' | translate" />
+            @if (passwordMismatch) {
+              <span class="auth-field__error" id="reset-mismatch" role="alert">{{ 'COMMON.PASSWORDS_MISMATCH' | translate }}</span>
+            }
           </div>
 
-          <div *ngIf="passwordMismatch" class="field-error">
-            {{ 'COMMON.PASSWORDS_MISMATCH' | translate }}
-          </div>
-
-          <div class="lcars-form-actions">
-            <button
-              type="submit"
-              class="lcars-button lcars-button--primary"
-              [disabled]="submitting || !newPassword || !confirmPassword">
-              {{ (submitting ? 'RESET_PASSWORD.SUBMITTING' : 'RESET_PASSWORD.SUBMIT') | translate }}
-            </button>
-          </div>
+          <button
+            type="submit"
+            class="auth-btn auth-btn--primary"
+            [attr.aria-busy]="submitting"
+            [disabled]="submitting || !newPassword || !confirmPassword">
+            @if (submitting) { <span class="auth-spinner" aria-hidden="true"></span> }
+            {{ (submitting ? 'RESET_PASSWORD.SUBMITTING' : 'RESET_PASSWORD.SUBMIT') | translate }}
+          </button>
         </form>
-      </app-lcars-panel>
-    </div>
+      }
+    </app-auth-card>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
-  styles: [`
-    .error-state, .success-message {
-      text-align: center;
-      padding: var(--lcars-spacing-xl) 0;
-    }
-
-    .error-state h3, .success-message h3 {
-      font-size: var(--lcars-font-size-lg);
-      margin-bottom: var(--lcars-spacing-md);
-      text-transform: uppercase;
-    }
-
-    .error-state p, .success-message p {
-      color: var(--ash-blue);
-      margin-bottom: var(--lcars-spacing-xl);
-      line-height: 1.6;
-    }
-
-    .error-state .error-icon {
-      color: var(--error-red, #ff5252);
-      margin-bottom: var(--lcars-spacing-lg);
-    }
-
-    .error-state h3 {
-      color: var(--error-red, #ff5252);
-    }
-
-    .success-message .success-icon {
-      color: var(--octo-mint);
-      margin-bottom: var(--lcars-spacing-lg);
-    }
-
-    .success-message h3 {
-      color: var(--octo-mint);
-    }
-
-    .lcars-error-list {
-      background: rgba(255, 82, 82, 0.1);
-      border: 1px solid var(--error-red, #ff5252);
-      border-radius: var(--lcars-radius-sm);
-      padding: var(--lcars-spacing-md);
-      margin-bottom: var(--lcars-spacing-lg);
-    }
-
-    .lcars-error-list ul {
-      margin: 0;
-      padding-left: var(--lcars-spacing-lg);
-      color: var(--error-red, #ff5252);
-      font-size: var(--lcars-font-size-sm);
-    }
-
-    .field-error {
-      color: var(--error-red, #ff5252);
-      font-size: var(--lcars-font-size-sm);
-      margin-top: calc(-1 * var(--lcars-spacing-sm));
-      margin-bottom: var(--lcars-spacing-md);
-    }
-  `]
+  styles: [':host { display: block; }']
 })
 export class ResetPasswordComponent implements OnInit {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private authApi = inject(AuthApiService);
   private translate = inject(TranslateService);
+
+  protected readonly icons = { invalid: faCircleXmark, done: faCircleCheck };
 
   email = '';
   token = '';
@@ -197,6 +147,20 @@ export class ResetPasswordComponent implements OnInit {
   errorMessage?: string;
   errors?: string[];
   tenantId = 'System';
+
+  /** Set when the server refused the token on submit: the alert then offers "Request new link". */
+  linkExpired = false;
+
+  /** Card title per state: invalid link, done, or the form. */
+  get titleKey(): string {
+    if (this.success) {
+      return 'RESET_PASSWORD.SUCCESS_TITLE';
+    }
+    if (!this.loading && !this.tokenValid) {
+      return 'RESET_PASSWORD.INVALID_LINK_TITLE';
+    }
+    return 'RESET_PASSWORD.SUBTITLE';
+  }
 
   get passwordMismatch(): boolean {
     return this.confirmPassword.length > 0 && this.newPassword !== this.confirmPassword;
@@ -240,6 +204,7 @@ export class ResetPasswordComponent implements OnInit {
     this.submitting = true;
     this.errorMessage = undefined;
     this.errors = undefined;
+    this.linkExpired = false;
 
     this.authApi.resetPassword({
       email: this.email,
@@ -252,15 +217,33 @@ export class ResetPasswordComponent implements OnInit {
         if (result.success) {
           this.success = true;
         } else {
-          this.errorMessage = result.errorMessage;
-          this.errors = result.errors;
+          this.showError(result.errorMessage, result.errors, false);
         }
       },
-      error: (error) => {
+      error: (error: unknown) => {
         this.submitting = false;
-        this.errorMessage = error.error?.errorMessage || this.translate.instant('RESET_PASSWORD.ERROR_GENERIC');
-        this.errors = error.error?.errors;
+        const body = (error as { error?: { errors?: string[] } } | null)?.error;
+        const rateLimited = error instanceof HttpErrorResponse && error.status === 429;
+        this.showError(httpErrorMessage(error), body?.errors, rateLimited);
       }
     });
+  }
+
+  /**
+   * Shows a refused reset inline: a known server sentence becomes a translated text (an
+   * expired token adds "Request new link"), an unknown one is shown as the server sends it, and the
+   * password-rule errors are listed under a translated heading (ASP.NET Identity's own words).
+   */
+  private showError(message: string | undefined, errors: string[] | undefined, rateLimited: boolean): void {
+    this.errors = errors?.length ? errors : undefined;
+    this.linkExpired = serverMessageKey(message, RESET_PASSWORD_MESSAGES) === 'RESET_PASSWORD.ERROR_LINK_EXPIRED';
+    if (rateLimited) {
+      this.errorMessage = this.translate.instant(TOO_MANY_ATTEMPTS_KEY);
+    } else if (!message && this.errors) {
+      // The rule list says it all; a generic sentence on top would only repeat "failed".
+      this.errorMessage = undefined;
+    } else {
+      this.errorMessage = serverMessageText(this.translate, message, RESET_PASSWORD_MESSAGES, 'RESET_PASSWORD.ERROR_GENERIC');
+    }
   }
 }

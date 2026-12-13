@@ -3,197 +3,124 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
+import { httpErrorText, serverMessageText, TWO_FACTOR_MESSAGES } from '../../core/utils/server-message';
 
 type TwoFactorMethod = 'totp' | 'email' | 'recovery';
 
 @Component({
   selector: 'app-two-factor-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, LcarsPanelComponent, LcarsHeaderComponent],
+  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, AuthCardComponent],
   template: `
-    <div class="lcars-auth-container">
-      <app-lcars-panel>
-        <app-lcars-header [subtitle]="'TWO_FACTOR_LOGIN.SUBTITLE' | translate"></app-lcars-header>
-
-        <!-- Method Tabs -->
-        <div class="method-tabs">
-          <button
-            *ngIf="canUseTotp"
-            type="button"
-            class="method-tab"
-            [class.method-tab--active]="activeMethod === 'totp'"
-            (click)="setMethod('totp')">
+    <app-auth-card [title]="'TWO_FACTOR_LOGIN.SUBTITLE' | translate">
+      <div class="auth-tabs" role="group" [attr.aria-label]="'TWO_FACTOR_LOGIN.METHOD' | translate">
+        @if (canUseTotp) {
+          <button type="button" class="auth-tab" [class.auth-tab--active]="activeMethod === 'totp'"
+            [attr.aria-pressed]="activeMethod === 'totp'" (click)="setMethod('totp')">
             {{ 'TWO_FACTOR_LOGIN.TAB_AUTHENTICATOR' | translate }}
           </button>
-          <button
-            *ngIf="canUseEmail"
-            type="button"
-            class="method-tab"
-            [class.method-tab--active]="activeMethod === 'email'"
-            (click)="setMethod('email')">
+        }
+        @if (canUseEmail) {
+          <button type="button" class="auth-tab" [class.auth-tab--active]="activeMethod === 'email'"
+            [attr.aria-pressed]="activeMethod === 'email'" (click)="setMethod('email')">
             {{ 'TWO_FACTOR_LOGIN.TAB_EMAIL' | translate }}
           </button>
-          <button
-            type="button"
-            class="method-tab"
-            [class.method-tab--active]="activeMethod === 'recovery'"
-            (click)="setMethod('recovery')">
-            {{ 'TWO_FACTOR_LOGIN.TAB_RECOVERY' | translate }}
-          </button>
-        </div>
+        }
+        <button type="button" class="auth-tab" [class.auth-tab--active]="activeMethod === 'recovery'"
+          [attr.aria-pressed]="activeMethod === 'recovery'" (click)="setMethod('recovery')">
+          {{ 'TWO_FACTOR_LOGIN.TAB_RECOVERY' | translate }}
+        </button>
+      </div>
 
-        <div *ngIf="errorMessage" class="lcars-error-message">
-          {{ errorMessage }}
-        </div>
+      @if (errorMessage) {
+        <div class="auth-alert auth-alert--error" role="alert" id="two-factor-error">{{ errorMessage }}</div>
+      }
 
-        <!-- TOTP Method -->
-        <form *ngIf="activeMethod === 'totp'" (ngSubmit)="onSubmitTotp()">
-          <p class="method-description">
-            {{ 'TWO_FACTOR_LOGIN.TOTP_DESCRIPTION' | translate }}
-          </p>
-
-          <div class="lcars-form-group">
+      @if (activeMethod === 'totp') {
+        <form (ngSubmit)="onSubmitTotp()" novalidate>
+          <p class="auth-intro">{{ 'TWO_FACTOR_LOGIN.TOTP_DESCRIPTION' | translate }}</p>
+          <div class="auth-field">
             <label for="totpCode">{{ 'TWO_FACTOR_LOGIN.CODE_LABEL' | translate }}</label>
-            <input
-              type="text"
-              id="totpCode"
-              name="totpCode"
-              [(ngModel)]="totpCode"
-              placeholder="000000"
-              maxlength="6"
-              autocomplete="one-time-code"
-              [disabled]="submitting" />
+            <input class="auth-input auth-input--code" type="text" id="totpCode" name="totpCode"
+              [(ngModel)]="totpCode" placeholder="000000" maxlength="6" inputmode="numeric"
+              autocomplete="one-time-code" [disabled]="submitting"
+              [attr.aria-describedby]="errorMessage ? 'two-factor-error' : null" />
           </div>
-
-          <div class="lcars-form-group lcars-checkbox-group">
-            <label class="lcars-checkbox">
-              <input
-                type="checkbox"
-                [(ngModel)]="rememberMachine"
-                name="rememberMachine"
-                [disabled]="submitting" />
-              <span class="lcars-checkbox__label">{{ 'TWO_FACTOR_LOGIN.REMEMBER_MACHINE' | translate }}</span>
-            </label>
+          <div class="auth-check">
+            <input type="checkbox" id="rememberMachine" name="rememberMachine"
+              [(ngModel)]="rememberMachine" [disabled]="submitting" />
+            <label for="rememberMachine">{{ 'TWO_FACTOR_LOGIN.REMEMBER_MACHINE' | translate }}</label>
           </div>
-
-          <div class="lcars-actions">
-            <button
-              type="submit"
-              class="lcars-button-primary"
-              [disabled]="submitting || totpCode.length < 6">
-              {{ (submitting ? 'COMMON.VERIFYING' : 'COMMON.VERIFY') | translate }}
-            </button>
-          </div>
+          <button type="submit" class="auth-btn auth-btn--primary" [attr.aria-busy]="submitting"
+            [disabled]="submitting || totpCode.length < 6">
+            @if (submitting) { <span class="auth-spinner" aria-hidden="true"></span> }
+            {{ (submitting ? 'COMMON.VERIFYING' : 'COMMON.VERIFY') | translate }}
+          </button>
         </form>
+      }
 
-        <!-- Email Method -->
-        <form *ngIf="activeMethod === 'email'" (ngSubmit)="onSubmitEmail()">
-          <p class="method-description">
-            {{ 'TWO_FACTOR_LOGIN.EMAIL_DESCRIPTION' | translate }}
-          </p>
-
-          <div *ngIf="!emailSent" class="lcars-actions">
-            <button
-              type="button"
-              class="lcars-button-primary"
-              [disabled]="sendingEmail"
-              (click)="sendEmailCode()">
+      @if (activeMethod === 'email') {
+        <form (ngSubmit)="onSubmitEmail()" novalidate>
+          <p class="auth-intro">{{ 'TWO_FACTOR_LOGIN.EMAIL_DESCRIPTION' | translate }}</p>
+          @if (!emailSent) {
+            <button type="button" class="auth-btn auth-btn--primary" [attr.aria-busy]="sendingEmail"
+              [disabled]="sendingEmail" (click)="sendEmailCode()">
+              @if (sendingEmail) { <span class="auth-spinner" aria-hidden="true"></span> }
               {{ (sendingEmail ? 'COMMON.SENDING' : 'COMMON.SEND_CODE') | translate }}
             </button>
-          </div>
-
-          <ng-container *ngIf="emailSent">
-            <div class="success-message">
-              {{ 'TWO_FACTOR_LOGIN.EMAIL_SENT' | translate }}
-            </div>
-
-            <div class="lcars-form-group">
+          } @else {
+            <div class="auth-alert auth-alert--success" role="status">{{ 'TWO_FACTOR_LOGIN.EMAIL_SENT' | translate }}</div>
+            <div class="auth-field">
               <label for="emailCode">{{ 'TWO_FACTOR_LOGIN.EMAIL_CODE_LABEL' | translate }}</label>
-              <input
-                type="text"
-                id="emailCode"
-                name="emailCode"
-                [(ngModel)]="emailCode"
-                placeholder="000000"
-                maxlength="6"
-                autocomplete="one-time-code"
-                [disabled]="submitting" />
+              <input class="auth-input auth-input--code" type="text" id="emailCode" name="emailCode"
+                [(ngModel)]="emailCode" placeholder="000000" maxlength="6" inputmode="numeric"
+                autocomplete="one-time-code" [disabled]="submitting"
+                [attr.aria-describedby]="errorMessage ? 'two-factor-error' : null" />
             </div>
-
-            <div class="lcars-form-group lcars-checkbox-group">
-              <label class="lcars-checkbox">
-                <input
-                  type="checkbox"
-                  [(ngModel)]="rememberMachine"
-                  name="rememberMachineEmail"
-                  [disabled]="submitting" />
-                <span class="lcars-checkbox__label">{{ 'TWO_FACTOR_LOGIN.REMEMBER_MACHINE' | translate }}</span>
-              </label>
+            <div class="auth-check">
+              <input type="checkbox" id="rememberMachineEmail" name="rememberMachineEmail"
+                [(ngModel)]="rememberMachine" [disabled]="submitting" />
+              <label for="rememberMachineEmail">{{ 'TWO_FACTOR_LOGIN.REMEMBER_MACHINE' | translate }}</label>
             </div>
-
-            <div class="lcars-actions">
-              <button
-                type="submit"
-                class="lcars-button-primary"
-                [disabled]="submitting || emailCode.length < 6">
-                {{ (submitting ? 'COMMON.VERIFYING' : 'COMMON.VERIFY') | translate }}
-              </button>
-              <button
-                type="button"
-                class="lcars-button-outline"
-                [disabled]="sendingEmail"
-                (click)="sendEmailCode()">
-                {{ 'TWO_FACTOR_LOGIN.RESEND_CODE' | translate }}
-              </button>
-            </div>
-          </ng-container>
-        </form>
-
-        <!-- Recovery Method -->
-        <form *ngIf="activeMethod === 'recovery'" (ngSubmit)="onSubmitRecovery()">
-          <div class="warning-message">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-            </svg>
-            <p>{{ 'TWO_FACTOR_LOGIN.RECOVERY_WARNING' | translate }}</p>
-          </div>
-
-          <div class="lcars-form-group">
-            <label for="recoveryCode">{{ 'TWO_FACTOR_LOGIN.RECOVERY_CODE_LABEL' | translate }}</label>
-            <input
-              type="text"
-              id="recoveryCode"
-              name="recoveryCode"
-              [(ngModel)]="recoveryCode"
-              placeholder="XXXX-XXXX"
-              autocomplete="off"
-              [disabled]="submitting" />
-          </div>
-
-          <div class="lcars-actions">
-            <button
-              type="submit"
-              class="lcars-button-primary"
-              [disabled]="submitting || recoveryCode.length < 8">
-              {{ (submitting ? 'COMMON.VERIFYING' : 'TWO_FACTOR_LOGIN.USE_RECOVERY_CODE') | translate }}
+            <button type="submit" class="auth-btn auth-btn--primary" [attr.aria-busy]="submitting"
+              [disabled]="submitting || emailCode.length < 6">
+              @if (submitting) { <span class="auth-spinner" aria-hidden="true"></span> }
+              {{ (submitting ? 'COMMON.VERIFYING' : 'COMMON.VERIFY') | translate }}
             </button>
-          </div>
+            <button type="button" class="auth-btn auth-btn--secondary" [disabled]="sendingEmail" (click)="sendEmailCode()">
+              {{ 'TWO_FACTOR_LOGIN.RESEND_CODE' | translate }}
+            </button>
+          }
         </form>
+      }
 
-        <!-- Back to Login -->
-        <div class="back-link">
-          <a [routerLink]="['..', 'login']" [queryParams]="{ ReturnUrl: returnUrl }">
-            {{ 'COMMON.BACK_TO_LOGIN' | translate }}
-          </a>
-        </div>
-      </app-lcars-panel>
-    </div>
+      @if (activeMethod === 'recovery') {
+        <form (ngSubmit)="onSubmitRecovery()" novalidate>
+          <div class="auth-alert auth-alert--warning">{{ 'TWO_FACTOR_LOGIN.RECOVERY_WARNING' | translate }}</div>
+          <div class="auth-field">
+            <label for="recoveryCode">{{ 'TWO_FACTOR_LOGIN.RECOVERY_CODE_LABEL' | translate }}</label>
+            <input class="auth-input auth-input--code" type="text" id="recoveryCode" name="recoveryCode"
+              [(ngModel)]="recoveryCode" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="off"
+              spellcheck="false" [disabled]="submitting"
+              [attr.aria-describedby]="errorMessage ? 'two-factor-error' : null" />
+          </div>
+          <button type="submit" class="auth-btn auth-btn--primary" [attr.aria-busy]="submitting"
+            [disabled]="submitting || recoveryCode.length < 8">
+            @if (submitting) { <span class="auth-spinner" aria-hidden="true"></span> }
+            {{ (submitting ? 'COMMON.VERIFYING' : 'TWO_FACTOR_LOGIN.USE_RECOVERY_CODE') | translate }}
+          </button>
+        </form>
+      }
+
+      <div class="auth-links">
+        <a [routerLink]="['..', 'login']" [queryParams]="{ ReturnUrl: returnUrl }">{{ 'COMMON.BACK_TO_LOGIN' | translate }}</a>
+      </div>
+    </app-auth-card>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrl: './two-factor-login.component.scss'
+  styles: [':host { display: block; }']
 })
 export class TwoFactorLoginComponent implements OnInit {
   private route = inject(ActivatedRoute);
@@ -272,12 +199,12 @@ export class TwoFactorLoginComponent implements OnInit {
         if (result.success) {
           this.emailSent = true;
         } else {
-          this.errorMessage = result.errorMessage || this.translate.instant('TWO_FACTOR_LOGIN.ERROR_SEND_EMAIL');
+          this.errorMessage = serverMessageText(this.translate, result.errorMessage, TWO_FACTOR_MESSAGES, 'TWO_FACTOR_LOGIN.ERROR_SEND_EMAIL');
         }
       },
       error: (error) => {
         this.sendingEmail = false;
-        this.errorMessage = error.error?.message || this.translate.instant('TWO_FACTOR_LOGIN.ERROR_SEND_EMAIL');
+        this.errorMessage = httpErrorText(this.translate, error, TWO_FACTOR_MESSAGES, 'TWO_FACTOR_LOGIN.ERROR_SEND_EMAIL');
       }
     });
   }
@@ -320,12 +247,12 @@ export class TwoFactorLoginComponent implements OnInit {
         this.router.navigate(['/', this.tenantId, 'manage']);
       }
     } else {
-      this.errorMessage = result.errorMessage || this.translate.instant('TWO_FACTOR_LOGIN.ERROR_VERIFICATION_FAILED');
+      this.errorMessage = serverMessageText(this.translate, result.errorMessage, TWO_FACTOR_MESSAGES, 'TWO_FACTOR_LOGIN.ERROR_VERIFICATION_FAILED');
     }
   }
 
-  private handleError(error: any): void {
+  private handleError(error: unknown): void {
     this.submitting = false;
-    this.errorMessage = error.error?.message || this.translate.instant('COMMON.ERROR_GENERIC');
+    this.errorMessage = httpErrorText(this.translate, error, TWO_FACTOR_MESSAGES, 'COMMON.ERROR_GENERIC');
   }
 }

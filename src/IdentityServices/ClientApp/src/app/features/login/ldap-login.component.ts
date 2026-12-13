@@ -3,10 +3,10 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
 import { LdapLoginRequest } from '../../core/models/login.models';
+import { httpErrorText, LDAP_MESSAGES, serverMessageText } from '../../core/utils/server-message';
 
 @Component({
   selector: 'app-ldap-login',
@@ -15,8 +15,7 @@ import { LdapLoginRequest } from '../../core/models/login.models';
     CommonModule,
     FormsModule,
     TranslatePipe,
-    LcarsPanelComponent,
-    LcarsHeaderComponent
+    AuthCardComponent
   ],
   templateUrl: './ldap-login.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -75,12 +74,14 @@ export class LdapLoginComponent implements OnInit {
         if (result.success && result.redirectUrl) {
           window.location.href = result.redirectUrl;
         } else {
-          this.errorMessage = result.errorMessage || this.translate.instant('LDAP_LOGIN.ERROR_AUTH_FAILED');
+          // A failed bind ("Invalid username or password") ends in the translated "check your username
+          // and password" text; a directory text the map does not know is shown as the server sends it.
+          this.errorMessage = serverMessageText(this.translate, result.errorMessage, LDAP_MESSAGES, 'LDAP_LOGIN.ERROR_AUTH_FAILED');
         }
       },
-      error: (error) => {
+      error: (error: unknown) => {
         this.submitting = false;
-        this.errorMessage = error.error?.message || this.translate.instant('LDAP_LOGIN.ERROR_AUTH_GENERIC');
+        this.errorMessage = httpErrorText(this.translate, error, LDAP_MESSAGES, 'LDAP_LOGIN.ERROR_AUTH_GENERIC');
       }
     });
   }

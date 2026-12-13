@@ -1,5 +1,4 @@
-@use '../../../styles/lcars-variables' as *;
-@use '../../../styles/lcars-mixins' as *;
+@use '../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -15,7 +14,7 @@
 }
 
 .device-description {
-  color: $ash-blue;
+  color: var(--theme-text-secondary);
   font-size: var(--lcars-font-size-base);
   margin-bottom: var(--lcars-spacing-xl);
 }
@@ -26,7 +25,7 @@
 
   label {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 }
 
@@ -51,10 +50,10 @@
 }
 
 .lcars-error-message {
-  background: rgba($bubblegum, 0.1);
-  border: 1px solid rgba($bubblegum, 0.3);
+  background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-error) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: $bubblegum;
+  color: var(--theme-status-error);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
   font-size: var(--lcars-font-size-sm);

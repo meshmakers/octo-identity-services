@@ -1,52 +1,49 @@
 import { Component, inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
+import { faCircleCheck } from '@fortawesome/free-solid-svg-icons';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 
+/**
+ * Logged-out page on the Deep Sea sign-in card. The way back is the primary action: to
+ * the application when the logout carried a post-logout return address, otherwise to sign-in.
+ * Reading `returnUri` is unchanged.
+ */
 @Component({
   selector: 'app-logged-out',
   standalone: true,
-  imports: [CommonModule, TranslatePipe, LcarsPanelComponent, LcarsHeaderComponent],
+  imports: [TranslatePipe, FontAwesomeModule, AuthCardComponent],
   template: `
-    <div class="lcars-auth-container">
-      <app-lcars-panel variant="success">
-        <app-lcars-header
-          [subtitle]="'LOGGED_OUT.SUBTITLE' | translate">
-        </app-lcars-header>
-
-        <div class="logged-out-content">
-          <div class="success-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-              <polyline points="22 4 12 14.01 9 11.01"></polyline>
-            </svg>
-          </div>
-
-          <p class="logged-out-message">
-            {{ 'LOGGED_OUT.MESSAGE' | translate }}
-          </p>
-
-          <div class="lcars-actions">
-            @if (returnUri) {
-              <a [href]="returnUri" class="lcars-button-primary">
-                {{ 'LOGGED_OUT.RETURN_TO_APP' | translate }}
-              </a>
-            }
-            <a [href]="'/' + tenantId + '/login'" class="lcars-button-outline">
-              {{ 'LOGGED_OUT.SIGN_IN_AGAIN' | translate }}
-            </a>
-          </div>
+    <app-auth-card [title]="'LOGGED_OUT.TITLE' | translate">
+      <div class="auth-state">
+        <div class="auth-state__icon logged-out__icon">
+          <fa-icon [icon]="icons.done" aria-hidden="true"></fa-icon>
         </div>
-      </app-lcars-panel>
-    </div>
+        <p class="auth-state__message" role="status">{{ 'LOGGED_OUT.MESSAGE' | translate }}</p>
+      </div>
+
+      @if (returnUri) {
+        <a class="auth-btn auth-btn--primary" data-testid="logged-out-return" [href]="returnUri">
+          {{ 'LOGGED_OUT.RETURN_TO_APP' | translate }}
+        </a>
+        <div class="auth-links">
+          <a data-testid="logged-out-sign-in" [href]="signInUrl">{{ 'LOGGED_OUT.SIGN_IN_AGAIN' | translate }}</a>
+        </div>
+      } @else {
+        <a class="auth-btn auth-btn--primary" data-testid="logged-out-sign-in" [href]="signInUrl">
+          {{ 'LOGGED_OUT.SIGN_IN_AGAIN' | translate }}
+        </a>
+      }
+    </app-auth-card>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './logged-out.component.scss'
 })
 export class LoggedOutComponent implements OnInit {
   private route = inject(ActivatedRoute);
+
+  protected readonly icons = { done: faCircleCheck };
 
   returnUri: string | null = null;
 
@@ -56,5 +53,9 @@ export class LoggedOutComponent implements OnInit {
 
   get tenantId(): string {
     return this.route.snapshot.params['tenantId'] || 'System';
+  }
+
+  get signInUrl(): string {
+    return '/' + this.tenantId + '/login';
   }
 }
