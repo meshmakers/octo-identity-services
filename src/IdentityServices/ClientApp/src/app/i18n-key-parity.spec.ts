@@ -6,7 +6,7 @@ import de from '../assets/i18n/de.json';
  * story of Feature AB#8537 and AB#8538). A key that exists in one language only shows the raw key to
  * the users of the other.
  */
-type Tree = { [key: string]: string | Tree };
+interface Tree { [key: string]: string | Tree }
 
 function flatten(tree: Tree, prefix = ''): Map<string, string> {
   const result = new Map<string, string>();
@@ -44,7 +44,7 @@ describe('i18n en/de key parity (AB#8542)', () => {
 
   it('uses the same placeholders in both languages', () => {
     const differing = [...enKeys.entries()]
-      .filter(([key, text]) => deKeys.has(key))
+      .filter(([key]) => deKeys.has(key))
       .filter(([key, text]) => placeholders(text).join(',') !== placeholders(deKeys.get(key)!).join(','))
       .map(([key]) => key);
     expect(differing).toEqual([]);
