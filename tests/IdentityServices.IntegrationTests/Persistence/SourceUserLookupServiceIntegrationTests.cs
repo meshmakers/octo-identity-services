@@ -107,14 +107,20 @@ public class SourceUserLookupServiceIntegrationTests : IClassFixture<IdentitySer
     private sealed record Hierarchy(string Root, string Target, string Sibling, string SiblingUserName,
         string SiblingEmail, string RootUserName);
 
-    private async Task<Hierarchy> ArrangeAsync()
+    /// <summary>The hierarchy is built once per class (every tenant setup imports the whole seed); the tests only read it.</summary>
+    private Task<Hierarchy> ArrangeAsync() => _fixture.GetOrCreateSharedAsync("hierarchy", BuildHierarchyAsync);
+
+    private async Task<Hierarchy> BuildHierarchyAsync()
     {
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
         var root = systemContext.TenantId;
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(root);
         var target = await CreateChildAsync(systemContext, NewId("tgt"));
         var sibling = await CreateChildAsync(systemContext, NewId("sib"));
+        // The setups (each imports the whole seed) do not depend on each other, so they run side by side.
+        var setups = new[] { root, target, sibling }.Select(t =>
+            _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(t));
+        await Task.WhenAll(setups);
 
         var siblingUserName = NewId("alice");
         var siblingEmail = $"{siblingUserName}@secret.example";
@@ -137,7 +143,6 @@ public class SourceUserLookupServiceIntegrationTests : IClassFixture<IdentitySer
             await session.CommitTransactionAsync();
         }
 
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(tenantId);
         return tenantId;
     }
 

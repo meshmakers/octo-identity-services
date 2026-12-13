@@ -560,7 +560,7 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
         while (DateTimeOffset.UtcNow < deadline)
         {
             using var scope = CreateScope();
-            if (await scope.ServiceProvider.GetRequiredService<ITenantRegistry>().TryGetRepositoryAsync(tenantId) != null)
+            if (await scope.ServiceProvider.IsTenantKnownAsync(tenantId))
             {
                 return tenantId;
             }

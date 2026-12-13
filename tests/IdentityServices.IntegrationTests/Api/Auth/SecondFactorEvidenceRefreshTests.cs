@@ -250,7 +250,7 @@ public class SecondFactorEvidenceRefreshTests : IntegrationTestBase
         while (DateTimeOffset.UtcNow < deadline)
         {
             using var scope = CreateScope();
-            if (await scope.ServiceProvider.GetRequiredService<ITenantRegistry>().TryGetRepositoryAsync(childTenantId) != null)
+            if (await scope.ServiceProvider.IsTenantKnownAsync(childTenantId))
             {
                 return childTenantId;
             }

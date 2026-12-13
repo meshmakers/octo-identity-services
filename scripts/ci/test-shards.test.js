@@ -105,3 +105,6 @@ test('plan writes the files the pipeline reads', () => {
   assert.strictEqual(check.status, 1, 'the full list is not the list of shard 1');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// The duration report tests ride along: the build job runs only this file (`node --test scripts/ci/test-shards.test.js`).
+require("./test-duration-report.test.js");

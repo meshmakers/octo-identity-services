@@ -136,6 +136,8 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
     {
         var h = await ArrangeAsync();
         var controller = CreateController(CrossTenantAncestryMode.Enforce);
+        var targetRepo = (await _fixture.GetSystemContext().TryFindTenantRepositoryAsync(h.Target))!;
+        var mappingsBefore = await CountAsync<RtExternalTenantUserMapping>(targetRepo);
 
         var result = await CreateMappingAsync(controller, withGroups, h.Target, h.Stranger, h.StrangerUser);
 
@@ -143,8 +145,7 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
         problem.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         problem.Value.Should().BeOfType<ProblemDetails>()
             .Which.Extensions["code"].Should().Be(CrossTenantAncestryProblems.SourceTenantNotAncestorCode);
-        var targetRepo = (await _fixture.GetSystemContext().TryFindTenantRepositoryAsync(h.Target))!;
-        (await CountAsync<RtExternalTenantUserMapping>(targetRepo)).Should().Be(0);
+        (await CountAsync<RtExternalTenantUserMapping>(targetRepo)).Should().Be(mappingsBefore);
     }
 
     [Theory]
@@ -155,7 +156,9 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
         var h = await ArrangeAsync();
         var controller = CreateController(CrossTenantAncestryMode.Enforce);
 
-        var result = await CreateMappingAsync(controller, withGroups, h.Target, h.Parent, h.ParentUser);
+        var ownSourceUser = await CreateUserAsync(h.Parent, NewId("paru"));
+
+        var result = await CreateMappingAsync(controller, withGroups, h.Target, h.Parent, ownSourceUser);
 
         result.Should().BeOfType<CreatedResult>();
     }
@@ -166,8 +169,10 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
         var h = await ArrangeAsync();
         var log = new CapturingLogger<CrossTenantAncestryGuard>();
 
+        var ownSourceUser = await CreateUserAsync(h.Stranger, NewId("stru"));
+
         var result = await CreateMappingAsync(CreateController(CrossTenantAncestryMode.Warn, log), false, h.Target,
-            h.Stranger, h.StrangerUser);
+            h.Stranger, ownSourceUser);
 
         result.Should().BeOfType<CreatedResult>();
         log.Warnings.Should().Contain(w => w.Contains("CrossTenantAncestry=Warn") &&
@@ -209,16 +214,24 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
     private sealed record Hierarchy(string Root, string Parent, string Target, string Stranger,
         TestUser RootUser, TestUser ParentUser, TestUser StrangerUser);
 
-    private async Task<Hierarchy> ArrangeAsync()
+    /// <summary>
+    ///     The hierarchy is built once per class: every tenant setup imports the whole seed (seconds), and the tests only
+    ///     read it. A test that writes into it uses its own source user and compares before and after.
+    /// </summary>
+    private Task<Hierarchy> ArrangeAsync() => _fixture.GetOrCreateSharedAsync("hierarchy", BuildHierarchyAsync);
+
+    private async Task<Hierarchy> BuildHierarchyAsync()
     {
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
         var root = systemContext.TenantId;
-        await SetupAsync(root);
 
-        var parent = await CreateChildAsync(systemContext, NewId("par"));
-        var target = await CreateChildAsync((await systemContext.TryFindTenantContextAsync(parent))!, NewId("tgt"));
-        var stranger = await CreateChildAsync(systemContext, NewId("str"));
+        var parent = await CreateChildAsync(systemContext, NewId("par"), setup: false);
+        var target = await CreateChildAsync((await systemContext.TryFindTenantContextAsync(parent))!, NewId("tgt"),
+            setup: false);
+        var stranger = await CreateChildAsync(systemContext, NewId("str"), setup: false);
+        // The setups (each imports the whole seed) do not depend on each other, so they run side by side.
+        await Task.WhenAll(SetupAsync(root), SetupAsync(parent), SetupAsync(target), SetupAsync(stranger));
 
         await AddOctoTenantProviderAsync(parent, root);
         await AddOctoTenantProviderAsync(target, parent);
@@ -236,7 +249,7 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
     private async Task SetupAsync(string tenantId)
         => await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(tenantId);
 
-    private async Task<string> CreateChildAsync(ITenantContext parent, string tenantId)
+    private async Task<string> CreateChildAsync(ITenantContext parent, string tenantId, bool setup = true)
     {
         using (var session = await parent.GetAdminSessionAsync())
         {
@@ -253,7 +266,11 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
             }
         }
 
-        await SetupAsync(tenantId);
+        if (setup)
+        {
+            await SetupAsync(tenantId);
+        }
+
         return tenantId;
     }
 

@@ -50,7 +50,7 @@ public class UserDisableTwoFactorMethodTests : IntegrationTestBase, IAsyncDispos
     }
 
     /// <summary>
-    ///     AB#10903: each test builds its own hosts (<see cref="_host" />, <see cref="_revocationFails" />); dispose them
+    ///     Each test builds its own hosts (<see cref="_host" />, <see cref="_revocationFails" />); dispose them
     ///     with the test, otherwise every test's hosts stay alive until the class ends.
     /// </summary>
     public async ValueTask DisposeAsync()

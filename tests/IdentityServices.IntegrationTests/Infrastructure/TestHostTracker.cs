@@ -19,7 +19,7 @@ internal enum TestHostKind
 }
 
 /// <summary>
-///     AB#10903: counts every in-process host of the test process and samples its memory, so host creations and the peak
+///     Counts every in-process host of the test process and samples its memory, so host creations and the peak
 ///     memory of a run are measured instead of estimated, and a host that outlives its owner is found.
 ///     <para>
 ///         Every host is registered with its owner (the factory or fixture that disposes it) and the test class that built
@@ -94,7 +94,7 @@ internal static class TestHostTracker
     internal static readonly TimeSpan ReleaseWait = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    ///     AB#10903: waits (at most <see cref="ReleaseWait" />) until every host of <paramref name="owner" /> is disposed.
+    ///     Waits (at most <see cref="ReleaseWait" />) until every host of <paramref name="owner" /> is disposed.
     ///     Returns in any case; <see cref="AssertOwnerReleased" /> reports what is still undisposed.
     /// </summary>
     internal static Task WaitForReleaseAsync(object owner) => WaitForReleaseAsync(UndisposedOf(owner));
@@ -135,7 +135,7 @@ internal static class TestHostTracker
         }
 
         throw new InvalidOperationException(
-            $"AB#10903 host leak: {leaked.Count} host(s) of {owner.GetType().Name} are still alive after it was disposed: " +
+            $"Host leak: {leaked.Count} host(s) of {owner.GetType().Name} are still alive after it was disposed: " +
             string.Join(", ", leaked.Select(r => $"{r.Kind}#{r.Id} built by {r.TestClass}")) +
             ". Dispose every host (and every WithWebHostBuilder derivative) before its owner ends; see docs/testing.md.");
     }
@@ -240,7 +240,7 @@ internal static class TestHostTracker
     {
         try
         {
-            var process = Process.GetCurrentProcess();
+            using var process = Process.GetCurrentProcess();
             var workingSet = process.WorkingSet64;
             var threads = process.Threads.Count;
             var managed = GC.GetTotalMemory(false);

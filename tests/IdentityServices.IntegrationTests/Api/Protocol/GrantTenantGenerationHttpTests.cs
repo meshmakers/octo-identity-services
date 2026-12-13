@@ -504,7 +504,7 @@ public sealed class GrantTenantGenerationHttpTests : IntegrationTestBase, IDispo
         while (DateTimeOffset.UtcNow < deadline)
         {
             using var scope = services.CreateScope();
-            if (await scope.ServiceProvider.GetRequiredService<ITenantRegistry>().TryGetRepositoryAsync(tenantId) != null)
+            if (await scope.ServiceProvider.IsTenantKnownAsync(tenantId))
             {
                 return;
             }

@@ -230,7 +230,7 @@ and every fixture service provider, samples working set, managed heap, GC heap s
 `[TestHosts] summary` line at the end of the run (`webHosts`, `peakLiveWebHosts`, peak memory, the ten classes with most
 hosts). CI prints the last sample and the summary in *Collect hang evidence* and publishes the file with the hang evidence.
 The leak guard: a factory or fixture whose hosts are not all disposed when it ends fails its class
-(`AB#10903 host leak: …`, naming the hosts and the class that built them); `TestHostLeakGuardTests` pins that the guard counts
+(`Host leak: …`, naming the hosts and the class that built them); `TestHostLeakGuardTests` pins that the guard counts
 and fails, and that a disposed derived host is collectable while its class fixture still runs. For leak hunting set
 `OCTO_TEST_HOST_RETENTION_PROBE=1` (or put an empty file of that name next to the test assembly): every 60 s a forced full GC
 counts the disposed hosts that are still reachable, per class (off by default, because the forced collections lower the peak
@@ -252,8 +252,8 @@ the sampler measures).
   dropped under a live host). A factory and every derivative now wait (at most 30 s,
   `TestHostTracker.WaitForReleaseAsync`) until the container of each of their hosts is disposed.
 
-Measured after the fix (CI build 170894, def 91, the 12 Gi agent): peak working set 7,228 MiB, peak managed heap
-6,968 MiB, peak GC heap 7,553 MiB, peak live web hosts 17, no class-cleanup failure; locally (Mac, run b2759, before the
+Measured after the fix (CI build 170935, def 91, the 12 Gi agent, one test job): peak working set 7,137 MiB, peak managed
+heap 7,021 MiB, peak GC heap 7,033 MiB, peak live web hosts 13, 1,094 web hosts in 20:20 min, no class-cleanup failure; locally (Mac, run b2759, before the
 NLog and dispose-race fixes) peak managed heap 6,092 MiB.
 
 ## Load on the machine
@@ -338,8 +338,9 @@ directory is left on the agent for the next job.
 
 **Shard plan** (`scripts/ci/test-shards.js`, called by `scripts/ci/test-shards.sh`). Nothing is listed by hand. The build job
 discovers the tests of `IdentityServices.IntegrationTests.dll` (`dotnet test --list-tests`) and distributes the test **classes**
-heaviest first to the lightest shard; the weight of a class is its number of tests plus 3 (one test host per class). The unit
-test projects are one more item of weight 150 and run in the shard that gets it. The same discovery list gives the same plan.
+heaviest first to the lightest shard; the weight of a class is its number of tests plus 3 (one test host per class), or the
+weight in `test-shards.json` (`classWeights`, about its measured seconds in a CI run, for the classes that ran 80 seconds or
+longer). The unit test projects are one more item (`unitTestsWeight`, 30) and run in the shard that gets it. The same discovery list gives the same plan.
 A **new test class lands in a shard on its own**; there is nothing to register. To rebalance after a measurement, give a class a
 weight in `tests/IdentityServices.IntegrationTests/test-shards.json` (`classWeights`: `{"Ns.Class": 120}`), or change
 `classCost` / `unitTestsWeight`. To run more or fewer shards change the `testShards` parameter of `azure-pipelines.yml`
@@ -371,3 +372,37 @@ off. To add another file to the npm-only list change `NPM_ONLY_REGEX` in the scr
 **Reading a shard run.** Test results are published per shard (run title *Identity integration tests, shard n*); the hang
 evidence artifact is `hang-evidence-test_shard_<n>-<attempt>`. The plan table is on the build summary page. The `[Long Running Test]`
 lines, the blame-hang evidence and the Mongo samples of "Hang evidence in CI" apply to every shard unchanged.
+
+## Slow tests
+
+**Report on every run.** The step *Slowest tests (top 20)* of every test job (`scripts/ci/steps/run-tests.yml`, the single job
+and every shard) runs `scripts/ci/test-duration-report.js` over the TRX files of the job: the 20 slowest tests with their
+duration, the number of tests over 30 s and the summed test time, in the log (group *Slowest tests*) and on the build summary
+page. It never fails the job (`continueOnError`, a missing TRX only prints a note); test names are data, so `##vso` commands in a
+name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run by the `node --test` line of the build job.
+
+**Budget: no integration test over 30 s on a CI agent.** Where the time of a slow test went, and the fixes:
+
+- *Tenant setups.* Every tenant setup imports the whole seed (seconds on a CI agent). A class whose tests only read a tenant
+  hierarchy builds it once per class with `ServiceCollectionFixture.GetOrCreateSharedAsync(key, factory)` and sets the tenants of
+  one hierarchy up side by side (`Task.WhenAll`). A test that writes into the shared hierarchy uses its own users or compares
+  before and after, so the tests stay independent of their order. Used by the ancestry, source-user lookup, user-store
+  concurrency and service-account exchange gate tests.
+- *Registry wait.* `TenantRegistry` re-reads its cached tenant list for an unknown id only when the snapshot is older than five
+  seconds, so a test that polls for a tenant it just created waited up to five seconds per tenant.
+  `Infrastructure/TenantRegistryTestSupport.IsTenantKnownAsync` drops the snapshot before the lookup; the tests that poll the
+  registry use it. Production code is unchanged.
+- *Shard balance.* `test-shards.json` `classWeights` carries the measured seconds of the classes that ran 80 s or longer.
+
+Measured with the Test Results API (sum of the durations of every test result of one build, unit and integration, def 91):
+
+| Build | Test results | Summed test time | Tests over 10 s | Tests over 30 s | Shards |
+|---|---|---|---|---|---|
+| 170026 (`main`, one test job, before) | 4,328 | 93.2 min | 117 | 15 | — |
+| 171504 (`main`, sharded, before the fixes above) | — | 72.6 min | 83 | 6 | slowest 10.6 min |
+| 171570 (branch, `shardIntegrationTests=on`, after) | 4,816 | 64.0 min | 36 | 2 | 9.0 / 7.8 / 7.3 min |
+
+The two tests over 30 s in 171570 (`CrossTenantSecondFactorTests.Challenge_ReplayedAfterSuccess_IsVoid` 48.7 s,
+`TenantSwitch_CallerNamesAnotherAncestorUser_IsRefused` 41.9 s) took about 10 s in the run before (171563), where four other
+tests went over 30 s instead: single tests over 30 s now come from load on the agent, not from the test. A test that stays over
+30 s in several runs is one to look at.

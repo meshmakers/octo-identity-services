@@ -60,7 +60,7 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
     }
 
     /// <summary>
-    ///     AB#10903: each test builds its own host (<see cref="_enabled" />, and its derivatives such as the broker-down
+    ///     Each test builds its own host (<see cref="_enabled" />, and its derivatives such as the broker-down
     ///     host); dispose it with the test, otherwise every test's host stays alive until the class ends.
     /// </summary>
     public async ValueTask DisposeAsync()
