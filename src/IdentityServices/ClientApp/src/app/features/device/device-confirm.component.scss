@@ -1,5 +1,4 @@
-@use '../../../styles/lcars-variables' as *;
-@use '../../../styles/lcars-mixins' as *;
+@use '../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -17,22 +16,22 @@
   gap: var(--lcars-spacing-xs);
   margin-bottom: var(--lcars-spacing-lg);
   padding: var(--lcars-spacing-md);
-  background: rgba($iron-navy, 0.5);
+  background: color-mix(in srgb, var(--theme-bg-elevated) 50%, transparent);
   border-radius: var(--lcars-radius-sm);
-  border: 1px solid rgba($octo-mint, 0.2);
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
 
   .device-code-label {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 
   .device-code-value {
     font-family: var(--lcars-font-mono);
     font-size: var(--lcars-font-size-xl);
     font-weight: 600;
-    color: $octo-mint;
+    color: var(--theme-text-accent);
     letter-spacing: 4px;
-    @include lcars-text-glow($octo-mint);
+    @include lcars-text-glow(var(--theme-accent));
   }
 }
 
@@ -42,13 +41,13 @@
   gap: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-lg);
   padding-bottom: var(--lcars-spacing-md);
-  border-bottom: 1px solid rgba($octo-mint, 0.2);
+  border-bottom: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
 
   &__logo {
     width: 40px;
     height: 40px;
     border-radius: var(--lcars-radius-sm);
-    background: rgba($iron-navy, 0.5);
+    background: color-mix(in srgb, var(--theme-bg-elevated) 50%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -65,7 +64,7 @@
   }
 
   &__name {
-    color: #ffffff;
+    color: var(--theme-text-primary);
     font-weight: 600;
   }
 }
@@ -77,36 +76,36 @@
   gap: var(--lcars-spacing-xs) var(--lcars-spacing-md);
   margin: 0 0 var(--lcars-spacing-sm);
   padding: var(--lcars-spacing-md);
-  background: rgba($iron-navy, 0.5);
+  background: color-mix(in srgb, var(--theme-bg-elevated) 50%, transparent);
   border-radius: var(--lcars-radius-sm);
-  border: 1px solid rgba($octo-mint, 0.2);
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
 
   &__label {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 
   &__value {
     margin: 0;
-    color: #ffffff;
+    color: var(--theme-text-primary);
     font-weight: 600;
     overflow-wrap: anywhere;
   }
 
   &__secondary {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-weight: 400;
   }
 
   &__hint {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
     margin-bottom: var(--lcars-spacing-lg);
   }
 }
 
 .consent-description {
-  color: $ash-blue;
+  color: var(--theme-text-secondary);
   font-size: var(--lcars-font-size-base);
   margin-bottom: var(--lcars-spacing-lg);
 }
@@ -147,20 +146,20 @@ app-scope-list {
 }
 
 .lcars-error-message {
-  background: rgba($bubblegum, 0.1);
-  border: 1px solid rgba($bubblegum, 0.3);
+  background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-error) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: $bubblegum;
+  color: var(--theme-status-error);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
   font-size: var(--lcars-font-size-sm);
 }
 
 .lcars-success-message {
-  background: rgba(#4caf50, 0.1);
-  border: 1px solid rgba(#4caf50, 0.3);
+  background: color-mix(in srgb, var(--theme-status-success) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-success) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: #4caf50;
+  color: var(--theme-status-success);
   padding: var(--lcars-spacing-lg);
   font-size: var(--lcars-font-size-base);
 }
@@ -175,15 +174,15 @@ app-scope-list {
   &__spinner {
     width: 40px;
     height: 40px;
-    border: 3px solid rgba($octo-mint, 0.2);
-    border-top-color: $octo-mint;
+    border: 3px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+    border-top-color: var(--theme-accent);
     border-radius: 50%;
     animation: spin 1s linear infinite;
   }
 
   &__text {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 }
 

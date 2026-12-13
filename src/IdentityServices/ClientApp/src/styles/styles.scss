@@ -1,14 +1,24 @@
 // =============================================================================
-// LCARS Identity UI - Main Stylesheet
+// Identity UI - global stylesheet (Deep Sea theme, AB#8540 / Feature AB#8537)
+//
+// Theme tokens come from @meshmakers/octo-theme (the same SCSS as the Deep Sea theme of
+// Refinery Studio, without Angular/Apollo peers): dark by default, light under
+// prefers-color-scheme: light unless <html data-theme="dark">, and on
+// <html data-theme="light">. Use var(--theme-*) for every colour; never a literal.
+//
+// _legacy-shim.scss is TEMPORARY (old lcars-* classes of the account pages, deleted
+// with AB#8551). _provider-brands.scss holds the only fixed colours (identity-provider
+// brand colours).
 // =============================================================================
 
-// Import LCARS Design System
-@use 'lcars-variables' as *;
-@use 'lcars-mixins' as *;
-@use 'lcars-kendo-overrides';
-@use 'lcars-components';
+@use '@meshmakers/octo-theme' as octo;
+@use 'legacy-shim' as shim;
+@use 'provider-brands';
 
-// === CSS Reset & Base Styles ===
+@include octo.theme();
+@include shim.legacy-shim-globals;
+
+// === Reset & base ===
 
 *,
 *::before,
@@ -17,70 +27,79 @@
 }
 
 html {
-  // Density pass (AB#5135): drop the rem base 16->14 so ALL rem-based fonts shrink
-  // ~12.5% globally. This is the dominant 'everything feels big' lever (the spacing
-  // scale alone was too subtle). Tune here.
+  // Density pass (AB#5135): rem base 14 px, so every rem-based size stays compact.
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  html:not([data-theme='dark']) {
+    color-scheme: light;
+  }
+}
+
+html[data-theme='light'] {
+  color-scheme: light;
 }
 
 body {
   margin: 0;
   padding: 0;
-  font-family: var(--lcars-font-primary);
-  font-size: var(--lcars-font-size-base);
+  font-family: var(--theme-font-ui);
+  font-size: 0.875rem;
   line-height: 1.5;
-  color: #ffffff;
-  background: var(--deep-sea);
+  color: var(--theme-text-primary);
+  background: var(--theme-bg-app);
   min-height: 100vh;
 }
 
 // === Typography ===
 
-h1, h2, h3, h4, h5, h6 {
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
   margin: 0;
-  font-family: var(--lcars-font-primary);
+  font-family: var(--theme-font-display);
   font-weight: 600;
 }
 
 h1 {
-  font-size: var(--lcars-font-size-2xl);
+  font-size: 2rem;
 }
 
 h2 {
-  font-size: var(--lcars-font-size-xl);
+  font-size: 1.5rem;
 }
 
 h3 {
-  font-size: var(--lcars-font-size-lg);
+  font-size: 1.25rem;
 }
 
 h4 {
-  font-size: var(--lcars-font-size-md);
+  font-size: 1rem;
 }
 
 p {
-  margin: 0 0 var(--lcars-spacing-md);
+  margin: 0 0 var(--theme-space-3, 12px);
 }
 
 a {
-  color: var(--octo-mint);
+  color: var(--theme-text-accent);
   text-decoration: none;
-  transition: color var(--lcars-transition-fast);
+  transition: color var(--theme-motion-fast) var(--theme-motion-easing);
 
   &:hover {
-    color: var(--neo-cyan);
+    color: var(--theme-accent-hover);
     text-decoration: underline;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--octo-mint);
-    outline-offset: 2px;
   }
 }
 
-// === Form Elements ===
+// === Form elements ===
 
 input,
 textarea,
@@ -90,13 +109,13 @@ button {
   font-size: inherit;
 }
 
-input[type="text"],
-input[type="password"],
-input[type="email"],
-input[type="number"],
+input[type='text'],
+input[type='password'],
+input[type='email'],
+input[type='number'],
 textarea {
   width: 100%;
-  @include lcars-input;
+  @include shim.lcars-input;
 }
 
 button {
@@ -107,7 +126,7 @@ button {
   }
 }
 
-// === Utility Classes ===
+// === Utility classes ===
 
 .text-center {
   text-align: center;
@@ -118,26 +137,26 @@ button {
 }
 
 .text-muted {
-  color: var(--ash-blue);
+  color: var(--theme-text-secondary);
 }
 
 .text-primary {
-  color: var(--octo-mint);
+  color: var(--theme-text-accent);
 }
 
 .text-error {
-  color: var(--bubblegum);
+  color: var(--theme-status-error);
 }
 
-.mt-sm { margin-top: var(--lcars-spacing-sm); }
-.mt-md { margin-top: var(--lcars-spacing-md); }
-.mt-lg { margin-top: var(--lcars-spacing-lg); }
-.mt-xl { margin-top: var(--lcars-spacing-xl); }
+.mt-sm { margin-top: 8px; }
+.mt-md { margin-top: 12px; }
+.mt-lg { margin-top: 18px; }
+.mt-xl { margin-top: 24px; }
 
-.mb-sm { margin-bottom: var(--lcars-spacing-sm); }
-.mb-md { margin-bottom: var(--lcars-spacing-md); }
-.mb-lg { margin-bottom: var(--lcars-spacing-lg); }
-.mb-xl { margin-bottom: var(--lcars-spacing-xl); }
+.mb-sm { margin-bottom: 8px; }
+.mb-md { margin-bottom: 12px; }
+.mb-lg { margin-bottom: 18px; }
+.mb-xl { margin-bottom: 24px; }
 
 .hidden {
   display: none !important;
@@ -163,38 +182,49 @@ button {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba($deep-sea, 0.5);
-  border-radius: 4px;
+  background: var(--theme-bg-sunken);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba($octo-mint, 0.3);
-  border-radius: 4px;
+  background: var(--theme-border-strong);
+  border-radius: var(--theme-radius-sm);
 
   &:hover {
-    background: rgba($octo-mint, 0.5);
+    background: var(--theme-text-muted);
   }
 }
 
-// === Focus Styles ===
+// === Focus (AB#8540: one visible ring for every focusable control, both modes) ===
 
 :focus {
   outline: none;
 }
 
 :focus-visible {
-  outline: 2px solid var(--octo-mint);
+  outline: 2px solid var(--theme-accent);
   outline-offset: 2px;
+}
+
+// === Reduced motion (AB#8540: no transitions or animations) ===
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 // === Selection ===
 
 ::selection {
-  background: rgba($octo-mint, 0.3);
-  color: #ffffff;
+  background: var(--theme-accent-subtle);
+  color: var(--theme-text-primary);
 }
 
-// === Angular Specific ===
+// === Angular specific ===
 
 router-outlet + * {
   flex: 1;

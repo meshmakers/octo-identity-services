@@ -1,5 +1,4 @@
-@use '../../../styles/lcars-variables' as *;
-@use '../../../styles/lcars-mixins' as *;
+@use '../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -16,15 +15,15 @@
 
 .section-title {
   @include lcars-uppercase-label;
-  color: $octo-mint;
+  color: var(--theme-text-accent);
   font-size: var(--lcars-font-size-sm);
   margin-bottom: var(--lcars-spacing-md);
   padding-bottom: var(--lcars-spacing-sm);
-  border-bottom: 2px solid rgba($octo-mint, 0.3);
+  border-bottom: 2px solid color-mix(in srgb, var(--theme-accent) 30%, transparent);
 }
 
 .empty-state {
-  color: $ash-blue;
+  color: var(--theme-text-secondary);
   text-align: center;
   padding: var(--lcars-spacing-lg);
   font-style: italic;
@@ -35,10 +34,10 @@
   justify-content: space-between;
   align-items: center;
   padding: var(--lcars-spacing-md);
-  background: rgba($iron-navy, 0.3);
+  background: color-mix(in srgb, var(--theme-bg-elevated) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
   margin-bottom: var(--lcars-spacing-sm);
-  border-left: 3px solid $octo-mint;
+  border-left: 3px solid var(--theme-accent);
 
   &__info {
     display: flex;
@@ -47,12 +46,12 @@
   }
 
   &__provider {
-    color: #ffffff;
+    color: var(--theme-text-primary);
     font-weight: 500;
   }
 
   &__key {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
     font-family: var(--lcars-font-mono);
   }
@@ -62,11 +61,11 @@
   @include lcars-button-base;
   background: transparent;
   border: none;
-  color: $bubblegum;
+  color: var(--theme-status-error);
   padding: var(--lcars-spacing-xs) var(--lcars-spacing-sm);
 
   &:hover:not(:disabled) {
-    background: rgba($bubblegum, 0.1);
+    background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
   }
 
   &:disabled {
@@ -93,20 +92,20 @@
 }
 
 .lcars-success-message {
-  background: rgba(#4caf50, 0.1);
-  border: 1px solid rgba(#4caf50, 0.3);
+  background: color-mix(in srgb, var(--theme-status-success) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-success) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: #4caf50;
+  color: var(--theme-status-success);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
   text-align: center;
 }
 
 .lcars-error-message {
-  background: rgba($bubblegum, 0.1);
-  border: 1px solid rgba($bubblegum, 0.3);
+  background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-error) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: $bubblegum;
+  color: var(--theme-status-error);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
 }
@@ -121,15 +120,15 @@
   &__spinner {
     width: 40px;
     height: 40px;
-    border: 3px solid rgba($octo-mint, 0.2);
-    border-top-color: $octo-mint;
+    border: 3px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+    border-top-color: var(--theme-accent);
     border-radius: 50%;
     animation: spin 1s linear infinite;
   }
 
   &__text {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 }
 

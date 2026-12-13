@@ -26,6 +26,7 @@
     "@fortawesome/fontawesome-svg-core": "^7.3.1",
     "@fortawesome/free-brands-svg-icons": "^7.3.1",
     "@fortawesome/free-solid-svg-icons": "^7.3.1",
+    "@meshmakers/octo-theme": "file:../../../../octo-frontend-libraries/src/frontend-libraries/dist/meshmakers/octo-theme",
     "@ngx-translate/core": "17.0.0",
     "@progress/kendo-angular-buttons": "^24.2.2",
     "@progress/kendo-angular-common": "^24.2.2",
@@ -35,7 +36,6 @@
     "@progress/kendo-angular-layout": "^24.2.2",
     "@progress/kendo-angular-popup": "^24.2.2",
     "@progress/kendo-licensing": "^1.13.1",
-    "@progress/kendo-theme-default": "^14.10.1",
     "rxjs": "~7.8.2",
     "tslib": "^2.9.1",
     "zone.js": "~0.16.3"

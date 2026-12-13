@@ -1,11 +1,12 @@
 import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { VERSION } from '../../../../environments/currentVersion';
+import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
 
 @Component({
   selector: 'app-lcars-panel',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ThemeToggleComponent],
   template: `
     <div class="lcars-panel" [class.lcars-panel--error]="variant === 'error'">
       <div class="lcars-panel__header"></div>
@@ -13,10 +14,8 @@ import { VERSION } from '../../../../environments/currentVersion';
         <ng-content></ng-content>
       </div>
       <div class="lcars-panel__footer">
-        <div class="bar-mint"></div>
-        <div class="bar-violet"></div>
-        <div class="bar-toffee"></div>
         <span class="version-label">v{{ version }}</span>
+        <app-theme-toggle></app-theme-toggle>
       </div>
     </div>
   `,

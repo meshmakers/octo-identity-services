@@ -1,0 +1,649 @@
+// =============================================================================
+// TEMPORARY legacy shim - identity ClientApp (AB#8540, Feature AB#8537)
+//
+// The account pages (consent, device, grants, setup, manage/*) still use the old
+// lcars-* class names, the lcars-* mixins and the --lcars-* custom properties.
+// This ONE file maps them onto the Deep Sea tokens of @meshmakers/octo-theme so those
+// pages stay readable in dark and light mode until they are restyled. Glows,
+// scanlines and pulses are gone; colours come only from --theme-* tokens.
+//
+// DELETE this file with the last story of Feature AB#8538 (AB#8551). Do not add new
+// users: new pages are built on the --theme-* tokens directly.
+//
+// Use from a component stylesheet:   @use '<relative>/styles/legacy-shim' as *;
+// The global part (:root aliases and lcars-* classes) is emitted once from
+// styles.scss via `@include legacy-shim-globals;`.
+// =============================================================================
+
+// === :root aliases (old names -> Deep Sea tokens) ===
+
+@mixin legacy-shim-root-aliases {
+  // Typography
+  --lcars-font-primary: var(--theme-font-ui);
+  --lcars-font-mono: var(--theme-font-mono);
+  --lcars-font-size-xs: 0.65rem;
+  --lcars-font-size-sm: 0.75rem;
+  --lcars-font-size-base: 0.875rem;
+  --lcars-font-size-md: 1rem;
+  --lcars-font-size-lg: 1.25rem;
+  --lcars-font-size-xl: 1.5rem;
+  --lcars-font-size-2xl: 2rem;
+
+  // Glows are retired (ui-concept §6): the old names resolve to nothing
+  --lcars-glow-primary: none;
+  --lcars-glow-primary-strong: none;
+  --lcars-glow-cyan: none;
+  --lcars-glow-error: none;
+  --lcars-glow-warning: none;
+  --lcars-glow-violet: none;
+
+  // Radius: flat 2-6 px instead of the asymmetric LCARS shapes
+  --lcars-radius-sm: var(--theme-radius-sm);
+  --lcars-radius-md: var(--theme-radius-md);
+  --lcars-radius-lg: var(--theme-radius-md);
+  --lcars-radius-xl: var(--theme-radius-md);
+  --lcars-radius-asymmetric: var(--theme-radius-md);
+  --lcars-radius-asymmetric-reverse: var(--theme-radius-md);
+  --lcars-radius-pill: var(--theme-radius-md);
+
+  // Spacing (density of AB#5135 kept)
+  --lcars-spacing-xs: 4px;
+  --lcars-spacing-sm: 8px;
+  --lcars-spacing-md: 12px;
+  --lcars-spacing-lg: 18px;
+  --lcars-spacing-xl: 24px;
+  --lcars-spacing-2xl: 48px;
+
+  // Panels and shadows
+  --lcars-panel-border: 1px solid var(--theme-border-default);
+  --lcars-panel-border-strong: 1px solid var(--theme-border-strong);
+  --lcars-panel-bg: var(--theme-bg-surface);
+  --lcars-panel-bg-solid: var(--theme-bg-surface);
+  --lcars-shadow-panel: var(--theme-shadow-panel);
+  --lcars-shadow-dropdown: var(--theme-shadow-popup);
+  --lcars-shadow-inset: none;
+
+  // Motion (collapses to 0 under prefers-reduced-motion via the theme tokens)
+  --lcars-transition-fast: var(--theme-motion-fast) var(--theme-motion-easing);
+  --lcars-transition-normal: var(--theme-motion-base) var(--theme-motion-easing);
+  --lcars-transition-slow: var(--theme-motion-base) var(--theme-motion-easing);
+
+  // Z-index layers
+  --lcars-z-base: 1;
+  --lcars-z-dropdown: 100;
+  --lcars-z-modal: 1000;
+  --lcars-z-toast: 2000;
+
+  // QR codes need a white quiet zone in both modes (authenticator setup)
+  --identity-qr-surface: #ffffff;
+}
+
+// === Panel ===
+
+@mixin lcars-panel($asymmetric: true) {
+  background: var(--lcars-panel-bg-solid);
+  border: var(--lcars-panel-border);
+  box-shadow: var(--lcars-shadow-panel);
+  border-radius: var(--theme-radius-md);
+}
+
+// === Header & footer bars (flat accent rule, no gradients) ===
+
+@mixin lcars-header-bar($height: 3px) {
+  height: $height;
+  background: var(--theme-accent);
+}
+
+@mixin lcars-footer-bars {
+  display: none;
+}
+
+// === Typography (sentence case, no glow) ===
+
+@mixin lcars-uppercase-label {
+  font-size: var(--lcars-font-size-sm);
+  font-weight: 600;
+  font-family: var(--theme-font-ui);
+}
+
+@mixin lcars-title {
+  font-family: var(--theme-font-display);
+  font-weight: 600;
+}
+
+@mixin lcars-title-primary {
+  @include lcars-title;
+  color: var(--theme-text-primary);
+}
+
+@mixin lcars-title-secondary {
+  @include lcars-title;
+  color: var(--theme-text-secondary);
+}
+
+@mixin lcars-text-glow($color: null, $intensity: null) {
+  // retired: glows are not part of the Deep Sea theme
+}
+
+// === Buttons ===
+
+@mixin lcars-button-base {
+  font-family: var(--theme-font-ui);
+  font-weight: 500;
+  border-radius: var(--theme-radius-sm);
+  transition:
+    background-color var(--lcars-transition-fast),
+    border-color var(--lcars-transition-fast),
+    color var(--lcars-transition-fast);
+  cursor: pointer;
+  outline: none;
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--theme-focus-ring);
+  }
+}
+
+@mixin lcars-button-primary {
+  @include lcars-button-base;
+  background: var(--theme-accent);
+  border: 1px solid var(--theme-accent);
+  color: var(--theme-text-on-accent);
+
+  &:hover:not(:disabled) {
+    background: var(--theme-accent-hover);
+    border-color: var(--theme-accent-hover);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+@mixin lcars-button-secondary {
+  @include lcars-button-base;
+  background: transparent;
+  border: 1px solid var(--theme-border-strong);
+  color: var(--theme-text-primary);
+
+  &:hover:not(:disabled) {
+    background: var(--theme-bg-hover);
+    border-color: var(--theme-accent);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+@mixin lcars-button-outline {
+  @include lcars-button-secondary;
+}
+
+@mixin lcars-button-error {
+  @include lcars-button-base;
+  background: var(--theme-status-error-subtle);
+  border: 1px solid var(--theme-status-error);
+  color: var(--theme-status-error);
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--theme-status-error) 22%, transparent);
+  }
+}
+
+// === Input fields ===
+
+@mixin lcars-input {
+  background: var(--theme-bg-input);
+  border: 1px solid var(--theme-border-strong);
+  border-radius: var(--theme-radius-sm);
+  color: var(--theme-text-primary);
+  font-family: var(--theme-font-ui);
+  padding: var(--lcars-spacing-sm) var(--lcars-spacing-md);
+  transition: border-color var(--lcars-transition-fast);
+
+  &::placeholder {
+    color: var(--theme-text-muted);
+  }
+
+  &:hover:not(:disabled):not(:focus) {
+    border-color: var(--theme-accent);
+  }
+
+  &:focus {
+    border-color: var(--theme-accent);
+    outline: none;
+  }
+
+  &:focus-visible {
+    box-shadow: var(--theme-focus-ring);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  &.invalid,
+  &.ng-invalid.ng-touched {
+    border-color: var(--theme-status-error);
+  }
+}
+
+// === Utility ===
+
+@mixin lcars-focus-ring {
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--theme-focus-ring);
+  }
+}
+
+// === Layout ===
+
+@mixin lcars-centered-container($max-width: 480px) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--lcars-spacing-lg);
+
+  > * {
+    width: 100%;
+    max-width: $max-width;
+  }
+}
+
+@mixin lcars-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lcars-spacing-xs);
+  margin-bottom: var(--lcars-spacing-md);
+}
+
+// === Global lcars-* classes (former _lcars-components.scss) ===
+
+@mixin legacy-shim-globals {
+  :root {
+    @include legacy-shim-root-aliases;
+  }
+
+  // === Login Panel ===
+
+  .lcars-login-panel {
+    @include lcars-panel;
+    max-width: 420px;
+    width: 100%;
+    overflow: hidden;
+
+    &__header {
+      @include lcars-header-bar;
+    }
+
+    &__content {
+      padding: var(--lcars-spacing-xl);
+    }
+
+    &__footer {
+      @include lcars-footer-bars;
+      padding-bottom: var(--lcars-spacing-md);
+    }
+  }
+
+  // === Auth Container (centered layout) ===
+
+  .lcars-auth-container {
+    background: var(--theme-bg-app);
+    background-image:
+      radial-gradient(ellipse at 20% 80%, color-mix(in srgb, var(--theme-accent) 5%, transparent) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--theme-accent-2) 5%, transparent) 0%, transparent 50%);
+    @include lcars-centered-container(420px);
+  }
+
+  // === Logo ===
+
+  .lcars-logo {
+    display: flex;
+    justify-content: center;
+    margin-bottom: var(--lcars-spacing-xl);
+
+    img {
+      max-height: 60px;
+      width: auto;
+    }
+  }
+
+  // === Title Section ===
+
+  .lcars-title-section {
+    text-align: center;
+    margin-bottom: var(--lcars-spacing-xl);
+
+    &__primary {
+      @include lcars-title-primary;
+      font-size: var(--lcars-font-size-xl);
+      margin: 0;
+    }
+
+    &__secondary {
+      @include lcars-title-secondary;
+      font-size: var(--lcars-font-size-xl);
+      margin: 0;
+    }
+
+    &__subtitle {
+      color: var(--theme-text-secondary);
+      font-size: var(--lcars-font-size-base);
+      margin-top: var(--lcars-spacing-sm);
+      font-weight: 400;
+    }
+  }
+
+  // === Form Group ===
+
+  .lcars-form-group {
+    @include lcars-form-group;
+
+    label {
+      @include lcars-uppercase-label;
+      color: var(--theme-text-secondary);
+    }
+  }
+
+  // === Divider with Text ===
+
+  .lcars-divider {
+    display: flex;
+    align-items: center;
+    gap: var(--lcars-spacing-md);
+    margin: var(--lcars-spacing-lg) 0;
+    color: var(--theme-text-secondary);
+    font-size: var(--lcars-font-size-sm);
+
+    &::before,
+    &::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--theme-text-secondary) 30%, transparent), transparent);
+    }
+  }
+
+  // === External Providers Grid ===
+
+  .lcars-providers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--lcars-spacing-sm);
+    justify-content: center;
+  }
+
+  .lcars-provider-button {
+    @include lcars-button-outline;
+    display: flex;
+    align-items: center;
+    gap: var(--lcars-spacing-sm);
+    padding: var(--lcars-spacing-sm) var(--lcars-spacing-md);
+    min-width: 120px;
+    justify-content: center;
+
+    fa-icon {
+      font-size: 1.1em;
+    }
+
+  }
+
+  // === Checkbox Group ===
+
+  .lcars-checkbox-group {
+    display: flex;
+    align-items: center;
+    gap: var(--lcars-spacing-sm);
+    margin: var(--lcars-spacing-md) 0;
+
+    label {
+      text-transform: none;
+      font-size: var(--lcars-font-size-base);
+      color: var(--theme-text-primary);
+      cursor: pointer;
+    }
+  }
+
+  // === Action Buttons ===
+
+  .lcars-actions {
+    display: flex;
+    gap: var(--lcars-spacing-md);
+    margin-top: var(--lcars-spacing-lg);
+
+    &--centered {
+      justify-content: center;
+    }
+
+    &--spread {
+      justify-content: space-between;
+    }
+
+    &--stacked {
+      flex-direction: column;
+    }
+  }
+
+  .lcars-button-primary {
+    @include lcars-button-primary;
+    padding: var(--lcars-spacing-sm) var(--lcars-spacing-lg);
+    font-size: var(--lcars-font-size-base);
+    width: 100%;
+  }
+
+  .lcars-button-outline {
+    @include lcars-button-outline;
+    padding: var(--lcars-spacing-sm) var(--lcars-spacing-lg);
+    font-size: var(--lcars-font-size-base);
+  }
+
+  .lcars-button-error {
+    @include lcars-button-error;
+    padding: var(--lcars-spacing-sm) var(--lcars-spacing-lg);
+    font-size: var(--lcars-font-size-base);
+  }
+
+  // === Error Message ===
+
+  .lcars-error-message {
+    background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-status-error) 30%, transparent);
+    border-radius: var(--lcars-radius-sm);
+    color: var(--theme-status-error);
+    padding: var(--lcars-spacing-md);
+    margin-bottom: var(--lcars-spacing-md);
+    font-size: var(--lcars-font-size-sm);
+  }
+
+  // === Success Message ===
+
+  .lcars-success-message {
+    background: color-mix(in srgb, var(--theme-status-success) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-status-success) 30%, transparent);
+    border-radius: var(--lcars-radius-sm);
+    color: var(--theme-status-success);
+    padding: var(--lcars-spacing-md);
+    margin-bottom: var(--lcars-spacing-md);
+    font-size: var(--lcars-font-size-sm);
+    text-align: center;
+  }
+
+  // === Info Box ===
+
+  .lcars-info-box {
+    background: color-mix(in srgb, var(--theme-accent-2) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-accent-2) 30%, transparent);
+    border-radius: var(--lcars-radius-sm);
+    color: var(--theme-text-primary);
+    padding: var(--lcars-spacing-md);
+    margin-bottom: var(--lcars-spacing-md);
+
+    &__title {
+      @include lcars-uppercase-label;
+      color: var(--theme-accent-2);
+      margin-bottom: var(--lcars-spacing-xs);
+    }
+
+    &__content {
+      font-size: var(--lcars-font-size-base);
+    }
+  }
+
+  // === Scope List (for Consent) ===
+
+  .lcars-scope-list {
+    &__header {
+      @include lcars-uppercase-label;
+      color: var(--theme-text-accent);
+      margin-bottom: var(--lcars-spacing-md);
+      padding-bottom: var(--lcars-spacing-sm);
+      border-bottom: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+    }
+
+    &__items {
+      display: flex;
+      flex-direction: column;
+      gap: var(--lcars-spacing-sm);
+    }
+  }
+
+  .lcars-scope-item {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--lcars-spacing-md);
+    padding: var(--lcars-spacing-sm);
+    border-radius: var(--lcars-radius-sm);
+    transition: background var(--lcars-transition-fast);
+
+    &:hover {
+      background: color-mix(in srgb, var(--theme-accent) 5%, transparent);
+    }
+
+    &__content {
+      flex: 1;
+    }
+
+    &__name {
+      color: var(--theme-text-primary);
+      font-weight: 500;
+      display: block;
+    }
+
+    &__description {
+      color: var(--theme-text-secondary);
+      font-size: var(--lcars-font-size-sm);
+      display: block;
+      margin-top: var(--lcars-spacing-xs);
+    }
+
+    &__required {
+      @include lcars-uppercase-label;
+      color: var(--theme-status-warning);
+      font-size: var(--lcars-font-size-xs);
+      margin-left: var(--lcars-spacing-sm);
+    }
+  }
+
+  // === Client Info (for Consent) ===
+
+  .lcars-client-info {
+    display: flex;
+    align-items: center;
+    gap: var(--lcars-spacing-md);
+    margin-bottom: var(--lcars-spacing-lg);
+    padding-bottom: var(--lcars-spacing-lg);
+    border-bottom: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+
+    &__logo {
+      width: 48px;
+      height: 48px;
+      border-radius: var(--lcars-radius-sm);
+      background: color-mix(in srgb, var(--theme-bg-elevated) 50%, transparent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+
+      img {
+        max-width: 100%;
+        max-height: 100%;
+      }
+    }
+
+    &__details {
+      flex: 1;
+    }
+
+    &__name {
+      color: var(--theme-text-primary);
+      font-weight: 600;
+      font-size: var(--lcars-font-size-md);
+    }
+
+    &__url {
+      color: var(--theme-text-secondary);
+      font-size: var(--lcars-font-size-sm);
+    }
+  }
+
+  // === Footer Links ===
+
+  .lcars-footer-links {
+    display: flex;
+    justify-content: center;
+    gap: var(--lcars-spacing-lg);
+    margin-top: var(--lcars-spacing-lg);
+    padding-top: var(--lcars-spacing-md);
+
+    a {
+      color: var(--theme-text-secondary);
+      font-size: var(--lcars-font-size-sm);
+      text-decoration: none;
+      transition: color var(--lcars-transition-fast);
+
+      &:hover {
+        color: var(--theme-text-accent);
+      }
+    }
+  }
+
+  // === Loading Overlay ===
+
+  .lcars-loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--lcars-spacing-md);
+    padding: var(--lcars-spacing-xl);
+
+    &__spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+      border-top-color: var(--theme-accent);
+      border-radius: 50%;
+      animation: lcars-spin 1s linear infinite;
+    }
+
+    &__text {
+      color: var(--theme-text-secondary);
+      font-size: var(--lcars-font-size-sm);
+      @include lcars-uppercase-label;
+    }
+  }
+
+  @keyframes lcars-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}

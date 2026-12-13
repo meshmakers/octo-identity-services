@@ -86,7 +86,7 @@ import { AuthApiService } from '../../core/services/auth-api.service';
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .form-description {
-      color: var(--ash-blue);
+      color: var(--theme-text-secondary);
       margin-bottom: var(--lcars-spacing-lg);
       text-align: center;
     }
@@ -97,19 +97,19 @@ import { AuthApiService } from '../../core/services/auth-api.service';
     }
 
     .success-message .success-icon {
-      color: var(--octo-mint);
+      color: var(--theme-text-accent);
       margin-bottom: var(--lcars-spacing-lg);
     }
 
     .success-message h3 {
-      color: var(--octo-mint);
+      color: var(--theme-text-accent);
       font-size: var(--lcars-font-size-lg);
       margin-bottom: var(--lcars-spacing-md);
       text-transform: uppercase;
     }
 
     .success-message p {
-      color: var(--ash-blue);
+      color: var(--theme-text-secondary);
       margin-bottom: var(--lcars-spacing-xl);
       line-height: 1.6;
     }
@@ -120,7 +120,7 @@ import { AuthApiService } from '../../core/services/auth-api.service';
     }
 
     .back-link {
-      color: var(--neo-cyan);
+      color: var(--theme-accent-2);
       text-decoration: none;
       font-size: var(--lcars-font-size-sm);
     }

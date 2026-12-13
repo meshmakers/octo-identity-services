@@ -1,5 +1,4 @@
-@use '../../../../styles/lcars-variables' as *;
-@use '../../../../styles/lcars-mixins' as *;
+@use '../../../../styles/legacy-shim' as *;
 
 .lcars-provider-button {
   @include lcars-button-outline;
@@ -14,52 +13,33 @@
     font-size: 1.1em;
   }
 
-  // Provider-specific hover colors
+  // Provider-specific hover colours (brand colours: styles/_provider-brands.scss)
   &.provider-google {
-    &:hover:not(:disabled) {
-      border-color: #ea4335;
-      color: #ea4335;
-      background: rgba(234, 67, 53, 0.1);
-      box-shadow: 0 0 10px rgba(234, 67, 53, 0.3);
-    }
+    --idp-brand: var(--idp-google);
   }
 
   &.provider-microsoft,
   &.provider-azuread {
-    &:hover:not(:disabled) {
-      border-color: #00a4ef;
-      color: #00a4ef;
-      background: rgba(0, 164, 239, 0.1);
-      box-shadow: 0 0 10px rgba(0, 164, 239, 0.3);
-    }
+    --idp-brand: var(--idp-microsoft);
   }
 
   &.provider-facebook {
-    &:hover:not(:disabled) {
-      border-color: #1877f2;
-      color: #1877f2;
-      background: rgba(24, 119, 242, 0.1);
-      box-shadow: 0 0 10px rgba(24, 119, 242, 0.3);
-    }
+    --idp-brand: var(--idp-facebook);
   }
 
   &.provider-apple {
-    &:hover:not(:disabled) {
-      border-color: #ffffff;
-      color: #ffffff;
-      background: rgba(255, 255, 255, 0.1);
-      box-shadow: 0 0 10px rgba(255, 255, 255, 0.3);
-    }
+    --idp-brand: var(--idp-apple);
   }
 
   &.provider-ldap,
   &.provider-openldap,
   &.provider-activedirectory {
-    &:hover:not(:disabled) {
-      border-color: var(--royal-violet);
-      color: var(--royal-violet);
-      background: rgba(108, 77, 168, 0.1);
-      box-shadow: 0 0 10px rgba(108, 77, 168, 0.3);
-    }
+    --idp-brand: var(--theme-accent-2);
+  }
+
+  &[class*='provider-']:hover:not(:disabled) {
+    border-color: var(--idp-brand, var(--theme-accent));
+    color: var(--idp-brand, var(--theme-text-accent));
+    background: color-mix(in srgb, var(--idp-brand, var(--theme-accent)) 10%, transparent);
   }
 }

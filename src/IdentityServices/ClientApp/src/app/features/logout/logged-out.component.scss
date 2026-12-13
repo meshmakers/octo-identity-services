@@ -1,5 +1,4 @@
-@use '../../../styles/lcars-variables' as *;
-@use '../../../styles/lcars-mixins' as *;
+@use '../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -18,17 +17,16 @@
   width: 64px;
   height: 64px;
   margin: 0 auto var(--lcars-spacing-lg);
-  color: #4caf50;
+  color: var(--theme-status-success);
 
   svg {
     width: 100%;
     height: 100%;
-    filter: drop-shadow(0 0 10px rgba(76, 175, 80, 0.5));
   }
 }
 
 .logged-out-message {
-  color: #ffffff;
+  color: var(--theme-text-primary);
   font-size: var(--lcars-font-size-md);
   margin-bottom: var(--lcars-spacing-xl);
 }

@@ -47,6 +47,8 @@
     "SENDING": "Sending…",
     "SIGN_IN": "Sign In",
     "SIGNING_IN": "Signing in...",
+    "THEME_SWITCH_TO_DARK": "Switch to dark mode",
+    "THEME_SWITCH_TO_LIGHT": "Switch to light mode",
     "TRY_AGAIN": "Try Again",
     "USERNAME": "Username",
     "VERIFY": "Verify",

@@ -1,5 +1,4 @@
-@use '../../../styles/lcars-variables' as *;
-@use '../../../styles/lcars-mixins' as *;
+@use '../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -11,19 +10,19 @@
 
   & {
     background-image:
-      radial-gradient(ellipse at 20% 80%, rgba($octo-mint, 0.05) 0%, transparent 50%),
-      radial-gradient(ellipse at 80% 20%, rgba($neo-cyan, 0.05) 0%, transparent 50%);
+      radial-gradient(ellipse at 20% 80%, color-mix(in srgb, var(--theme-accent) 5%, transparent) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--theme-accent-2) 5%, transparent) 0%, transparent 50%);
   }
 }
 
 .lcars-discovery-intro {
-  color: rgba($ash-blue, 0.85);
+  color: color-mix(in srgb, var(--theme-text-secondary) 85%, transparent);
   font-size: 0.9rem;
   line-height: 1.5;
   margin-bottom: var(--lcars-spacing-lg);
 
   strong {
-    color: $octo-mint;
+    color: var(--theme-text-accent);
   }
 }
 
@@ -39,27 +38,27 @@
   align-items: center;
   gap: var(--lcars-spacing-md);
   padding: var(--lcars-spacing-md);
-  border: 1px solid rgba($octo-mint, 0.2);
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
   border-radius: var(--lcars-radius-md);
   cursor: pointer;
   transition: all 0.2s ease;
 
   &:hover {
-    border-color: rgba($octo-mint, 0.5);
-    background: rgba($octo-mint, 0.05);
+    border-color: color-mix(in srgb, var(--theme-accent) 50%, transparent);
+    background: color-mix(in srgb, var(--theme-accent) 5%, transparent);
   }
 
   &--selected {
-    border-color: $octo-mint;
-    background: rgba($octo-mint, 0.1);
+    border-color: var(--theme-accent);
+    background: color-mix(in srgb, var(--theme-accent) 10%, transparent);
   }
 
   input[type="radio"] {
-    accent-color: $octo-mint;
+    accent-color: var(--theme-accent);
   }
 
   &__name {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: 0.95rem;
     font-weight: 500;
   }
@@ -90,14 +89,14 @@
   &__spinner {
     width: 40px;
     height: 40px;
-    border: 3px solid rgba($octo-mint, 0.2);
-    border-top-color: $octo-mint;
+    border: 3px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+    border-top-color: var(--theme-accent);
     border-radius: 50%;
     animation: spin 1s linear infinite;
   }
 
   &__text {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
     text-transform: uppercase;
     letter-spacing: 1px;
@@ -118,13 +117,13 @@
   padding: var(--lcars-spacing-lg) 0;
 
   &__icon {
-    color: $octo-mint;
+    color: var(--theme-text-accent);
     margin-bottom: var(--lcars-spacing-md);
     opacity: 0.9;
   }
 
   &__message {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
     text-transform: uppercase;
     letter-spacing: 1px;

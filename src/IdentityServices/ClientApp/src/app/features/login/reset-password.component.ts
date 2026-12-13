@@ -133,32 +133,32 @@ import { AuthApiService } from '../../core/services/auth-api.service';
     }
 
     .error-state p, .success-message p {
-      color: var(--ash-blue);
+      color: var(--theme-text-secondary);
       margin-bottom: var(--lcars-spacing-xl);
       line-height: 1.6;
     }
 
     .error-state .error-icon {
-      color: var(--error-red, #ff5252);
+      color: var(--theme-status-error);
       margin-bottom: var(--lcars-spacing-lg);
     }
 
     .error-state h3 {
-      color: var(--error-red, #ff5252);
+      color: var(--theme-status-error);
     }
 
     .success-message .success-icon {
-      color: var(--octo-mint);
+      color: var(--theme-text-accent);
       margin-bottom: var(--lcars-spacing-lg);
     }
 
     .success-message h3 {
-      color: var(--octo-mint);
+      color: var(--theme-text-accent);
     }
 
     .lcars-error-list {
-      background: rgba(255, 82, 82, 0.1);
-      border: 1px solid var(--error-red, #ff5252);
+      background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+      border: 1px solid var(--theme-status-error);
       border-radius: var(--lcars-radius-sm);
       padding: var(--lcars-spacing-md);
       margin-bottom: var(--lcars-spacing-lg);
@@ -167,12 +167,12 @@ import { AuthApiService } from '../../core/services/auth-api.service';
     .lcars-error-list ul {
       margin: 0;
       padding-left: var(--lcars-spacing-lg);
-      color: var(--error-red, #ff5252);
+      color: var(--theme-status-error);
       font-size: var(--lcars-font-size-sm);
     }
 
     .field-error {
-      color: var(--error-red, #ff5252);
+      color: var(--theme-status-error);
       font-size: var(--lcars-font-size-sm);
       margin-top: calc(-1 * var(--lcars-spacing-sm));
       margin-bottom: var(--lcars-spacing-md);

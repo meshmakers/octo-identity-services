@@ -9,6 +9,11 @@ background: true
 **Status:** Approved
 **Version:** 1.0
 
+> **Superseded (2026-12, Feature AB#8537):** the LCARS look described here is retired. The ClientApp uses the Deep Sea
+> theme of Refinery Studio from `@meshmakers/octo-theme` (dark and light mode, theme toggle, OEM colours on the
+> `--theme-accent` tokens); the remaining `lcars-*` class names live only in the temporary
+> `src/styles/_legacy-shim.scss` until AB#8551. Current description: "Theme layer" in `docs/angular-clientapp.md`.
+>
 > **Implementation status (2026-09):** this concept is a historical snapshot; the code has
 > moved on. The ClientApp runs on Angular 22 with the `@angular/build` toolchain and writes a **flat
 > `dist/`** (not `dist/identity-ui/browser`), which the MSBuild targets in `IdentityServices.csproj`

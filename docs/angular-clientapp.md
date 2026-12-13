@@ -1,11 +1,12 @@
 ---
-description: "Angular ClientApp (LCARS UI): build, lint, toolchain, device flow, i18n, SPA version, API controllers"
+description: "Angular ClientApp (Deep Sea theme): build, lint, toolchain, theme layer, device flow, i18n, SPA version, API controllers"
 applies_to: "src/IdentityServices/ClientApp/**"
 ---
 
-# Angular ClientApp (LCARS UI)
+# Angular ClientApp (Deep Sea theme)
 
-The Identity Services includes an Angular SPA frontend in `src/IdentityServices/ClientApp/` with LCARS theme styling.
+The Identity Services includes an Angular SPA frontend in `src/IdentityServices/ClientApp/`. It is styled with the
+Deep Sea theme of Refinery Studio (Feature AB#8537); see "Theme layer" below. The former LCARS style is retired.
 
 ## Angular Build Commands
 
@@ -91,9 +92,40 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
 ## Angular Project Structure
 
 - `src/app/core/` - Services, interceptors, models
-- `src/app/shared/` - Reusable LCARS components (lcars-panel, lcars-header, etc.)
+- `src/app/shared/` - Reusable components (`lcars-panel` = the sign-in card with the theme toggle, `lcars-header`, `theme-toggle`, ...)
 - `src/app/features/` - Feature components (login, logout, consent, device, manage, grants, error, setup)
-- `src/styles/` - LCARS design system (variables, mixins, Kendo overrides)
+- `src/styles/` - `styles.scss` (theme, base, focus, reduced motion), `_legacy-shim.scss` (temporary), `_provider-brands.scss`
+
+## Theme layer (Deep Sea, AB#8540)
+
+- **Source**: `@meshmakers/octo-theme` (octo-frontend-libraries, AB#8539), the Deep Sea SCSS of Refinery Studio
+  published without Angular/Apollo peers. `src/styles/styles.scss` does `@use '@meshmakers/octo-theme' as octo;` and
+  `@include octo.theme();`: the `--theme-*` tokens for dark (default) and light, the foundation tokens and the Kendo
+  bridge tokens. The ClientApp renders no Kendo component, so it imports no Kendo theme (`@progress/kendo-theme-default`
+  was removed).
+- **Colours**: every colour is a `var(--theme-*)` token (`color-mix(in srgb, var(--theme-accent) 20%, transparent)` for
+  alpha). The only fixed colours are the identity-provider brand colours in `src/styles/_provider-brands.scss` and the
+  white QR-code surface in the shim. Check (run in `ClientApp/src`):
+  `grep -rnE "#[0-9a-fA-F]{3,8}\b|rgba?\(" app styles --include='*.scss'` finds only `styles/_legacy-shim.scss` and
+  `styles/_provider-brands.scss`.
+- **Dark/light**: dark by default; light under `prefers-color-scheme: light` (unless `<html data-theme="dark">`) and on
+  `<html data-theme="light">`. `ThemeService` (`core/services/theme.service.ts`) holds the explicit choice in
+  `localStorage['identity-ui.theme']` and writes `data-theme`; without a choice it removes the attribute and the OS
+  decides. An inline script in `src/index.html` applies a stored choice before the first paint (no flash); it uses the
+  same key (`THEME_STORAGE_KEY`). The toggle (`shared/components/theme-toggle`) sits in the footer of the sign-in card
+  (`app-lcars-panel`), next to the version.
+- **OEM**: `OemService` maps `primaryColor` (hex only) onto `--theme-accent`, `--theme-accent-hover`,
+  `--theme-accent-subtle`, `--theme-text-accent`, `--theme-focus-ring` and `--theme-text-on-accent` (chosen by
+  luminance), and `accentColor` onto `--theme-accent-2`, inline on `<html>` so they win in both modes. It never writes
+  `--octo-mint` / `--neo-cyan`. Mapping test: `oem.service.spec.ts`.
+- **Focus and motion**: `:focus-visible` shows a ring on every control in both modes (global outline; the shim's
+  controls use `--theme-focus-ring`); under `prefers-reduced-motion: reduce` all transitions and animations are off.
+- **Temporary shim**: `src/styles/_legacy-shim.scss` keeps the old `lcars-*` classes, mixins and `--lcars-*` custom
+  properties of the pages not restyled yet, mapped onto Deep Sea tokens (no glows, flat radius, sentence case).
+  Components use it with `@use '<relative>/styles/legacy-shim' as *;`. Do not add new users; it is deleted with AB#8551
+  (Feature AB#8538). New pages use the `--theme-*` tokens directly.
+- Spec: `octo-frontend-refinery-studio/docs/concepts/ui-concept-ai-os.md` §6. Wireframe of the sign-in card:
+  `docs/wireframes/identity-sign-in-wireframe.html`.
 
 ## i18n
 

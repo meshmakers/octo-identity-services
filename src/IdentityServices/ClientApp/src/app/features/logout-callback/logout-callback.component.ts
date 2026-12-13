@@ -25,7 +25,7 @@ import { TranslateService } from '@ngx-translate/core';
       justify-content: center;
       min-height: 100px;
       font-family: var(--lcars-font-primary, 'Montserrat', sans-serif);
-      color: #64ceb9;
+      color: var(--theme-text-accent);
       font-size: 14px;
     }
   `]

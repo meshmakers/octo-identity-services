@@ -1,5 +1,4 @@
-@use '../../../styles/lcars-variables' as *;
-@use '../../../styles/lcars-mixins' as *;
+@use '../../../styles/legacy-shim' as *;
 
 :host {
   display: block;
@@ -11,8 +10,8 @@
 
   & {
     background-image:
-      radial-gradient(ellipse at 20% 80%, rgba($octo-mint, 0.05) 0%, transparent 50%),
-      radial-gradient(ellipse at 80% 20%, rgba($neo-cyan, 0.05) 0%, transparent 50%);
+      radial-gradient(ellipse at 20% 80%, color-mix(in srgb, var(--theme-accent) 5%, transparent) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--theme-accent-2) 5%, transparent) 0%, transparent 50%);
   }
 }
 
@@ -24,30 +23,30 @@
   text-align: center;
   margin-bottom: var(--lcars-spacing-lg);
   padding-bottom: var(--lcars-spacing-lg);
-  border-bottom: 1px solid rgba($octo-mint, 0.2);
+  border-bottom: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
 
   &__icon {
     width: 64px;
     height: 64px;
     border-radius: var(--lcars-radius-md);
-    background: rgba($iron-navy, 0.5);
-    border: 1px solid rgba($octo-mint, 0.3);
+    background: color-mix(in srgb, var(--theme-bg-elevated) 50%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-accent) 30%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
     margin-bottom: var(--lcars-spacing-md);
-    color: $octo-mint;
+    color: var(--theme-text-accent);
   }
 
   &__name {
-    color: #ffffff;
+    color: var(--theme-text-primary);
     font-weight: 600;
     font-size: var(--lcars-font-size-lg);
     margin-bottom: var(--lcars-spacing-xs);
   }
 
   &__description {
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
     font-size: var(--lcars-font-size-sm);
   }
 }
@@ -58,7 +57,7 @@
 
   label {
     @include lcars-uppercase-label;
-    color: $ash-blue;
+    color: var(--theme-text-secondary);
   }
 
   input[type="text"],
@@ -95,10 +94,10 @@
 
 // Error message
 .lcars-error-message {
-  background: rgba($bubblegum, 0.1);
-  border: 1px solid rgba($bubblegum, 0.3);
+  background: color-mix(in srgb, var(--theme-status-error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-status-error) 30%, transparent);
   border-radius: var(--lcars-radius-sm);
-  color: $bubblegum;
+  color: var(--theme-status-error);
   padding: var(--lcars-spacing-md);
   margin-bottom: var(--lcars-spacing-md);
   font-size: var(--lcars-font-size-sm);

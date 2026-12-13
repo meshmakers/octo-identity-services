@@ -1,0 +1,14 @@
+// =============================================================================
+// External identity-provider brand colours (AB#8537)
+//
+// The ONLY fixed colours of the identity ClientApp outside the temporary legacy shim:
+// provider brand colours follow the providers' brand guidelines, not the Deep Sea
+// palette. Kept in this one file so the "no hardcoded colour" check can name it.
+// =============================================================================
+
+:root {
+  --idp-google: #ea4335;
+  --idp-microsoft: #00a4ef;
+  --idp-facebook: #1877f2;
+  --idp-apple: var(--theme-text-primary);
+}
