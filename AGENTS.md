@@ -75,6 +75,13 @@ timeout, run the projects one after the other (`-m:1`) before you treat it as a 
 be green either way. Detail: `docs/testing.md`. A stalled CI Test step leaves its evidence (long-running tests,
 blame-hang sequence files, filtered Mongo `currentOp`) as described there, "Hang evidence in CI".
 
+CI layout (`docs/testing.md` "CI layout: integration test shards"): `main` builds run the integration tests in
+parallel shard jobs (`build` -> `test_shard_<n>` -> `publish`), each with its own MongoDB; every other build keeps the single
+job `linux`. The plan is computed from the discovered tests, so a new test class needs no registration; rebalancing is
+`tests/IdentityServices.IntegrationTests/test-shards.json`, the shard count the `testShards` parameter of
+`azure-pipelines.yml`. A change that only touches `src/IdentityServices/ClientApp/package*.json` skips the .NET tests
+(`scripts/ci/classify-changes.sh`). The steps live in `scripts/ci/steps/*.yml`.
+
 The suite is meant to stay green on a busy machine (other builds or suites running). Two rules keep it so
 (`docs/testing.md`, "Load on the machine"):
 

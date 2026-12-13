@@ -1,0 +1,35 @@
+# Second half of the identity CI: CK model validation and publish, multi-arch image build and push, build artifacts.
+# Used by the single job (`linux`) after its Test step and by the `publish` job of the sharded layout after all shards.
+steps:
+  - template: templates/steps/validate-and-publish-ck-versions.yml@pipelineTemplates
+    parameters:
+      constructionKitPaths:
+        - 'src/Persistence.IdentityCkModel/ConstructionKit'
+      condition: ne(variables['CiGuardEnded'], 'true')
+  # Multi-arch image: arm64 for Apple-Silicon kind clusters and
+  # edge devices, amd64 for the managed clusters.
+  - template: templates/steps/build-and-push-docker.yml@pipelineTemplates
+    parameters:
+      publicRegistryServiceConnection: $(DockerRegistryPublicConnection)
+      privateRegistryName: $(DockerRegistryPrivateUri)
+      repository: meshmakers/octo-mesh-identity-services
+      dockerfile: src/IdentityServices/Dockerfile
+      platforms: 'linux/arm64,linux/amd64'
+      enableMainLatestTag: true
+      # the lib/comm version split (OCTO_CORE_LIB_VERSION
+      # / OCTO_COMM_VERSION) is now part of build-and-push-docker.yml's default
+      # buildArgs (tpl-v0.4.8+), so the previous extraBuildArgs workaround was
+      # removed when this repo's pin reached tpl-v0.4.9.
+      # Displayable service version for the SPA footer. The
+      # default buildArgs' OCTO_VERSION carries the floating NuGet pin
+      # ("0.1.*" on main, exact only on r-tags) and is useless for
+      # display; Build.BuildNumber matches the .NET InformationalVersion
+      # stamped by set-version.yml.
+      extraBuildArgs: >-
+        --build-arg OCTO_SERVICE_VERSION="$(Build.BuildNumber)"
+      condition: ne(variables['CiGuardEnded'], 'true')
+  - template: templates/steps/handle-artifacts.yml@pipelineTemplates
+    parameters:
+      constructionKitLibraryPaths:
+        - 'src/Persistence.IdentityCkModel/bin/$(buildConfiguration)/$(artifactsFrameworkVersion)/octo-ck-libraries/Persistence.IdentityCkModel'
+      condition: ne(variables['CiGuardEnded'], 'true')

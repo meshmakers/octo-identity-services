@@ -13,6 +13,10 @@
 # because the new file produces identical artifacts (build number, OctoVersion,
 # Docker image tag, CK library outputs).
 #
+# Job layout: main builds run the integration tests in parallel shards (jobs build -> test_shard_<n> -> publish),
+# every other build keeps one job (`linux`). The steps live in scripts/ci/steps/*.yml; the shard plan and the change
+# filter in scripts/ci/ (see CLAUDE.md, section CI).
+#
 # Identity-specific quirks preserved from the legacy YAML:
 #   - InstallSSHKey + submodules:recursive — Octo.User.props etc. pulled from
 #     private GitHub submodule via SSH
@@ -39,6 +43,25 @@ parameters:
   - name: octoCommVersion
     type: string
     default: 'auto'
+  # Layout of the integration tests. auto = parallel shards on main builds, one test job everywhere else (pull
+  # requests, dev/* and test/* branches, release tags); on = shards on any branch (to prove the sharded layout without a
+  # push to main); off = one test job on every branch.
+  - name: shardIntegrationTests
+    type: string
+    default: 'auto'
+    values:
+      - 'auto'
+      - 'on'
+      - 'off'
+  # One entry per shard; the plan (scripts/ci/test-shards.js) balances the test classes over them. Every shard takes
+  # one agent of the shared pool while a main run lasts. The condition of the publish job names every shard and is
+  # written for 3: another count needs that condition extended (until then publish stays skipped).
+  - name: testShards
+    type: object
+    default:
+      - 1
+      - 2
+      - 3
 
 resources:
   # Chain link: exactly ONE upstream pipeline resource per repo. Pipeline
@@ -98,267 +121,184 @@ variables:
     value: ${{ eq(variables['Build.SourceBranch'], 'refs/heads/main') }}
   - name: isTest
     value: ${{ startsWith(variables['Build.SourceBranch'], 'refs/heads/test') }}
+  # A shard that runs longer than this many minutes writes a pipeline warning: the CI target is 20 minutes per
+  # run, so growing test time shows before it breaks the target. Pipeline variable, set in this file (one line).
+  - name: IntegrationTestShardWarnMinutes
+    value: 12
 
 stages:
   - stage: Build
     jobs:
-      - job: linux
-        displayName: 'Build, test, and push Docker image'
-        # AB#5160: the definition default is 60 min and this job had no headroom against it — build 45396
-        # was killed at the 60-minute mark. Same fix and same value as octo-asset-repo-services under
-        # AB#4962. The container-per-test-class cost that made the suite that long is removed in this
-        # change (32 MongoDB containers -> 5); the 90 minutes are the safety margin for a saturated
-        # meshmakers-ci-agents pool; it must stay well above the 60 min Test step limit (restore, build and the image push
-        # come on top).
-        timeoutInMinutes: 90
-        pool:
-          name: meshmakers-ci-agents
-        steps:
-          - template: templates/steps/update-build-number.yml@pipelineTemplates
-            parameters:
-              octoCoreLibVersionOverride: ${{ replace(parameters.octoCoreLibVersion, 'auto', '') }}
-              octoCommVersionOverride: ${{ replace(parameters.octoCommVersion, 'auto', '') }}
-          - task: InstallSSHKey@0
-            displayName: 'Install SSH key for private submodules'
-            inputs:
-              knownHostsEntry: '$(SSHKnownHosts)'
-              sshPublicKey: '$(SSHPublicKey)'
-              sshPassphrase: '$(SSHPassphrase)'
-              sshKeySecureFile: '$(SSHPrivateKeyFile)'
-          - checkout: self
-            clean: true
-            submodules: recursive
-          # Redundant-run guard (AB#6344, AB#6440): tags the run with its input fingerprint and, per the pipeline
-          # variable CiGuardMode (report = tags only, skip = end cleanly, cancel = cancel the run, off = disabled), logs or
-          # ends a main run whose inputs an equal run already built or a newer run supersedes. In mode skip every step
-          # after it carries ne(variables['CiGuardEnded'], 'true'), the step templates through their condition parameter.
-          - template: templates/steps/guard-redundant-run.yml@pipelineTemplates
-            parameters:
-              parentPipelineId: $(resources.pipeline.octo-common-services.pipelineID)
-              parentRunId: $(resources.pipeline.octo-common-services.runID)
-          - template: templates/steps/set-version.yml@pipelineTemplates
-            parameters:
-              condition: ne(variables['CiGuardEnded'], 'true')
-          - template: templates/steps/download-ca.yml@pipelineTemplates
-            parameters:
-              condition: ne(variables['CiGuardEnded'], 'true')
-          # Fresh package list for the private feed only; nuget.org stays cached.
-          # Replaces restore --force and noCache (AB#5720).
-          - template: templates/steps/purge-private-nuget-http-cache.yml@pipelineTemplates
-            parameters:
-              condition: ne(variables['CiGuardEnded'], 'true')
-          - task: DotNetCoreCLI@2
-            condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
-            retryCountOnTaskFailure: 2
-            displayName: 'Restore NuGet packages'
-            inputs:
-              command: 'restore'
-              projects: '$(solutionFile)'
-              restoreArguments: '/p:OctoNugetPrivateServer=$(nugetPrivateServer)'
-          # Octo chain check right after the restore (AB#10902): a package-lag run fails here, minutes into the run,
-          # not after the Test step. build-and-push-docker.yml below skips its own call for the same restore.
-          - template: templates/steps/verify-octo-chain.yml@pipelineTemplates
-            parameters:
-              condition: ne(variables['CiGuardEnded'], 'true')
-          - task: DotNetCoreCLI@2
-            condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
-            retryCountOnTaskFailure: 2
-            displayName: 'Build'
-            inputs:
-              command: 'build'
-              projects: '$(solutionFile)'
-              arguments: '--configuration $(buildConfiguration) /p:OctoNugetPrivateServer=$(nugetPrivateServer) /p:OctoPublishCkModel=false /p:OctoPrivateGitHubApiKey=$(GitHubPAT) /p:OctoPublicGitHubApiKey=$(GitHubPAT)'
-              publishWebProjects: false
-              zipAfterPublish: false
-              modifyOutputPath: false
-          - script: |
-              echo "=== Docker Diagnostics ==="
-              echo "DOCKER_HOST: $DOCKER_HOST"
-              docker version || echo "ERROR: Docker not available"
-              docker info || echo "ERROR: Docker info failed"
-              echo ""
-              echo "=== Pre-pulling MongoDB image for Testcontainers ==="
-              docker pull mongo:8.0.15 || echo "Warning: Failed to pre-pull MongoDB image"
-            displayName: 'Docker diagnostics + Mongo pre-pull'
-            env:
-              DOCKER_HOST: unix:///var/run/docker.sock
-            condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
-          # Records what MongoDB runs and waits for while the tests run (filtered: op, ns, secs_running,
-          # waitingForLock, lock modes; never documents or credentials). A later step prints it on a failed Test step.
-          - script: scripts/ci/mongo-hang-diagnostics.sh start "$(Agent.TempDirectory)/mongo-hang" 45
-            displayName: 'Start Mongo hang sampler'
-            condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
-            continueOnError: true
-            env:
-              DOCKER_HOST: unix:///var/run/docker.sock
-          - task: DotNetCoreCLI@2
-            condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
-            # No retryCountOnTaskFailure here. A retry re-ran the whole suite after a failure or a hang
-            # (up to 3 x the step timeout against the 90 min job) and could turn a red test green. Restore and Build keep
-            # their retries (feed hiccups); a flaky test is fixed per test.
-            # The IntegrationTests take ~22 min on a green CI run and ran into the former 30 min limit without a
-            # failing test; locally the suite takes ~29 min. So 60 min (job limit: 90 min, unchanged). A test host that hangs (heap cap
-            # reached in the 12 Gi agent pod, GC thrash) is still ended early by --blame-hang-timeout 8m below and
-            # must not hold the agent for the 90 minutes of the job timeout; the always() cleanup step below then
-            # reaps the leaked Mongo container.
-            timeoutInMinutes: 60
-            displayName: 'Test'
-            # Hang evidence, three layers (read them in this order after a failed Test step):
-            #   1. xunit.runner.json longRunningTestSeconds: the log names a test that runs longer than 2 min
-            #      while it is still running ("[Long Running Test]").
-            #   2. --blame-hang --blame-hang-timeout 8m: the test host is aborted when no test has started or finished
-            #      for 8 min (vstest measures inactivity, not one test: every start or end of a test, also of the
-            #      other parallel ones, resets it; the slowest single test seen was 7m21s on a degraded agent).
-            #      The step then fails before its 60 min (the timer needs 8 min of silence after the last test activity, so the step
-            #      timeout leaves room for a suite of up to ~50 min), and the log names the tests in flight. --blame-hang-dump-type none: no GB-sized dump, only
-            #      the Sequence_*.xml; the step 'Collect hang evidence' below prints the tests that were still
-            #      running and 'Publish hang evidence' keeps the files as pipeline artifact 'hang-evidence-<attempt>'.
-            #   3. 'Mongo hang evidence' below: filtered db.currentOp / lock summary of the Testcontainers MongoDB.
-            # AB#5160:
-            #   --no-build --no-restore: the 'Build' task above already builds the WHOLE solution
-            #     (all four *Tests.csproj are solution members) in $(buildConfiguration), so the implicit
-            #     build here only rebuilt the same tree with a different property set. Reusing that output
-            #     also stops the test task from re-running the Angular BuildClientApp target.
-            #   no --logger "console;verbosity=detailed": with LogLevel.Trace in ServiceCollectionFixture
-            #     it turned every MongoDB command incl. BSON payload into build-log output (131 MB), in
-            #     which a real failure was unfindable. The DotNetCoreCLI test task still adds its TRX
-            #     logger and publishes the results, and failed tests still print their assertion message.
-            inputs:
-              command: 'test'
-              arguments: '--configuration $(buildConfiguration) --no-build --no-restore -p:OctoNugetPrivateServer=$(nugetPrivateServer) /p:OctoPublishCkModel=false --blame-hang --blame-hang-timeout 8m --blame-hang-dump-type none'
-              projects: |
-                **/*Tests.csproj
-                !**/*SystemTests.csproj
-            env:
-              DOCKER_HOST: unix:///var/run/docker.sock
-              TESTCONTAINERS_RYUK_DISABLED: 'true'
-              TESTCONTAINERS_HOST_OVERRIDE: '172.17.0.1'
-              # The errors (log level Error and above) of the in-process test hosts, i.e. the cause behind a
-              # server 500, one file per test process (tests/IdentityServices.IntegrationTests/Infrastructure/HostErrorLog.cs).
-              OCTO_TEST_HOST_ERROR_LOG_DIR: '$(Agent.TempDirectory)/identity-host-errors'
-          # Must run before the cleanup step below, which removes the Mongo container.
-          - script: scripts/ci/mongo-hang-diagnostics.sh report "$(Agent.TempDirectory)/mongo-hang" "$(Agent.JobStatus)"
-            displayName: 'Mongo hang evidence (on a failed Test step)'
-            timeoutInMinutes: 3
-            condition: and(always(), ne(variables['CiGuardEnded'], 'true'))
-            continueOnError: true
-            env:
-              DOCKER_HOST: unix:///var/run/docker.sock
-          - script: |
-              # blame-hang writes Sequence_*.xml (tests started and not completed) into the test results
-              # directory. Print the tests that were in flight and keep the files as an artifact.
-              OUT="$(Build.ArtifactStagingDirectory)/hang-evidence"
-              mkdir -p "$OUT"
-              find "$(Agent.TempDirectory)" -name 'Sequence_*.xml' -print0 2>/dev/null | xargs -0 -r -I{} cp {} "$OUT/"
-              if ls "$OUT"/Sequence_*.xml >/dev/null 2>&1; then
-                echo "Tests that had started and not completed when the test host ended:"
-                INFLIGHT=$(grep -h 'Completed="False"' "$OUT"/Sequence_*.xml | sed -E 's/.*Test Name="([^"]*)".*/\1/' | sort -u)
-                printf '%s\n' "$INFLIGHT" | sed -e 's/^/  /'
-                # AB#10903: one error line that names the tests in flight, so an aborted run ("Test Run Aborted",
-                # crash, out of memory, blame-hang) says in the build summary which tests were running. The names are
-                # test method names; ##vso/##[ are defused like the host errors below.
-                COUNT=$(printf '%s\n' "$INFLIGHT" | grep -c . || true)
-                NAMES=$(printf '%s\n' "$INFLIGHT" | head -n 10 | paste -sd ',' - | sed -e 's/,/, /g' -e 's/##vso\[/##_vso[/g' -e 's/##\[/#_#[/g')
-                if [ "$COUNT" -gt 0 ]; then
-                  echo "##vso[task.logissue type=error]Test host aborted with $COUNT test(s) in flight: $NAMES"
-                else
-                  echo "##vso[task.logissue type=error]Test host aborted; the blame Sequence file names no test in flight (the host ended between tests)."
-                fi
-              else
-                echo "No Sequence_*.xml: no test host crash or hang timeout in this run."
-              fi
-              # AB#10903: host count and peak memory of the integration test process (TestHostTracker), also on green runs.
-              if ls "$(Agent.TempDirectory)"/identity-host-errors/identity-test-hosts-*.log >/dev/null 2>&1; then
-                mkdir -p "$OUT/test-hosts"
-                cp "$(Agent.TempDirectory)"/identity-host-errors/identity-test-hosts-*.log "$OUT/test-hosts/"
-                echo "Test host count and memory (last sample and summary per process):"
-                SUMMARY_MD="$OUT/test-hosts/test-host-summary.md"
-                printf '%s\n\n' '### Integration test hosts (AB#10903)' > "$SUMMARY_MD"
-                for f in "$OUT"/test-hosts/identity-test-hosts-*.log; do
-                  grep '\[TestHosts\] sample' "$f" | tail -n 1
-                  LINE=$(grep '\[TestHosts\] summary' "$f" || echo "$(basename "$f"): no summary (the test process ended before its last test)")
-                  echo "$LINE"
-                  printf '    %s\n' "$LINE" | sed -e 's/##vso\[/##_vso[/g' -e 's/##\[/#_#[/g' >> "$SUMMARY_MD"
-                done
-                # Host count and peak memory on the build's summary page, also on green runs.
-                echo "##vso[task.uploadsummary]$SUMMARY_MD"
-              fi
-              cp "$(Agent.TempDirectory)/mongo-hang/samples.log" "$OUT/" 2>/dev/null || true
-              # Server errors of the test hosts (already redacted by the test project), kept as artifact and
-              # printed (capped) so a 500 in a failed test can be diagnosed from the build log.
-              if ls "$(Agent.TempDirectory)"/identity-host-errors/identity-host-errors-*.log >/dev/null 2>&1; then
-                mkdir -p "$OUT/host-errors"
-                cp "$(Agent.TempDirectory)"/identity-host-errors/identity-host-errors-*.log "$OUT/host-errors/"
-                echo "Server errors logged by the test hosts (first 200 lines per process):"
-                for f in "$OUT"/host-errors/identity-host-errors-*.log; do
-                  echo "--- $(basename "$f")"
-                  head -n 200 "$f" | sed -e 's/##vso\[/##_vso[/g' -e 's/##\[/#_#[/g'
-                done
-              else
-                echo "No server errors were logged by the test hosts."
-              fi
-            displayName: 'Collect hang evidence'
-            condition: and(always(), ne(variables['CiGuardEnded'], 'true'))
-            continueOnError: true
-          - task: PublishPipelineArtifact@1
-            displayName: 'Publish hang evidence'
-            condition: and(failed(), ne(variables['CiGuardEnded'], 'true'))
-            continueOnError: true
-            inputs:
-              targetPath: '$(Build.ArtifactStagingDirectory)/hang-evidence'
-              artifact: 'hang-evidence-$(System.JobAttempt)'
-              publishLocation: 'pipeline'
-          # AB#8334: Ryuk is disabled above, so nothing reaps the shared Mongo Testcontainer when the
-          # test host dies before the assembly fixture disposes it (blame-hang kill, step timeout,
-          # cancel). The DinD sidecar's
-          # nested dockerd puts those containers in the node's root cgroup, outside the pod limits,
-          # and an unlimited mongod grew to ~11 GiB each: nine leftovers held ~100 GiB of the 125 GiB
-          # node srv-infra-01 and starved the other builds ("Free memory is lower than 5%", random
-          # integration test timeouts). One agent runs one job, so every Testcontainers container in
-          # this daemon belongs to this job; -v also removes the anonymous data volumes.
-          - script: |
-              IDS=$(docker ps -aq --filter "label=org.testcontainers=true")
-              if [ -n "$IDS" ]; then
-                echo "Removing Testcontainers left behind by the test step:"
-                docker ps -a --filter "label=org.testcontainers=true" --format '{{.Names}} ({{.Status}})'
-                docker rm -fv $IDS || true
-              else
-                echo "No Testcontainers left behind."
-              fi
-            displayName: 'Remove Testcontainers left behind by the test step'
-            condition: always()
-            continueOnError: true
-            env:
-              DOCKER_HOST: unix:///var/run/docker.sock
-          - template: templates/steps/validate-and-publish-ck-versions.yml@pipelineTemplates
-            parameters:
-              constructionKitPaths:
-                - 'src/Persistence.IdentityCkModel/ConstructionKit'
-              condition: ne(variables['CiGuardEnded'], 'true')
-          # Multi-arch image (AB#4451): arm64 for Apple-Silicon kind clusters and
-          # edge devices, amd64 for the managed clusters.
-          - template: templates/steps/build-and-push-docker.yml@pipelineTemplates
-            parameters:
-              publicRegistryServiceConnection: $(DockerRegistryPublicConnection)
-              privateRegistryName: $(DockerRegistryPrivateUri)
-              repository: meshmakers/octo-mesh-identity-services
-              dockerfile: src/IdentityServices/Dockerfile
-              platforms: 'linux/arm64,linux/amd64'
-              enableMainLatestTag: true
-              # AB#4209 Step 4 PR 1 — the lib/comm version split (OCTO_CORE_LIB_VERSION
-              # / OCTO_COMM_VERSION) is now part of build-and-push-docker.yml's default
-              # buildArgs (tpl-v0.4.8+), so the previous extraBuildArgs workaround was
-              # removed when this repo's pin reached tpl-v0.4.9.
-              # AB#4359 — displayable service version for the SPA footer. The
-              # default buildArgs' OCTO_VERSION carries the floating NuGet pin
-              # ("0.1.*" on main, exact only on r-tags) and is useless for
-              # display; Build.BuildNumber matches the .NET InformationalVersion
-              # stamped by set-version.yml.
-              extraBuildArgs: >-
-                --build-arg OCTO_SERVICE_VERSION="$(Build.BuildNumber)"
-              condition: ne(variables['CiGuardEnded'], 'true')
-          - template: templates/steps/handle-artifacts.yml@pipelineTemplates
-            parameters:
-              constructionKitLibraryPaths:
-                - 'src/Persistence.IdentityCkModel/bin/$(buildConfiguration)/$(artifactsFrameworkVersion)/octo-ck-libraries/Persistence.IdentityCkModel'
-              condition: ne(variables['CiGuardEnded'], 'true')
+      # Layout. Main builds run the integration tests in parallel shards, each job with its own Docker daemon
+      # and MongoDB container: `build` (restore, build, shard plan) -> `test_shard_<n>` (n = testShards) -> `publish`
+      # (CK validation, image push, artifacts); the image is pushed only when every shard is green. Every other build (pull
+      # requests, dev/* and test/* branches, release tags) keeps the single job `linux`, which does all of it in one
+      # place: a pull request must not take several agents of the shared pool (capacity check of the pool).
+      # The parameter shardIntegrationTests forces a layout ('on' on a branch proves the sharded layout without a push to
+      # main, 'off' on main is the way back).
+      - ${{ if or(eq(parameters.shardIntegrationTests, 'on'), and(eq(parameters.shardIntegrationTests, 'auto'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))) }}:
+          - job: build
+            displayName: 'Restore, build, shard plan'
+            timeoutInMinutes: 45
+            pool:
+              name: meshmakers-ci-agents
+            steps:
+              - template: scripts/ci/steps/prepare-and-build.yml
+                parameters:
+                  octoCoreLibVersion: ${{ parameters.octoCoreLibVersion }}
+                  octoCommVersion: ${{ parameters.octoCommVersion }}
+              - script: node --test scripts/ci/test-shards.test.js
+                displayName: 'Shard script tests'
+                condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'), ne(variables['RunDotnetTests'], 'false'))
+              # Discovers the tests of the Release build and writes the plan: which class runs in which shard.
+              - script: scripts/ci/test-shards.sh plan "$(Build.ArtifactStagingDirectory)/test-bin/.ci-shard-plan" ${{ length(parameters.testShards) }}
+                displayName: 'Plan the integration test shards'
+                condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'), ne(variables['RunDotnetTests'], 'false'))
+                env:
+                  CI_TEST_CONFIGURATION: $(buildConfiguration)
+              # What the shards run: the test projects' Release output (all their dependencies are copied next to the
+              # assemblies) and the plan. The shards check out the same commit, so the tests still find the files they read
+              # from the repository (golden files, blueprint seed data) next to Octo.Identity.sln.
+              - task: CopyFiles@2
+                displayName: 'Collect the test build output'
+                condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'), ne(variables['RunDotnetTests'], 'false'))
+                inputs:
+                  SourceFolder: '$(Build.SourcesDirectory)'
+                  Contents: 'tests/*/bin/$(buildConfiguration)/**'
+                  TargetFolder: '$(Build.ArtifactStagingDirectory)/test-bin'
+              - task: PublishPipelineArtifact@1
+                displayName: 'Publish test build output and shard plan'
+                condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'), ne(variables['RunDotnetTests'], 'false'))
+                inputs:
+                  targetPath: '$(Build.ArtifactStagingDirectory)/test-bin'
+                  artifact: 'test-bin-$(System.JobAttempt)'
+                  publishLocation: 'pipeline'
+              # What the publish job needs from the restore and build: the packages and CK library output that
+              # handle-artifacts copies, the restore results the package-set checks read (obj/project.assets.json) and
+              # the lock files the image's restore reuses (verify-image-packages). Taken from this restore so that the
+              # image is checked against it, not against a second restore.
+              - task: CopyFiles@2
+                displayName: 'Collect the publish inputs'
+                condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
+                inputs:
+                  SourceFolder: '$(Build.SourcesDirectory)'
+                  Contents: |
+                    **/*.nupkg
+                    **/obj/project.assets.json
+                    **/packages.lock.json
+                    src/Persistence.IdentityCkModel/bin/$(buildConfiguration)/$(artifactsFrameworkVersion)/octo-ck-libraries/**
+                    !**/node_modules/**
+                  TargetFolder: '$(Build.ArtifactStagingDirectory)/publish-inputs'
+              - task: PublishPipelineArtifact@1
+                displayName: 'Publish publish inputs'
+                condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
+                inputs:
+                  targetPath: '$(Build.ArtifactStagingDirectory)/publish-inputs'
+                  artifact: 'publish-inputs-$(System.JobAttempt)'
+                  publishLocation: 'pipeline'
+              - script: |
+                  echo "##vso[task.setvariable variable=testBin;isOutput=true]test-bin-$(System.JobAttempt)"
+                  echo "##vso[task.setvariable variable=publishInputs;isOutput=true]publish-inputs-$(System.JobAttempt)"
+                  echo "##vso[task.setvariable variable=sourcesDir;isOutput=true]$(Build.SourcesDirectory)"
+                name: artifactNames
+                displayName: 'Export artifact names'
+                condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
+
+          - ${{ each shard in parameters.testShards }}:
+              - job: test_shard_${{ shard }}
+                displayName: 'Integration tests, shard ${{ shard }} of ${{ length(parameters.testShards) }}'
+                dependsOn: build
+                condition: and(succeeded('build'), ne(dependencies.build.outputs['guardEnded.ended'], 'true'), ne(dependencies.build.outputs['classify.runTests'], 'false'))
+                # The Test step has its own limit (50 min); checkout, download and cleanup come on top.
+                timeoutInMinutes: 75
+                pool:
+                  name: meshmakers-ci-agents
+                variables:
+                  TestBinArtifact: $[ dependencies.build.outputs['artifactNames.testBin'] ]
+                  # The test build output holds absolute paths of the build agent's work folder (static web assets
+                  # manifest, [CallerFilePath] of the golden files); the shard makes that path resolve (test-shards.sh).
+                  BuildSourcesDir: $[ dependencies.build.outputs['artifactNames.sourcesDir'] ]
+                steps:
+                  - checkout: self
+                    clean: true
+                  - task: DownloadPipelineArtifact@2
+                    displayName: 'Download test build output and shard plan'
+                    inputs:
+                      source: 'current'
+                      artifact: '$(TestBinArtifact)'
+                      path: '$(Build.SourcesDirectory)'
+                  - template: scripts/ci/steps/run-tests.yml
+                    parameters:
+                      shardIndex: ${{ shard }}
+
+          - job: publish
+            displayName: 'Validate CK models, push Docker image'
+            dependsOn:
+              - build
+              - ${{ each shard in parameters.testShards }}:
+                  - test_shard_${{ shard }}
+            # Every shard must have succeeded or been skipped (change filter). A shard that hit its job timeout is
+            # Canceled, not Failed, so `not(failed())` alone would let the image through: the condition names the
+            # result of every shard. An expression cannot loop over the shards, so it is written out for the shard
+            # count it knows (3); any other testShards value leaves this job skipped (fail closed) until the
+            # condition is extended.
+            ${{ if eq(length(parameters.testShards), 3) }}:
+              condition: >-
+                and(succeeded('build'),
+                ne(dependencies.build.outputs['guardEnded.ended'], 'true'),
+                in(dependencies.test_shard_1.result, 'Succeeded', 'Skipped'),
+                in(dependencies.test_shard_2.result, 'Succeeded', 'Skipped'),
+                in(dependencies.test_shard_3.result, 'Succeeded', 'Skipped'))
+            ${{ else }}:
+              condition: eq(1, 0)
+            timeoutInMinutes: 45
+            pool:
+              name: meshmakers-ci-agents
+            variables:
+              # The steps of this job use the guard's variable like the steps of the build job do.
+              CiGuardEnded: $[ dependencies.build.outputs['guardEnded.ended'] ]
+              PublishInputsArtifact: $[ dependencies.build.outputs['artifactNames.publishInputs'] ]
+            steps:
+              - template: templates/steps/update-build-number.yml@pipelineTemplates
+                parameters:
+                  octoCoreLibVersionOverride: ${{ replace(parameters.octoCoreLibVersion, 'auto', '') }}
+                  octoCommVersionOverride: ${{ replace(parameters.octoCommVersion, 'auto', '') }}
+              - task: InstallSSHKey@0
+                displayName: 'Install SSH key for private submodules'
+                inputs:
+                  knownHostsEntry: '$(SSHKnownHosts)'
+                  sshPublicKey: '$(SSHPublicKey)'
+                  sshPassphrase: '$(SSHPassphrase)'
+                  sshKeySecureFile: '$(SSHPrivateKeyFile)'
+              - checkout: self
+                clean: true
+                submodules: recursive
+              - template: templates/steps/set-version.yml@pipelineTemplates
+              - template: templates/steps/download-ca.yml@pipelineTemplates
+              - task: DownloadPipelineArtifact@2
+                displayName: 'Download packages, CK output and restore results of the build job'
+                inputs:
+                  source: 'current'
+                  artifact: '$(PublishInputsArtifact)'
+                  path: '$(Build.SourcesDirectory)'
+              - template: scripts/ci/steps/publish-image.yml
+
+      - ${{ else }}:
+          - job: linux
+            displayName: 'Build, test, and push Docker image'
+            # The definition default is 60 min and this job had no headroom against it — build 45396
+            # was killed at the 60-minute mark. Same fix and same value as octo-asset-repo-services.
+            # The container-per-test-class cost that made the suite that long is removed in this
+            # change (32 MongoDB containers -> 5); the 90 minutes are the safety margin for a saturated
+            # meshmakers-ci-agents pool; it must stay well above the 60 min Test step limit (restore, build and the image push
+            # come on top).
+            timeoutInMinutes: 90
+            pool:
+              name: meshmakers-ci-agents
+            steps:
+              - template: scripts/ci/steps/prepare-and-build.yml
+                parameters:
+                  octoCoreLibVersion: ${{ parameters.octoCoreLibVersion }}
+                  octoCommVersion: ${{ parameters.octoCommVersion }}
+              - template: scripts/ci/steps/run-tests.yml
+              - template: scripts/ci/steps/publish-image.yml
