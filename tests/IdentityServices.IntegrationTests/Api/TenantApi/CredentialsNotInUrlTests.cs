@@ -28,7 +28,7 @@ namespace IdentityServices.IntegrationTests.Api.TenantApi;
 ///     The host of this class logs everything at <see cref="LogLevel.Trace" /> (incl. the ASP.NET Core request log and
 ///     the TRACE log of the action arguments) into a capturing provider behind the service's real logger factory.
 /// </summary>
-public class CredentialsNotInUrlTests : IntegrationTestBase
+public class CredentialsNotInUrlTests : IntegrationTestBase, IAsyncDisposable
 {
     private const string OldPassword = "Test123!";
 
@@ -48,6 +48,16 @@ public class CredentialsNotInUrlTests : IntegrationTestBase
         }));
         _client = _traceHost.CreateClient();
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+    }
+
+    /// <summary>
+    ///     AB#10903: each test builds its own host (<see cref="_traceHost" />); dispose it with the test, otherwise every test's
+    ///     host stays alive until the class ends.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        await _traceHost.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     // ---------------------------------------------------------------- admin password reset

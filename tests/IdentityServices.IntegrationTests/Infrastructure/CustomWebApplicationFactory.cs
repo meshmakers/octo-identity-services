@@ -19,6 +19,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
+using NLog.Web;
 using OpenIddict.Server;
 using Xunit;
 
@@ -370,6 +371,19 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     /// <summary>AB#10903: NLog provider option that registers the host's service provider in NLog's static LogFactory.</summary>
     internal const string NLogRegisterServiceProviderKey = "Logging:NLog:RegisterServiceProvider";
 
+    private static readonly IServiceProvider NoServices = new ServiceCollection().BuildServiceProvider();
+
+    /// <summary>
+    ///     AB#10903: Program's <c>UseNLog()</c> stores the service provider of every host it builds in a static of
+    ///     NLog.Web (<c>ServiceLocator.ServiceProvider</c>, set through <c>RegisterNLogWeb(serviceProvider)</c> whenever a
+    ///     host creates its NLog logger provider), so the last host built stayed reachable after its dispose (memory dump of
+    ///     the guard test: the only root of the disposed host). NLog offers no way to clear it; its public
+    ///     <c>RegisterNLogWeb</c> points it at an empty provider when a host ends. nlog.config resolves no services.
+    /// </summary>
+    internal static void ReleaseNLogServiceLocator() =>
+        NLog.SetupBuilderExtensions.SetupExtensions(NLog.LogManager.Setup(),
+            extensions => extensions.RegisterNLogWeb(NoServices));
+
     /// <summary>AB#8341: the source tenant grant policy of this host; tests permit the pairs they arrange.</summary>
     public Helpers.TestSourceTenantGrantPolicy SourceTenantGrantPolicy { get; } = new();
 
@@ -648,8 +662,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             services.AddHostedService<RateLimiterReleaser>();
 
             // AB#10903: ends the host's TestHostTracker registration when the host's container is disposed (a factory
-            // registration, so the container owns and disposes it).
-            services.AddSingleton(_ => new TestHostLifetimeMarker());
+            // registration, so the container owns and disposes it), after it released NLog's static reference to it.
+            services.AddSingleton(_ => new TestHostLifetimeMarker(ReleaseNLogServiceLocator));
 
             Console.Error.WriteLine("[WebFactory] ConfigureTestServices completed");
             Console.Error.Flush();

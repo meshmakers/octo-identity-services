@@ -33,7 +33,7 @@ namespace IdentityServices.IntegrationTests.Api.Methods;
 ///     runs in a fresh scope without an HTTP request, as on the bus, with the principal the host validated. The event repository
 ///     and the logger are captured to check the audit and that no authenticator key or recovery code is written anywhere.
 /// </summary>
-public class UserDisableTwoFactorMethodTests : IntegrationTestBase
+public class UserDisableTwoFactorMethodTests : IntegrationTestBase, IAsyncDisposable
 {
     private const string Password = "Test123!";
     private static readonly string[] AdminRoles = ["UserManagement"];
@@ -47,6 +47,17 @@ public class UserDisableTwoFactorMethodTests : IntegrationTestBase
     {
         _host = factory.WithWebHostBuilder(b => Configure(b, revocationFails: false));
         _revocationFails = factory.WithWebHostBuilder(b => Configure(b, revocationFails: true));
+    }
+
+    /// <summary>
+    ///     AB#10903: each test builds its own hosts (<see cref="_host" />, <see cref="_revocationFails" />); dispose them
+    ///     with the test, otherwise every test's hosts stay alive until the class ends.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        await _host.DisposeAsync();
+        await _revocationFails.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     private void Configure(Microsoft.AspNetCore.Hosting.IWebHostBuilder b, bool revocationFails)

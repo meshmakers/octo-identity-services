@@ -29,7 +29,7 @@ namespace IdentityServices.IntegrationTests.Api.Methods;
 ///     the bus, with the principal the host validated. The event repository and the logger are captured to check the audit
 ///     record and that no password value is written anywhere.
 /// </summary>
-public class UserResetPasswordMethodTests : IntegrationTestBase
+public class UserResetPasswordMethodTests : IntegrationTestBase, IAsyncDisposable
 {
     private const string OldPassword = "Test123!";
     private const string NewPassword = "Canary!Str0ng-7774";
@@ -44,6 +44,17 @@ public class UserResetPasswordMethodTests : IntegrationTestBase
     {
         _enabled = factory.WithWebHostBuilder(b => Configure(b, revocationFails: false));
         _revocationFails = factory.WithWebHostBuilder(b => Configure(b, revocationFails: true));
+    }
+
+    /// <summary>
+    ///     AB#10903: each test builds its own hosts (<see cref="_enabled" />, <see cref="_revocationFails" />); dispose them
+    ///     with the test, otherwise every test's hosts stay alive until the class ends.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        await _enabled.DisposeAsync();
+        await _revocationFails.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     private void Configure(Microsoft.AspNetCore.Hosting.IWebHostBuilder b, bool revocationFails)

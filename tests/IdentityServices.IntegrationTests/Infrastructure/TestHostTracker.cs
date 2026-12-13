@@ -343,15 +343,20 @@ public sealed class TestHostTrackerReporter : IDisposable
 
 /// <summary>
 ///     Singleton of every test web host: its container disposes it together with the host, which ends the host's
-///     <see cref="TestHostTracker" /> registration.
+///     <see cref="TestHostTracker" /> registration, after <paramref name="onHostEnded" /> (releases process-wide references
+///     to the host) ran.
 /// </summary>
-internal sealed class TestHostLifetimeMarker : IDisposable, IAsyncDisposable
+internal sealed class TestHostLifetimeMarker(Action? onHostEnded = null) : IDisposable, IAsyncDisposable
 {
     private TestHostTracker.Registration? _registration;
 
     internal void Attach(TestHostTracker.Registration registration) => _registration = registration;
 
-    public void Dispose() => _registration?.Dispose();
+    public void Dispose()
+    {
+        onHostEnded?.Invoke();
+        _registration?.Dispose();
+    }
 
     public ValueTask DisposeAsync()
     {
