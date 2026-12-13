@@ -4,8 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 
 interface TenantDiscoveryResult {
   found: boolean;
@@ -20,8 +19,7 @@ interface TenantDiscoveryResult {
     CommonModule,
     FormsModule,
     TranslatePipe,
-    LcarsPanelComponent,
-    LcarsHeaderComponent
+    AuthCardComponent
   ],
   templateUrl: './tenant-discovery.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -36,6 +34,22 @@ export class TenantDiscoveryComponent implements OnInit {
   step: 'input' | 'select' | 'error' = 'input';
   loading = false;
   errorMessage?: string;
+  /** Presentation only: a rate limit is a wait (warning style), every other error a failure (AB#8542). */
+  errorTone: 'error' | 'warning' = 'error';
+
+  /**
+   * The entered name, HTML-escaped and bold, for the one parameterised prompt
+   * TENANT_DISCOVERY.MULTIPLE_FOUND_SELECT (rendered with [innerHTML]; Angular sanitizes it too).
+   */
+  get boldName(): string {
+    const escaped = this.emailOrUsername
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+    return `<strong>${escaped}</strong>`;
+  }
 
   // Form data
   emailOrUsername = '';
@@ -69,6 +83,7 @@ export class TenantDiscoveryComponent implements OnInit {
 
     this.loading = true;
     this.errorMessage = undefined;
+    this.errorTone = 'error';
 
     // POST directly to /api/tenant-discovery/lookup (no tenant prefix)
     this.http.post<TenantDiscoveryResult>('/api/tenant-discovery/lookup', {
@@ -100,6 +115,7 @@ export class TenantDiscoveryComponent implements OnInit {
         if (err.status === 429) {
           this.step = 'error';
           this.errorMessage = this.translate.instant('TENANT_DISCOVERY.ERROR_RATE_LIMIT');
+          this.errorTone = 'warning';
         } else {
           this.step = 'error';
           this.errorMessage = this.translate.instant('TENANT_DISCOVERY.ERROR_GENERIC');

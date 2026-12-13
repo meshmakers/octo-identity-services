@@ -1,14 +1,66 @@
 // =============================================================================
-// External identity-provider brand colours (AB#8537)
+// External identity-provider brand colours (AB#8537 / AB#8542)
 //
 // The ONLY fixed colours of the identity ClientApp outside the temporary legacy shim:
 // provider brand colours follow the providers' brand guidelines, not the Deep Sea
 // palette. Kept in this one file so the "no hardcoded colour" check can name it.
+//
+// - Google Sign-In branding: the four-colour "G" mark; light button #fff / border #747775 /
+//   text #1f1f1f, dark button #131314 / border #8e918f / text #e3e3e3.
+// - Microsoft identity platform branding: the four-square logo; light button #fff /
+//   border #8c8c8c / text #5e5e5e, dark button #2f2f2f / text #fff.
+//
+// The theme is dark by default, light under prefers-color-scheme: light (unless
+// <html data-theme="dark">) and on <html data-theme="light"> — the same rules as the theme.
 // =============================================================================
 
-:root {
-  --idp-google: #ea4335;
-  --idp-microsoft: #00a4ef;
-  --idp-facebook: #1877f2;
-  --idp-apple: var(--theme-text-primary);
+@mixin idp-dark {
+  --idp-google-bg: #131314;
+  --idp-google-border: #8e918f;
+  --idp-google-text: #e3e3e3;
+  --idp-ms-bg: #2f2f2f;
+  --idp-ms-border: #2f2f2f;
+  --idp-ms-text: #ffffff;
 }
+
+@mixin idp-light {
+  --idp-google-bg: #ffffff;
+  --idp-google-border: #747775;
+  --idp-google-text: #1f1f1f;
+  --idp-ms-bg: #ffffff;
+  --idp-ms-border: #8c8c8c;
+  --idp-ms-text: #5e5e5e;
+}
+
+:root {
+  @include idp-dark;
+
+  // Brand marks (mode-independent)
+  --idp-google-red: #ea4335;
+  --idp-google-blue: #4285f4;
+  --idp-google-yellow: #fbbc05;
+  --idp-google-green: #34a853;
+  --idp-ms-red: #f25022;
+  --idp-ms-green: #7fba00;
+  --idp-ms-blue: #00a4ef;
+  --idp-ms-yellow: #ffb900;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    @include idp-light;
+  }
+}
+
+:root[data-theme='light'] {
+  @include idp-light;
+}
+
+.idp-google-red { fill: var(--idp-google-red); }
+.idp-google-blue { fill: var(--idp-google-blue); }
+.idp-google-yellow { fill: var(--idp-google-yellow); }
+.idp-google-green { fill: var(--idp-google-green); }
+.idp-ms-red { fill: var(--idp-ms-red); }
+.idp-ms-green { fill: var(--idp-ms-green); }
+.idp-ms-blue { fill: var(--idp-ms-blue); }
+.idp-ms-yellow { fill: var(--idp-ms-yellow); }

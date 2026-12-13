@@ -1,45 +1,35 @@
-@use '../../../../styles/legacy-shim' as *;
+// External identity-provider button (AB#8542). Base look: .auth-btn / .auth-btn--secondary in
+// styles/_auth.scss. Google and Microsoft take their brand variants from the --idp-* tokens of
+// styles/_provider-brands.scss (light and dark variant per the providers' brand guidelines).
 
-.lcars-provider-button {
-  @include lcars-button-outline;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--lcars-spacing-sm);
-  padding: var(--lcars-spacing-sm) var(--lcars-spacing-md);
-  min-width: 130px;
-  justify-content: center;
+:host {
+  display: block;
+}
 
-  fa-icon {
-    font-size: 1.1em;
-  }
+.idp-btn--google {
+  background: var(--idp-google-bg);
+  border-color: var(--idp-google-border);
+  color: var(--idp-google-text);
+  font-family: 'Roboto', var(--theme-font-ui);
+}
 
-  // Provider-specific hover colours (brand colours: styles/_provider-brands.scss)
-  &.provider-google {
-    --idp-brand: var(--idp-google);
-  }
+.idp-btn--microsoft {
+  background: var(--idp-ms-bg);
+  border-color: var(--idp-ms-border);
+  color: var(--idp-ms-text);
+  font-family: 'Segoe UI', var(--theme-font-ui);
+  font-weight: 600;
+}
 
-  &.provider-microsoft,
-  &.provider-azuread {
-    --idp-brand: var(--idp-microsoft);
-  }
+.idp-btn--google:hover:not(:disabled),
+.idp-btn--microsoft:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
 
-  &.provider-facebook {
-    --idp-brand: var(--idp-facebook);
-  }
+.idp-mark {
+  flex: none;
+}
 
-  &.provider-apple {
-    --idp-brand: var(--idp-apple);
-  }
-
-  &.provider-ldap,
-  &.provider-openldap,
-  &.provider-activedirectory {
-    --idp-brand: var(--theme-accent-2);
-  }
-
-  &[class*='provider-']:hover:not(:disabled) {
-    border-color: var(--idp-brand, var(--theme-accent));
-    color: var(--idp-brand, var(--theme-text-accent));
-    background: color-mix(in srgb, var(--idp-brand, var(--theme-accent)) 10%, transparent);
-  }
+.idp-btn__label {
+  overflow-wrap: anywhere;
 }

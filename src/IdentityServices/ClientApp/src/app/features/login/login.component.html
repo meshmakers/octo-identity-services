@@ -1,97 +1,77 @@
-<div class="lcars-auth-container">
-  <app-lcars-panel>
-    <app-lcars-header
-      [subtitle]="'LOGIN.SUBTITLE' | translate: { tenant: tenantId }"
-      [showUserMenu]="false">
-    </app-lcars-header>
-
-    <!-- Loading State -->
-    <div *ngIf="loading" class="lcars-loading">
-      <div class="lcars-loading__spinner"></div>
-      <span class="lcars-loading__text">{{ 'COMMON.LOADING' | translate }}</span>
+<app-auth-card [title]="'LOGIN.SUBTITLE' | translate: { tenant: tenantId }">
+  <!-- Loading (also the quiet hand-off to a single parent tenant) -->
+  @if (loading) {
+    <div class="auth-loading" role="status">
+      <span class="auth-spinner" aria-hidden="true"></span>
+      <span>{{ 'COMMON.LOADING' | translate }}</span>
     </div>
+  }
 
-    <!-- Tenant Unavailable -->
-    <ng-container *ngIf="!loading && context?.tenantUnavailable">
-      <div class="lcars-already-authenticated">
-        <div class="lcars-already-authenticated__icon">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="48" height="48">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
-          </svg>
-        </div>
-        <div class="lcars-already-authenticated__message">
-          {{ 'LOGIN.TENANT_UNAVAILABLE' | translate }}
-        </div>
+  <!-- Tenant unavailable -->
+  @if (!loading && context?.tenantUnavailable) {
+    <div class="auth-state" data-state="tenant-unavailable">
+      <div class="auth-state__icon">
+        <fa-icon [icon]="icons.unavailable" aria-hidden="true"></fa-icon>
       </div>
-    </ng-container>
+      <p class="auth-state__message" role="alert">{{ 'LOGIN.TENANT_UNAVAILABLE' | translate }}</p>
+    </div>
+  }
 
-    <!-- Already Authenticated -->
-    <ng-container *ngIf="!loading && !context?.tenantUnavailable && context?.isAuthenticated && !showLoginForm">
-      <div class="lcars-already-authenticated">
-        <div class="lcars-already-authenticated__icon">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="48" height="48">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/>
-          </svg>
-        </div>
-        <div class="lcars-already-authenticated__message">
-          {{ 'LOGIN.SIGNED_IN_AS' | translate }}
-        </div>
-        <div class="lcars-already-authenticated__username">
-          {{ context?.username }}
-        </div>
-
-        <div class="lcars-actions lcars-actions--stacked">
-          <button
-            type="button"
-            class="lcars-button-primary"
-            (click)="continueAsUser()">
-            {{ 'LOGIN.CONTINUE_TO_PROFILE' | translate }}
-          </button>
-          <button
-            type="button"
-            class="lcars-button-secondary"
-            (click)="signOutAndSignIn()">
-            {{ 'LOGIN.SIGN_IN_DIFFERENT_USER' | translate }}
-          </button>
-        </div>
+  <!-- Already signed in -->
+  @if (!loading && !context?.tenantUnavailable && context?.isAuthenticated && !showLoginForm) {
+    <div class="auth-state" data-state="signed-in">
+      <div class="auth-state__icon">
+        <fa-icon [icon]="icons.user" aria-hidden="true"></fa-icon>
       </div>
-    </ng-container>
+      <p class="auth-state__message">{{ 'LOGIN.SIGNED_IN_AS' | translate }}</p>
+      <div class="auth-state__user">{{ context?.username }}</div>
+      <button type="button" class="auth-btn auth-btn--primary" (click)="continueAsUser()">
+        {{ 'LOGIN.CONTINUE_TO_PROFILE' | translate }}
+      </button>
+      <button type="button" class="auth-btn auth-btn--secondary" (click)="signOutAndSignIn()">
+        {{ 'LOGIN.SIGN_IN_DIFFERENT_USER' | translate }}
+      </button>
+    </div>
+  }
 
-    <!-- Login Form -->
-    <ng-container *ngIf="!loading && !context?.tenantUnavailable && (!context?.isAuthenticated || showLoginForm)">
-      <!-- Client Info -->
-      <div *ngIf="context?.clientName" class="lcars-client-info">
-        <div class="lcars-client-info__logo" *ngIf="context?.clientLogoUrl">
-          <img [src]="context!.clientLogoUrl" [alt]="context!.clientName" />
-        </div>
-        <div class="lcars-client-info__details">
-          <span class="lcars-client-info__name">{{ context!.clientName }}</span>
-        </div>
+  <!-- Login form -->
+  @if (!loading && !context?.tenantUnavailable && (!context?.isAuthenticated || showLoginForm)) {
+    @if (context?.clientName) {
+      <div class="auth-client">
+        @if (context?.clientLogoUrl) {
+          <img [src]="context!.clientLogoUrl" alt="" />
+        }
+        <b>{{ context!.clientName }}</b>
       </div>
+    }
 
-      <!-- Error Message -->
-      <div *ngIf="errorMessage" class="lcars-error-message">
-        {{ errorMessage }}
-      </div>
+    @if (errorMessage) {
+      <div class="auth-alert auth-alert--error" role="alert" id="login-error">{{ errorMessage }}</div>
+    }
 
-      <!-- Local Login Form -->
-      <form *ngIf="showLocalLogin" (ngSubmit)="onSubmit()" #loginForm="ngForm">
-        <div class="lcars-form-group">
+    @if (showLocalLogin) {
+      <form (ngSubmit)="onSubmit()" #loginForm="ngForm" novalidate>
+        <div class="auth-field">
           <label for="username">{{ 'COMMON.USERNAME' | translate }}</label>
           <input
+            class="auth-input"
             type="text"
             id="username"
             name="username"
             [(ngModel)]="username"
             required
             autocomplete="username"
+            autocapitalize="off"
+            spellcheck="false"
             [disabled]="submitting"
+            [attr.aria-describedby]="errorMessage ? 'login-error' : null"
             [placeholder]="'LOGIN.USERNAME_PLACEHOLDER' | translate" />
         </div>
 
-        <div class="lcars-form-group">
+        <div class="auth-field">
           <label for="password">{{ 'COMMON.PASSWORD' | translate }}</label>
           <input
+            class="auth-input"
             type="password"
             id="password"
             name="password"
@@ -99,53 +79,58 @@
             required
             autocomplete="current-password"
             [disabled]="submitting"
+            [attr.aria-describedby]="errorMessage ? 'login-error' : null"
             [placeholder]="'LOGIN.PASSWORD_PLACEHOLDER' | translate" />
         </div>
 
-        <div class="lcars-checkbox-group" *ngIf="context?.allowRememberLogin">
-          <input
-            type="checkbox"
-            id="rememberLogin"
-            name="rememberLogin"
-            [(ngModel)]="rememberLogin"
-            class="lcars-checkbox"
-            [disabled]="submitting" />
-          <label for="rememberLogin">{{ 'LOGIN.REMEMBER_ME' | translate }}</label>
-        </div>
+        @if (context?.allowRememberLogin) {
+          <div class="auth-check">
+            <input
+              type="checkbox"
+              id="rememberLogin"
+              name="rememberLogin"
+              [(ngModel)]="rememberLogin"
+              [disabled]="submitting" />
+            <label for="rememberLogin">{{ 'LOGIN.REMEMBER_ME' | translate }}</label>
+          </div>
+        }
 
-        <div class="lcars-actions lcars-actions--stacked">
-          <button
-            type="submit"
-            class="lcars-button-primary"
-            [disabled]="submitting || !username || !password">
-            <span *ngIf="!submitting">{{ 'COMMON.SIGN_IN' | translate }}</span>
-            <span *ngIf="submitting">{{ 'COMMON.SIGNING_IN' | translate }}</span>
-          </button>
-        </div>
+        <button
+          type="submit"
+          class="auth-btn auth-btn--primary"
+          [attr.aria-busy]="submitting"
+          [disabled]="submitting || !username || !password">
+          @if (submitting) {
+            <span class="auth-spinner" aria-hidden="true"></span>
+            {{ 'COMMON.SIGNING_IN' | translate }}
+          } @else {
+            {{ 'COMMON.SIGN_IN' | translate }}
+          }
+        </button>
       </form>
+    }
 
-      <!-- Divider -->
-      <div *ngIf="showLocalLogin && hasExternalProviders" class="lcars-divider">
-        {{ 'LOGIN.OR_CONTINUE_WITH' | translate }}
-      </div>
+    @if (showLocalLogin && hasExternalProviders) {
+      <div class="auth-divider">{{ 'LOGIN.OR_CONTINUE_WITH' | translate }}</div>
+    }
 
-      <!-- External Providers -->
-      <div *ngIf="hasExternalProviders" class="lcars-providers">
-        <app-external-provider-button
-          *ngFor="let provider of context?.externalProviders"
-          [provider]="provider"
-          [disabled]="submitting"
-          (login)="onExternalLogin($event)">
-        </app-external-provider-button>
+    @if (hasExternalProviders) {
+      <div class="auth-providers">
+        @for (provider of context?.externalProviders; track provider.scheme) {
+          <app-external-provider-button
+            [provider]="provider"
+            [disabled]="submitting"
+            (login)="onExternalLogin($event)">
+          </app-external-provider-button>
+        }
       </div>
+    }
 
-      <!-- Footer Links -->
-      <div class="lcars-footer-links">
-        <a *ngIf="showLoginForm" href="javascript:void(0)" (click)="cancelSwitchUser()">
-          {{ 'COMMON.CANCEL' | translate }}
-        </a>
-        <a [routerLink]="['/', tenantId, 'forgot-password']">{{ 'LOGIN.FORGOT_PASSWORD_LINK' | translate }}</a>
-      </div>
-    </ng-container>
-  </app-lcars-panel>
-</div>
+    <div class="auth-links">
+      @if (showLoginForm) {
+        <button type="button" class="auth-link" (click)="cancelSwitchUser()">{{ 'COMMON.CANCEL' | translate }}</button>
+      }
+      <a [routerLink]="['/', tenantId, 'forgot-password']">{{ 'LOGIN.FORGOT_PASSWORD_LINK' | translate }}</a>
+    </div>
+  }
+</app-auth-card>

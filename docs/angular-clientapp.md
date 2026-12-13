@@ -92,9 +92,11 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
 ## Angular Project Structure
 
 - `src/app/core/` - Services, interceptors, models
-- `src/app/shared/` - Reusable components (`lcars-panel` = the sign-in card with the theme toggle, `lcars-header`, `theme-toggle`, ...)
+- `src/app/shared/` - Reusable components (`auth-card` = the Deep Sea sign-in card, `theme-toggle`, `external-provider-button`;
+  `lcars-panel` / `lcars-header` only for the account pages until AB#8538)
 - `src/app/features/` - Feature components (login, logout, consent, device, manage, grants, error, setup)
-- `src/styles/` - `styles.scss` (theme, base, focus, reduced motion), `_legacy-shim.scss` (temporary), `_provider-brands.scss`
+- `src/styles/` - `styles.scss` (theme, base, focus, reduced motion), `_auth.scss` (sign-in card primitives),
+  `_legacy-shim.scss` (temporary), `_provider-brands.scss`
 
 ## Theme layer (Deep Sea, AB#8540)
 
@@ -112,8 +114,10 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
   `<html data-theme="light">`. `ThemeService` (`core/services/theme.service.ts`) holds the explicit choice in
   `localStorage['identity-ui.theme']` and writes `data-theme`; without a choice it removes the attribute and the OS
   decides. An inline script in `src/index.html` applies a stored choice before the first paint (no flash); it uses the
-  same key (`THEME_STORAGE_KEY`). The toggle (`shared/components/theme-toggle`) sits in the footer of the sign-in card
-  (`app-lcars-panel`), next to the version.
+  same key (`THEME_STORAGE_KEY`). The theme switch (`shared/components/theme-toggle`) is a radio group system | light |
+  dark (`role="radio"`, `aria-checked`, one tab stop, arrow keys, `Home`/`End`; names `COMMON.THEME_SYSTEM|LIGHT|DARK`)
+  in the footer of the sign-in card next to the version; "system" removes the stored choice. Spec:
+  `theme-toggle.component.spec.ts`.
 - **OEM**: `OemService` maps `primaryColor` (hex only) onto `--theme-accent`, `--theme-accent-hover`,
   `--theme-accent-subtle`, `--theme-text-accent`, `--theme-focus-ring` and `--theme-text-on-accent` (chosen by
   luminance), and `accentColor` onto `--theme-accent-2`, inline on `<html>` so they win in both modes. It never writes
@@ -127,6 +131,36 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
 - Spec: `octo-frontend-refinery-studio/docs/concepts/ui-concept-ai-os.md` §6. Wireframe of the sign-in card:
   `docs/wireframes/identity-sign-in-wireframe.html`.
 
+## Sign-in card (AB#8542)
+
+- `shared/components/auth-card` (`<app-auth-card [title]="…">`) is the flat Deep Sea card of every sign-in surface
+  (login and tenant discovery now; 2FA, LDAP, forgot/reset password, logout, logged-out and error follow in AB#8543 /
+  AB#8544): head with the Octo mark and the EN/DE switch, body with the title (`h1`) and the page, foot with version
+  and theme switch. Layout per `docs/wireframes/identity-sign-in-wireframe.html` (rev 2, confirmed by Freya; her
+  implementation notes are comment 6755454 on AB#8542).
+- The default Octo mark is a CSS mask of `assets/images/logo.svg` filled with `--theme-text-accent`, so it keeps its
+  contrast in both modes; an OEM `logoUrl` is shown as an `<img>` unchanged.
+- Primitives in `src/styles/_auth.scss` (global, so later pages reuse them): `auth-field` + `auth-input`, `auth-check`,
+  `auth-btn` (`--primary`, `--secondary`), `auth-spinner`, `auth-divider`, `auth-providers`, `auth-links`,
+  `auth-alert` (`--error`, `--warning`, `--success`, `--info`; messages carry `role="alert"`), `auth-loading`,
+  `auth-state`, `auth-option-list` / `auth-option` (selection = accent border + `--theme-bg-selected`, keyboard focus =
+  focus ring). No glows, scanlines or pulses; radius 2–6 px; mint only on the primary button, links, focus and selection.
+- External providers (`shared/components/external-provider-button`): Google ("G" mark, "Sign in with Google" /
+  "Über Google anmelden") and Microsoft (four-square logo, "Sign in with Microsoft") in the light and dark variants of
+  their brand guidelines; LDAP, parent tenants and every other provider are neutral secondary buttons with icon and the
+  server's display name. The DTO carries no provider type, so the brand comes only from an exact name: the scheme name
+  after the tenant prefix (`<tenant>:<name>`) or the display name is exactly "Google" / "Microsoft"; anything
+  ambiguous stays neutral. A parent tenant whose display name is the server's English fallback `Login via <id>` shows
+  the translated `LOGIN.SIGN_IN_VIA_PARENT`; a display name an administrator chose stays. Brand colours only in
+  `src/styles/_provider-brands.scss` (`--idp-*`). Spec: `external-provider-button.component.spec.ts`.
+- Logic is unchanged: the login keeps its sections and conditions (client info, local form, remember me, divider,
+  providers, signed-in, tenant unavailable, quiet parent hand-off as the loading state); tenant discovery keeps its two
+  steps and the preselected first organization; only the rate-limit message uses the warning style (`errorTone`).
+- Device code page (AB#10983): the user code field is `autocomplete="one-time-code"` with the neutral name/id
+  `deviceVerificationCode`, `autocapitalize="off"`, `spellcheck="false"`, `data-1p-ignore`, `data-lpignore="true"`,
+  `data-form-type="other"`, so password managers do not fill a saved e-mail address into it (Chrome ignores
+  `autocomplete="off"` and took the old name `userCode` for a username). Spec: `device-code.component.spec.ts`.
+
 ## i18n
 
 The ClientApp is fully internationalized with **@ngx-translate/core 17** — the same library and
@@ -135,8 +169,8 @@ pattern as the meshmakers-app (custom `TranslateLoader` over `HttpClient` in `ap
 (nested `GROUP.KEY` structure, one group per feature, keys **sorted alphabetically**; EN and DE key
 sets must stay identical). `LanguageService` (`core/services/language.service.ts`) picks the
 initial language: persisted override in `localStorage['identity-ui.language']` → browser language
-(prefix match en/de) → `en`; the EN/DE switcher sits in the `lcars-header` top-right corner and
-persists the choice. Translations are loaded in the app initializer **before** first render, so
+(prefix match en/de) → `en`; the EN/DE switcher sits in the head of the sign-in card (`auth-card`;
+`lcars-header` on the account pages) and persists the choice. Translations are loaded in the app initializer **before** first render, so
 `translate.instant(...)` is safe in every TypeScript code path. Rules:
 
 - Every user-facing string goes through the `translate` pipe (templates) or
@@ -144,7 +178,11 @@ persists the choice. Translations are loaded in the app initializer **before** f
 - Backend-provided messages (`result.errorMessage`, `error.error?.message`, scope display
   names/descriptions, provider/client display names, server validation `errors[]`) are rendered
   as-is; client-side keys only serve as fallbacks when the backend sends nothing.
-- German is professional Sie-Form.
+- German is professional Sie-Form; "Ihre Administratorin oder Ihren Administrator"; users read "Organisation" /
+  "organization", never "Tenant", on sign-in screens.
+- Sentence case in both languages; "…" (one character), never "...".
+- `src/app/i18n-key-parity.spec.ts` (runs in `npm test`) fails when `en.json` and `de.json` differ in their key set or
+  placeholders, a string is empty or uses "...".
 - Never JSON-roundtrip the i18n files with tooling — edit them textually (preserves ordering and
   diffs).
 

@@ -5,6 +5,14 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
+  The ClientApp compiles its theme from `@meshmakers/octo-theme` (AB#8539); the LCARS style and the Kendo Default theme
+  are gone, the account pages keep their classes in a temporary shim until AB#8538 (AB#8540). Login and tenant discovery
+  render on one flat card with the Octo mark, a system | light | dark theme switch, Google and Microsoft buttons per
+  their brand guidelines and translated, sentence-case texts in en and de (AB#8542). The OEM colours write the Deep Sea
+  accent tokens instead of `--octo-mint`. Sign-in logic is unchanged. Docs: `docs/angular-clientapp.md`.
+- Fix (AB#10983): browsers no longer fill a saved e-mail address into the user code field of the device code page.
+
 - New (security, AB#10818): a provisioning service client (`ClientProvisioning`) may give a client it provisioned itself
   a role from the allow list `Identity:ClientProvisioning:AllowedRoleNames` with `Client.AddRole` (System.Identity
   3.11.0). Empty list (the default) = no role; platform roles never; every other client, role and token is refused

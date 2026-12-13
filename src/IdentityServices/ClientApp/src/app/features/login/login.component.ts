@@ -3,8 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
+import { faCircleExclamation, faCircleUser } from '@fortawesome/free-solid-svg-icons';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 import { ExternalProviderButtonComponent } from '../../shared/components/external-provider-button/external-provider-button.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
 import { LoginContext, LoginRequest, ExternalProvider } from '../../core/models/login.models';
@@ -23,8 +24,8 @@ export const CROSS_TENANT_SOURCE_NOT_ANCESTOR = 'CrossTenantSourceNotAncestor';
     FormsModule,
     RouterLink,
     TranslatePipe,
-    LcarsPanelComponent,
-    LcarsHeaderComponent,
+    FontAwesomeModule,
+    AuthCardComponent,
     ExternalProviderButtonComponent
   ],
   templateUrl: './login.component.html',
@@ -36,6 +37,8 @@ export class LoginComponent implements OnInit {
   private router = inject(Router);
   private authApi = inject(AuthApiService);
   private translate = inject(TranslateService);
+
+  protected readonly icons = { unavailable: faCircleExclamation, user: faCircleUser };
 
   // State
   loading = true;

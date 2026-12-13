@@ -7,6 +7,7 @@
 <!--
   Wireframe for AB#8542 (Feature AB#8537): the login page and tenant discovery on the Deep Sea theme.
   Revision 2 (2026-12-13) after Freya's review (comment 6755447 on AB#8542): shows TODAY's flows and states only.
+  Notes corrected to today's code after her confirmation (comment 6755454); the implementation follows that comment.
 
   Static HTML, no build, no external requests (system fonts stand in for the self-hosted Montserrat/Roboto,
   AB#8541). Token values are those of @meshmakers/octo-theme (octo-ui runtime-browser/styles/_theme.scss).
@@ -156,7 +157,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
       <b>Notes</b>
       <ul>
         <li>Same sections and conditions as today: client info when the request names a client; local form only when local login is on; "Remember me" only when allowed; divider only with both; one button per provider of <code>context.externalProviders</code>.</li>
-        <li>Login via parent is a normal provider entry (<code>provider.isParentTenant</code>, building icon, the server's display name). A single parent provider without local login still redirects silently, as today - no card.</li>
+        <li>Login via parent is a normal provider entry (<code>provider.isParentTenant</code>, building icon, the server's display name; the server's English fallback "Login via &lt;id&gt;" is shown as the translated <code>LOGIN.SIGN_IN_VIA_PARENT</code>). The silent hand-off runs only when the parent is the <em>only external provider</em> (local login on or off), a <code>returnUrl</code> exists and the parent session is alive (<code>login.component.ts</code>, <code>soleParentTenantId</code>); otherwise this card shows the parent button.</li>
         <li>Google: official "G" mark, light (#fff / #747775 / #1f1f1f) and dark (#131314 / #8e918f / #e3e3e3) variants, "Sign in with Google". Microsoft: four-square logo, light (#fff / #8c8c8c / #5e5e5e) and dark (#2f2f2f / #fff) variants, "Sign in with Microsoft". Other providers: neutral secondary button with icon and the server's display name. Brand colours only in <code>styles/_provider-brands.scss</code>.</li>
         <li>Tab order: language &rarr; username &rarr; password &rarr; remember me &rarr; sign in &rarr; providers &rarr; forgot password &rarr; theme switch. Enter submits.</li>
         <li>Sign in stays disabled until username and password are filled (today's rule).</li>
@@ -213,7 +214,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="note"><b>Notes</b><ul>
       <li>One message block above the form, as today (<code>errorMessage</code>), now in the error token style with <code>role="alert"</code>.</li>
       <li>The text is what the server sends (wrong credentials, lockout with its own duration, cross-tenant refusal); the client keys (<code>LOGIN.ERROR_*</code>) are only fallbacks, rewritten in sentence case and with a next step where the key is ours.</li>
-      <li>No field-level hints: the form has none today. After an error the password is empty and Sign in waits for it.</li>
+      <li>No field-level hints: the form has none today. After an error the entered password stays in the field, as today (no reset in <code>onSubmit</code>).</li>
     </ul></div>
   </div>
 </section>
@@ -336,7 +337,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
     <div class="note"><b>Notes</b><ul>
       <li>The list shows the tenant IDs the lookup returned, nothing else (as today).</li>
       <li>Selected = filled radio, accent border and subtle accent fill (here <code>meshtest</code>); keyboard focus = the focus ring (here on <code>child-a</code>). The two never look alike.</li>
-      <li>Continue is disabled until a tenant is selected; Back returns to step 1.</li>
+      <li>The first organization is preselected, as today; Back returns to step 1.</li>
     </ul></div>
   </div>
 </section>
@@ -358,7 +359,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
       </div></div>
     </div>
     <div class="note"><b>Notes</b><ul>
-      <li>Today's messages: not found, too many attempts (rate limit), generic error. "Try again" returns to step 1.</li>
+      <li>Today's messages: not found, too many attempts (rate limit), generic error. The rate limit uses the warning style (a wait, not a failure), the others the error style. "Try again" returns to step 1.</li>
     </ul></div>
   </div>
 </section>
@@ -417,7 +418,7 @@ theme switch (system | light | dark). All colours are <code>--theme-*</code> tok
       <li>Provider buttons: "Mit Google anmelden", "Mit Microsoft anmelden" (the providers' official German labels); other providers: the server's display name.</li>
       <li>Signed in: "Sie sind angemeldet als", "Weiter zum Profil", "Als anderer Benutzer anmelden".</li>
       <li>Tenant unavailable: "Dieser Tenant ist nicht verfügbar. Bitte wenden Sie sich an Ihren Administrator."</li>
-      <li>Discovery: "Organisation auswählen", "Geben Sie Ihre E-Mail-Adresse oder Ihren Benutzernamen ein, um Ihre Organisation zu finden.", "E-Mail oder Benutzername", "Mehrere Organisationen gefunden für {name}. Bitte wählen Sie Ihre Organisation aus:", "Weiter", "Zurück".</li>
+      <li>Discovery: "Organisation auswählen", "Geben Sie Ihre E-Mail-Adresse oder Ihren Benutzernamen ein, um Ihre Organisation zu finden.", "E-Mail oder Benutzername", "Für {name} wurden mehrere Organisationen gefunden. Bitte wählen Sie Ihre Organisation aus:", "Weiter", "Zurück".</li>
       <li>Every new or changed en string gets its de counterpart in the same commit; a spec checks en/de key parity (AB#8542).</li>
     </ul></div>
   </div>

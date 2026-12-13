@@ -8,12 +8,13 @@
 //
 // _legacy-shim.scss is TEMPORARY (old lcars-* classes of the account pages, deleted
 // with AB#8551). _provider-brands.scss holds the only fixed colours (identity-provider
-// brand colours).
+// brand colours). _auth.scss holds the sign-in card primitives (AB#8542).
 // =============================================================================
 
 @use '@meshmakers/octo-theme' as octo;
 @use 'legacy-shim' as shim;
 @use 'provider-brands';
+@use 'auth';
 
 @include octo.theme();
 @include shim.legacy-shim-globals;
