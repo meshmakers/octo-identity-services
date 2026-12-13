@@ -1,0 +1,93 @@
+# Shared first half of the identity CI (AB#10904): version, checkout, guard, change filter, restore, chain check, build.
+# Used by the single job (`linux`) and by the `build` job of the sharded layout in azure-pipelines.yml; the steps are the
+# ones the job always had, in the same order. The two parameters are the release train's version overrides.
+parameters:
+  - name: octoCoreLibVersion
+    type: string
+    default: 'auto'
+  - name: octoCommVersion
+    type: string
+    default: 'auto'
+
+steps:
+  - template: templates/steps/update-build-number.yml@pipelineTemplates
+    parameters:
+      octoCoreLibVersionOverride: ${{ replace(parameters.octoCoreLibVersion, 'auto', '') }}
+      octoCommVersionOverride: ${{ replace(parameters.octoCommVersion, 'auto', '') }}
+  - task: InstallSSHKey@0
+    displayName: 'Install SSH key for private submodules'
+    inputs:
+      knownHostsEntry: '$(SSHKnownHosts)'
+      sshPublicKey: '$(SSHPublicKey)'
+      sshPassphrase: '$(SSHPassphrase)'
+      sshKeySecureFile: '$(SSHPrivateKeyFile)'
+  # fetchDepth 0: the change filter below compares with the last successful run's commit (the repository is small).
+  - checkout: self
+    clean: true
+    submodules: recursive
+    fetchDepth: 0
+  # Redundant-run guard (AB#6344, AB#6440): tags the run with its input fingerprint and, per the pipeline
+  # variable CiGuardMode (report = tags only, skip = end cleanly, cancel = cancel the run, off = disabled), logs or
+  # ends a main run whose inputs an equal run already built or a newer run supersedes. In mode skip every step
+  # after it carries ne(variables['CiGuardEnded'], 'true'), the step templates through their condition parameter.
+  - template: templates/steps/guard-redundant-run.yml@pipelineTemplates
+    parameters:
+      parentPipelineId: $(resources.pipeline.octo-common-services.pipelineID)
+      parentRunId: $(resources.pipeline.octo-common-services.runID)
+  # The guard's decision as a job output, for the jobs that depend on this one (sharded layout).
+  - script: |
+      if [ "$CI_GUARD_ENDED" = "true" ]; then ENDED=true; else ENDED=false; fi
+      echo "##vso[task.setvariable variable=ended;isOutput=true]$ENDED"
+    name: guardEnded
+    displayName: 'Export guard decision'
+    env:
+      CI_GUARD_ENDED: $(CiGuardEnded)
+  # Path filter (AB#10904): a change that only touches the npm dependency files of the client skips the .NET tests
+  # (Build and image build still run). Decision and reasons: scripts/ci/classify-changes.sh.
+  - script: scripts/ci/classify-changes.sh
+    name: classify
+    displayName: 'Change filter (which tests does this change need?)'
+    condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
+    env:
+      BUILD_REASON: $(Build.Reason)
+      SOURCE_BRANCH: $(Build.SourceBranch)
+      COLLECTION_URI: $(System.CollectionUri)
+      PROJECT: $(System.TeamProject)
+      DEFINITION_ID: $(System.DefinitionId)
+      FORCE: $(CiForceDotnetTests)
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - template: templates/steps/set-version.yml@pipelineTemplates
+    parameters:
+      condition: ne(variables['CiGuardEnded'], 'true')
+  - template: templates/steps/download-ca.yml@pipelineTemplates
+    parameters:
+      condition: ne(variables['CiGuardEnded'], 'true')
+  # Fresh package list for the private feed only; nuget.org stays cached.
+  # Replaces restore --force and noCache (AB#5720).
+  - template: templates/steps/purge-private-nuget-http-cache.yml@pipelineTemplates
+    parameters:
+      condition: ne(variables['CiGuardEnded'], 'true')
+  - task: DotNetCoreCLI@2
+    condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
+    retryCountOnTaskFailure: 2
+    displayName: 'Restore NuGet packages'
+    inputs:
+      command: 'restore'
+      projects: '$(solutionFile)'
+      restoreArguments: '/p:OctoNugetPrivateServer=$(nugetPrivateServer)'
+  # Octo chain check right after the restore (AB#10902): a package-lag run fails here, minutes into the run,
+  # not after the Test step. build-and-push-docker.yml below skips its own call for the same restore.
+  - template: templates/steps/verify-octo-chain.yml@pipelineTemplates
+    parameters:
+      condition: ne(variables['CiGuardEnded'], 'true')
+  - task: DotNetCoreCLI@2
+    condition: and(succeeded(), ne(variables['CiGuardEnded'], 'true'))
+    retryCountOnTaskFailure: 2
+    displayName: 'Build'
+    inputs:
+      command: 'build'
+      projects: '$(solutionFile)'
+      arguments: '--configuration $(buildConfiguration) /p:OctoNugetPrivateServer=$(nugetPrivateServer) /p:OctoPublishCkModel=false /p:OctoPrivateGitHubApiKey=$(GitHubPAT) /p:OctoPublicGitHubApiKey=$(GitHubPAT)'
+      publishWebProjects: false
+      zipAfterPublish: false
+      modifyOutputPath: false
