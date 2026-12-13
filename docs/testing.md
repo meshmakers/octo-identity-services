@@ -338,8 +338,9 @@ directory is left on the agent for the next job.
 
 **Shard plan** (`scripts/ci/test-shards.js`, called by `scripts/ci/test-shards.sh`). Nothing is listed by hand. The build job
 discovers the tests of `IdentityServices.IntegrationTests.dll` (`dotnet test --list-tests`) and distributes the test **classes**
-heaviest first to the lightest shard; the weight of a class is its number of tests plus 3 (one test host per class). The unit
-test projects are one more item of weight 150 and run in the shard that gets it. The same discovery list gives the same plan.
+heaviest first to the lightest shard; the weight of a class is its number of tests plus 3 (one test host per class), or the
+weight in `test-shards.json` (`classWeights`, about its measured seconds in a CI run, for the classes that ran 80 seconds or
+longer). The unit test projects are one more item (`unitTestsWeight`, 30) and run in the shard that gets it. The same discovery list gives the same plan.
 A **new test class lands in a shard on its own**; there is nothing to register. To rebalance after a measurement, give a class a
 weight in `tests/IdentityServices.IntegrationTests/test-shards.json` (`classWeights`: `{"Ns.Class": 120}`), or change
 `classCost` / `unitTestsWeight`. To run more or fewer shards change the `testShards` parameter of `azure-pipelines.yml`
