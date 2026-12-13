@@ -11,7 +11,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   render on one flat card with the Octo mark, a system | light | dark theme switch, Google and Microsoft buttons per
   their brand guidelines and translated, sentence-case texts in en and de (AB#8542). The EN/DE switch sits in the card
   foot next to the theme switch, so the keyboard reaches the username field first; the empty username field gets the
-  focus when the login form appears. The OEM colours write the Deep Sea
+  focus when the login form appears; its selected language reads at ≥ 4.5:1 in both modes. The OEM colours write the Deep Sea
   accent tokens instead of `--octo-mint`. Sign-in logic is unchanged. Docs: `docs/angular-clientapp.md`.
 - New (AB#8541): the sign-in pages load Montserrat, Roboto and Roboto Mono from the identity service
   (`@meshmakers/octo-theme/fonts`, OFL licences under `/licenses`) instead of Google Fonts, so no request with the

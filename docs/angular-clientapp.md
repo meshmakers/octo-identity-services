@@ -152,7 +152,9 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
   AB#8544): head with the Octo mark, body with the title (`h1`) and the page, foot with version, EN/DE switch and
   theme switch. The language switch sits in the foot so DOM order = visual order; on the login page the keyboard
   order is username → password → remember me → sign in → providers → links → language → theme, and the empty
-  username field gets the focus when the form appears unless another field has it (`login.component.focus.spec.ts`). Layout per `docs/wireframes/identity-sign-in-wireframe.html` (rev 2, confirmed by Freya; her
+  username field gets the focus when the form appears unless another field has it (`login.component.focus.spec.ts`). The
+  selected language segment uses the solid accent with `--theme-text-on-accent` (like the octo-ui segmented toggle);
+  accent text on the subtle tint missed the 4.5:1 target in light mode (`auth-card.component.spec.ts`). Layout per `docs/wireframes/identity-sign-in-wireframe.html` (rev 2, confirmed by Freya; her
   implementation notes are comment 6755454 on AB#8542).
 - The default Octo mark is a CSS mask of `assets/images/logo.svg` filled with `--theme-text-accent`, so it keeps its
   contrast in both modes; an OEM `logoUrl` is shown as an `<img>` unchanged.

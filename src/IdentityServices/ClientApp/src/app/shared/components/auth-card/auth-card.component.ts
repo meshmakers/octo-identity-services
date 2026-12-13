@@ -143,14 +143,22 @@ import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
       color: var(--theme-text-primary);
     }
 
-    .auth-card__lang-option--active {
-      background: var(--theme-accent-subtle);
-      color: var(--theme-text-accent);
+    /* Selected segment = solid accent with its paired text token, as the octo-ui segmented toggle does.
+       Accent text on the subtle accent tint reaches only 4.33:1 in light mode (ui-concept §6.2: >= 4.5:1). */
+    .auth-card__lang-option--active,
+    .auth-card__lang-option--active:hover {
+      background: var(--theme-accent);
+      color: var(--theme-text-on-accent);
     }
 
     .auth-card__lang-option:focus-visible {
       outline: 2px solid var(--theme-accent);
       outline-offset: -2px;
+    }
+
+    /* The accent ring would vanish on the accent background: draw it in the text colour instead. */
+    .auth-card__lang-option--active:focus-visible {
+      outline-color: var(--theme-text-on-accent);
     }
 
     .auth-card__body {
