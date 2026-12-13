@@ -101,7 +101,8 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
 ## Theme layer (Deep Sea, AB#8540)
 
 - **Source**: `@meshmakers/octo-theme` (octo-frontend-libraries, AB#8539), the Deep Sea SCSS of Refinery Studio
-  published without Angular/Apollo peers. `src/styles/styles.scss` does `@use '@meshmakers/octo-theme' as octo;` and
+  published without Angular/Apollo peers. `package.json` pins the public npm release exactly (`3.5.1080`, train
+  r3.5.108); raise the pin when the theme changes. `src/styles/styles.scss` does `@use '@meshmakers/octo-theme' as octo;` and
   `@include octo.theme();`: the `--theme-*` tokens for dark (default) and light, the foundation tokens and the Kendo
   bridge tokens. The ClientApp renders no Kendo component, so it imports no Kendo theme (`@progress/kendo-theme-default`
   was removed).

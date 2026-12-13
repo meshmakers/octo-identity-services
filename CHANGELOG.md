@@ -6,7 +6,7 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 ## Unreleased
 
 - New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
-  The ClientApp compiles its theme from `@meshmakers/octo-theme` (AB#8539); the LCARS style and the Kendo Default theme
+  The ClientApp compiles its theme from `@meshmakers/octo-theme` 3.5.1080 (public npm release, AB#8539); the LCARS style and the Kendo Default theme
   are gone, the account pages keep their classes in a temporary shim until AB#8538 (AB#8540). Login and tenant discovery
   render on one flat card with the Octo mark, a system | light | dark theme switch, Google and Microsoft buttons per
   their brand guidelines and translated, sentence-case texts in en and de (AB#8542). The EN/DE switch sits in the card
