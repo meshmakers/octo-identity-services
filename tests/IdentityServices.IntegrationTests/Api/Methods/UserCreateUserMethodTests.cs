@@ -31,7 +31,7 @@ namespace IdentityServices.IntegrationTests.Api.Methods;
 ///     generic paths (GraphQL, ImportRt, blueprint seed) is engine behaviour and is tested in octo-construction-kit-engine and
 ///     octo-asset-repo-services.
 /// </summary>
-public class UserCreateUserMethodTests : IntegrationTestBase
+public class UserCreateUserMethodTests : IntegrationTestBase, IAsyncDisposable
 {
     private const string InitialPassword = "Canary!Str0ng-7777";
     private static readonly string[] AdminRoles = ["UserManagement"];
@@ -77,6 +77,16 @@ public class UserCreateUserMethodTests : IntegrationTestBase
                 services.AddSingleton(_mail);
             });
         });
+    }
+
+    /// <summary>
+    ///     AB#10903: each test builds its own host (<see cref="_enabled" />); dispose it with the test, otherwise every test's
+    ///     host stays alive until the class ends.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        await _enabled.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

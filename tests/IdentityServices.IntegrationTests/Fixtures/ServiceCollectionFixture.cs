@@ -21,6 +21,7 @@ namespace IdentityServices.IntegrationTests.Fixtures;
 public abstract class ServiceCollectionFixture : ITestOutputHelperAccessor, IAsyncLifetime
 {
     private bool _isInitialized;
+    private IdentityServices.IntegrationTests.Infrastructure.TestHostTracker.Registration? _providerRegistration;
 
     /// <summary>In-memory CK catalog for models a test installs through the service path.</summary>
     public TestCkModelCatalog TestCkModelCatalog { get; } = new();
@@ -104,9 +105,11 @@ public abstract class ServiceCollectionFixture : ITestOutputHelperAccessor, IAsy
         if (Provider is not null)
         {
             await Provider.DisposeAsync();
+            _providerRegistration?.Dispose();
         }
 
         await ReleaseAfterProviderDisposedAsync();
+        IdentityServices.IntegrationTests.Infrastructure.TestHostTracker.AssertOwnerReleased(this);
     }
 
     public async ValueTask InitializeAsync()
@@ -122,6 +125,9 @@ public abstract class ServiceCollectionFixture : ITestOutputHelperAccessor, IAsy
     protected virtual Task InitializeServicesAsync()
     {
         Provider = Services.BuildServiceProvider();
+        // AB#10903: counted and leak-guarded like the web hosts (TestHostTracker).
+        _providerRegistration = IdentityServices.IntegrationTests.Infrastructure.TestHostTracker.Register(
+            IdentityServices.IntegrationTests.Infrastructure.TestHostKind.FixtureProvider, this);
         _isInitialized = true;
 
         return Task.CompletedTask;

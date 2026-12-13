@@ -45,7 +45,7 @@ namespace IdentityServices.IntegrationTests.Api.Methods;
 ///     (direct, group, external tenant user mapping) succeeds and a TenantManagement/UserManagement-only caller is refused
 ///     with <c>METHOD_FORBIDDEN</c> naming SecretManagement; under <c>Warn</c> those still pass, logged.
 /// </summary>
-public class ClientSecretMethodTests : IntegrationTestBase
+public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
 {
     private const string ApiScope = "client-secret-method-api";
     private static readonly string[] TenantAdminRoles = ["TenantManagement"];
@@ -57,6 +57,16 @@ public class ClientSecretMethodTests : IntegrationTestBase
     public ClientSecretMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
         _enabled = factory.WithWebHostBuilder(Configure);
+    }
+
+    /// <summary>
+    ///     AB#10903: each test builds its own host (<see cref="_enabled" />, and its derivatives such as the broker-down
+    ///     host); dispose it with the test, otherwise every test's host stays alive until the class ends.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        await _enabled.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     private void Configure(Microsoft.AspNetCore.Hosting.IWebHostBuilder b)

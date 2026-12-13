@@ -127,8 +127,8 @@ late tenant setups stalled for minutes and tests ended with `OperationCanceledEx
 tenant registry names (`RtEntity_SystemTenant` of the system database, which holds a row for every tenant, children of child
 tenants included):
 
-- **After the hosts.** `CustomWebApplicationFactory.DisposeAsync` schedules the drop after `base.DisposeAsync()` (which also
-  disposes the `WithWebHostBuilder` derivatives); `DatabaseFixture` after its service provider is disposed
+- **After the hosts.** `CustomWebApplicationFactory.DisposeAsync` schedules the drop after it disposed the
+  `WithWebHostBuilder` derivatives a test left undisposed and its own host; `DatabaseFixture` after its service provider is disposed
   (`ServiceCollectionFixture.ReleaseAfterProviderDisposedAsync`).
 - **In the background.** The dispose does not wait for the drop. A `dropDatabase` waits for the locks of transactions still
   open on that database; one waited 304 s (the server's `transactionLifetimeLimitSeconds` of 300 s) in a local run. An awaited
@@ -196,6 +196,66 @@ dotnet test tests/Authentication.UnitTests/Authentication.UnitTests.csproj -c De
 This is a recommendation for the **way of running**, not a permission to leave projects out: all four must still be
 green.
 
+## Test hosts: one per class, derived hosts per test, and the leak guard
+
+The suite builds several hundred in-process web hosts per run (AB#10903; 1,094 web hosts and 56 fixture service providers for the 2,207 integration tests): one `CustomWebApplicationFactory` per
+test class (class fixture) and, in classes that need their own services or settings, one `WithWebHostBuilder` derivative per
+test. A host is a whole service graph with its test server, data protection, OpenIddict and MongoDB clients; a host that stays
+reachable after its test keeps all of it.
+
+**The leak (fixed).** `WebApplicationFactory<T>` keeps every factory `WithWebHostBuilder` created in a private list until the
+parent factory itself is disposed, also the ones a test already disposed. A class with a derived host per test therefore held
+one full host graph per test until the class ended (37-54 in the largest classes). Measured before the fix (Mac, DebugL, full
+suite, run b2696 cancelled after 69 min): peak managed heap 13,373 MiB, peak GC heap 13,789 MiB, working set 6,836 MiB. The classes with a host per test were the ones in flight in the aborted CI builds (OutOfMemoryException,
+`Test Run Aborted`).
+
+**The rule for new test classes:**
+
+1. Share the class fixture (`IClassFixture<CustomWebApplicationFactory>` via `IntegrationTestBase`); never create a
+   `CustomWebApplicationFactory` per test.
+2. A test that needs other services or settings calls `Factory.WithWebHostBuilder(...)` on the `CustomWebApplicationFactory`
+   (static type `CustomWebApplicationFactory`, not `WebApplicationFactory<Program>`) and **disposes the result in the test**
+   (`await using var host = Factory.WithWebHostBuilder(...)`, or the class's `DisposeAsync` for hosts kept in a field or list).
+   `CustomWebApplicationFactory.WithWebHostBuilder` hides the base method: it returns a factory instance of its own that the
+   class fixture forgets once it is disposed, so its host can be collected at once. A derivative the test forgets lives until
+   the class fixture ends, which then disposes it. Calling `WithWebHostBuilder` through a `WebApplicationFactory<Program>`
+   reference reaches the base method again: its derivatives stay reachable until that factory ends (fine for a derivative of a
+   per-test host, which ends with the test; never do it on the class fixture).
+3. Build a host only where the test needs one; a class whose tests all use the same extra configuration builds the derivative
+   once in the constructor or a class fixture instead of per test.
+
+**Counted and guarded.** `Infrastructure/TestHostTracker` registers every web host (its owner and the test class that built it)
+and every fixture service provider, samples working set, managed heap, GC heap size, threads and live hosts every 10 s into
+`identity-test-hosts-<pid>.log` (directory `OCTO_TEST_HOST_ERROR_LOG_DIR`, else the test output directory) and writes one
+`[TestHosts] summary` line at the end of the run (`webHosts`, `peakLiveWebHosts`, peak memory, the ten classes with most
+hosts). CI prints the last sample and the summary in *Collect hang evidence* and publishes the file with the hang evidence.
+The leak guard: a factory or fixture whose hosts are not all disposed when it ends fails its class
+(`AB#10903 host leak: …`, naming the hosts and the class that built them); `TestHostLeakGuardTests` pins that the guard counts
+and fails, and that a disposed derived host is collectable while its class fixture still runs. For leak hunting set
+`OCTO_TEST_HOST_RETENTION_PROBE=1` (or put an empty file of that name next to the test assembly): every 60 s a forced full GC
+counts the disposed hosts that are still reachable, per class (off by default, because the forced collections lower the peak
+the sampler measures).
+
+**Two more holders of a disposed host (fixed).**
+
+- *NLog.* Program's `UseNLog()` stores the service provider of every host it builds in process-wide statics of NLog:
+  `LogManager.LogFactory.ServiceRepository` (provider option `RegisterServiceProvider`) and NLog.Web's
+  `ServiceLocator.ServiceProvider` (set for every host, whatever the option says). The provider of the last host built
+  stayed reachable after its dispose (a heap dump of `TestHostLeakGuardTests` showed it as the only root). The test hosts set
+  `Logging:NLog:RegisterServiceProvider=false` (a host setting, so Program sees it before `UseNLog`), and when a host's
+  container is disposed the factory points NLog.Web's static at an empty provider through the public
+  `RegisterNLogWeb(provider)` (NLog has no way to clear it). nlog.config resolves no services, so the log output is the same.
+- *The entry point disposes the host too.* `WebApplicationFactory` runs Program's `Main` on a thread of its own, which waits
+  in `app.Run()`; when the factory stops the host, `app.Run()` disposes it in its `finally` at the same time as the factory.
+  The container disposes once, and the second caller returns at once, so the factory's dispose could return while the host
+  was still being disposed (the leak guard then failed 23 classes in CI build 170804, and the fixture databases could be
+  dropped under a live host). A factory and every derivative now wait (at most 30 s,
+  `TestHostTracker.WaitForReleaseAsync`) until the container of each of their hosts is disposed.
+
+Measured after the fix (CI build 170894, def 91, the 12 Gi agent): peak working set 7,228 MiB, peak managed heap
+6,968 MiB, peak GC heap 7,553 MiB, peak live web hosts 17, no class-cleanup failure; locally (Mac, run b2759, before the
+NLog and dispose-race fixes) peak managed heap 6,092 MiB.
+
 ## Load on the machine
 
 Several agent lanes or a second checkout often build and test on the same machine. Measured on 2026-11-17: the
@@ -227,7 +287,8 @@ whole step. A stall now leaves evidence in three places; read them in this order
    fails before its 60 min (8 min of silence after the last test activity, so a suite that is still busy for
    more than about 50 min can reach the step timeout first; the long-running notice and the Mongo samples remain), and the log names the tests in flight. No memory dump is written (GBs), only
    `Sequence_*.xml`. The steps *Collect hang evidence* and *Publish hang evidence* print the tests that had started and
-   not completed and publish the pipeline artifact **`hang-evidence-<attempt>`** (`Sequence_*.xml`, `samples.log`, `host-errors/`) when the
+   not completed, end with **one error line in the build summary** (`Test host aborted with N test(s) in flight: <first 10
+   names>`, or that the Sequence file names none; AB#10903) and publish the pipeline artifact **`hang-evidence-<attempt>`** (`Sequence_*.xml`, `samples.log`, `host-errors/`) when the
    job failed. `host-errors/` holds the server errors (log level Error and above) of the in-process test hosts, one file
    per test process, written to the directory named by `OCTO_TEST_HOST_ERROR_LOG_DIR` (secrets redacted); the step also
    prints the first 200 lines of each file.
