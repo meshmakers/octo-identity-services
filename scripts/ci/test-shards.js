@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// test-shards.js -- shard plan of the identity integration tests (AB#10904).
+// test-shards.js -- shard plan of the identity integration tests.
 //
 // The integration tests run in parallel CI jobs (shards), each with its own MongoDB container. This script decides
 // which test class runs in which shard. The assignment is computed from the tests the build discovers, so nothing is
@@ -111,7 +111,7 @@ function writePlan(plan, outDir) {
     fs.writeFileSync(path.join(outDir, `shard-${shard.index}.units`), shard.units ? 'true\n' : 'false\n');
   }
   fs.writeFileSync(path.join(outDir, 'plan.json'), JSON.stringify(plan, null, 2) + '\n');
-  const lines = ['### Integration test shards (AB#10904)', '', `${plan.totalTests} tests in ${plan.totalClasses} classes, ${plan.shardCount} shards.`, ''];
+  const lines = ['### Integration test shards', '', `${plan.totalTests} tests in ${plan.totalClasses} classes, ${plan.shardCount} shards.`, ''];
   lines.push('| Shard | Tests | Classes | Weight | Unit tests |', '|---|---|---|---|---|');
   for (const s of plan.shards) {
     lines.push(`| ${s.index} | ${s.tests.length} | ${s.classes.length} | ${s.weight} | ${s.units ? 'yes' : 'no'} |`);

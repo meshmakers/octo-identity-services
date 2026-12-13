@@ -13,7 +13,7 @@
 # because the new file produces identical artifacts (build number, OctoVersion,
 # Docker image tag, CK library outputs).
 #
-# Job layout (AB#10904): main builds run the integration tests in parallel shards (jobs build -> test_shard_<n> -> publish),
+# Job layout: main builds run the integration tests in parallel shards (jobs build -> test_shard_<n> -> publish),
 # every other build keeps one job (`linux`). The steps live in scripts/ci/steps/*.yml; the shard plan and the change
 # filter in scripts/ci/ (see CLAUDE.md, section CI).
 #
@@ -43,7 +43,7 @@ parameters:
   - name: octoCommVersion
     type: string
     default: 'auto'
-  # Layout of the integration tests (AB#10904). auto = parallel shards on main builds, one test job everywhere else (pull
+  # Layout of the integration tests. auto = parallel shards on main builds, one test job everywhere else (pull
   # requests, dev/* and test/* branches, release tags); on = shards on any branch (to prove the sharded layout without a
   # push to main); off = one test job on every branch.
   - name: shardIntegrationTests
@@ -53,8 +53,9 @@ parameters:
       - 'auto'
       - 'on'
       - 'off'
-  # One entry per shard. Adding an entry adds a shard; the plan (scripts/ci/test-shards.js) balances the test classes
-  # over them. Every shard takes one agent of the shared pool while a main run lasts.
+  # One entry per shard; the plan (scripts/ci/test-shards.js) balances the test classes over them. Every shard takes
+  # one agent of the shared pool while a main run lasts. The condition of the publish job names every shard and is
+  # written for 3: another count needs that condition extended (until then publish stays skipped).
   - name: testShards
     type: object
     default:
@@ -120,7 +121,7 @@ variables:
     value: ${{ eq(variables['Build.SourceBranch'], 'refs/heads/main') }}
   - name: isTest
     value: ${{ startsWith(variables['Build.SourceBranch'], 'refs/heads/test') }}
-  # A shard that runs longer than this many minutes writes a pipeline warning (AB#10904): the CI target is 20 minutes per
+  # A shard that runs longer than this many minutes writes a pipeline warning: the CI target is 20 minutes per
   # run, so growing test time shows before it breaks the target. Pipeline variable, set in this file (one line).
   - name: IntegrationTestShardWarnMinutes
     value: 12
@@ -128,11 +129,11 @@ variables:
 stages:
   - stage: Build
     jobs:
-      # Layout (AB#10904). Main builds run the integration tests in parallel shards, each job with its own Docker daemon
+      # Layout. Main builds run the integration tests in parallel shards, each job with its own Docker daemon
       # and MongoDB container: `build` (restore, build, shard plan) -> `test_shard_<n>` (n = testShards) -> `publish`
       # (CK validation, image push, artifacts); the image is pushed only when every shard is green. Every other build (pull
       # requests, dev/* and test/* branches, release tags) keeps the single job `linux`, which does all of it in one
-      # place: a pull request must not take several agents of the shared pool (capacity check AB#10904, comment 6755246).
+      # place: a pull request must not take several agents of the shared pool (capacity check of the pool).
       # The parameter shardIntegrationTests forces a layout ('on' on a branch proves the sharded layout without a push to
       # main, 'off' on main is the way back).
       - ${{ if or(eq(parameters.shardIntegrationTests, 'on'), and(eq(parameters.shardIntegrationTests, 'auto'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))) }}:
@@ -236,8 +237,20 @@ stages:
               - build
               - ${{ each shard in parameters.testShards }}:
                   - test_shard_${{ shard }}
-            # A skipped shard (change filter) does not block the image; a failed or canceled shard does.
-            condition: and(succeeded('build'), not(failed()), not(canceled()), ne(dependencies.build.outputs['guardEnded.ended'], 'true'))
+            # Every shard must have succeeded or been skipped (change filter). A shard that hit its job timeout is
+            # Canceled, not Failed, so `not(failed())` alone would let the image through: the condition names the
+            # result of every shard. An expression cannot loop over the shards, so it is written out for the shard
+            # count it knows (3); any other testShards value leaves this job skipped (fail closed) until the
+            # condition is extended.
+            ${{ if eq(length(parameters.testShards), 3) }}:
+              condition: >-
+                and(succeeded('build'),
+                ne(dependencies.build.outputs['guardEnded.ended'], 'true'),
+                in(dependencies.test_shard_1.result, 'Succeeded', 'Skipped'),
+                in(dependencies.test_shard_2.result, 'Succeeded', 'Skipped'),
+                in(dependencies.test_shard_3.result, 'Succeeded', 'Skipped'))
+            ${{ else }}:
+              condition: eq(1, 0)
             timeoutInMinutes: 45
             pool:
               name: meshmakers-ci-agents
@@ -273,9 +286,9 @@ stages:
       - ${{ else }}:
           - job: linux
             displayName: 'Build, test, and push Docker image'
-            # AB#5160: the definition default is 60 min and this job had no headroom against it — build 45396
-            # was killed at the 60-minute mark. Same fix and same value as octo-asset-repo-services under
-            # AB#4962. The container-per-test-class cost that made the suite that long is removed in this
+            # The definition default is 60 min and this job had no headroom against it — build 45396
+            # was killed at the 60-minute mark. Same fix and same value as octo-asset-repo-services.
+            # The container-per-test-class cost that made the suite that long is removed in this
             # change (32 MongoDB containers -> 5); the 90 minutes are the safety margin for a saturated
             # meshmakers-ci-agents pool; it must stay well above the 60 min Test step limit (restore, build and the image push
             # come on top).

@@ -1,4 +1,4 @@
-# Test half of the identity CI (AB#10904): Docker diagnostics, Mongo pre-pull, hang sampler, the Test step, and the evidence
+# Test half of the identity CI: Docker diagnostics, Mongo pre-pull, hang sampler, the Test step, and the evidence
 # and cleanup steps after it. shardIndex 0 = the whole suite in one job (the Test step the job always had; skipped when the
 # change filter says only npm dependency files changed); shardIndex N > 0 = shard N of the integration tests.
 parameters:
@@ -51,7 +51,7 @@ steps:
       #      the Sequence_*.xml; the step 'Collect hang evidence' below prints the tests that were still
       #      running and 'Publish hang evidence' keeps the files as pipeline artifact 'hang-evidence-<job>-<attempt>' (one per job: the shards must not collide).
       #   3. 'Mongo hang evidence' below: filtered db.currentOp / lock summary of the Testcontainers MongoDB.
-      # AB#5160:
+      #
       #   --no-build --no-restore: the 'Build' task above already builds the WHOLE solution
       #     (all four *Tests.csproj are solution members) in $(buildConfiguration), so the implicit
       #     build here only rebuilt the same tree with a different property set. Reusing that output
@@ -73,7 +73,7 @@ steps:
         # The errors (log level Error and above) of the in-process test hosts, i.e. the cause behind a
         # server 500, one file per test process (tests/IdentityServices.IntegrationTests/Infrastructure/HostErrorLog.cs).
         OCTO_TEST_HOST_ERROR_LOG_DIR: '$(Agent.TempDirectory)/identity-host-errors'
-  # Sharded layout (AB#10904): one shard of the integration tests from the build job's output. The shard checks its filter
+  # Sharded layout: one shard of the integration tests from the build job's output. The shard checks its filter
   # against the plan, runs its tests (plus the unit test projects in the shard that carries them) and warns when it ran
   # longer than IntegrationTestShardWarnMinutes. The same hang evidence as above is collected below.
   - ${{ if ne(parameters.shardIndex, 0) }}:
@@ -86,6 +86,12 @@ steps:
         TESTCONTAINERS_RYUK_DISABLED: 'true'
         TESTCONTAINERS_HOST_OVERRIDE: '172.17.0.1'
         OCTO_TEST_HOST_ERROR_LOG_DIR: '$(Agent.TempDirectory)/identity-host-errors'
+        CI_BUILD_SOURCES_DIR: $(BuildSourcesDir)
+    - script: scripts/ci/test-shards.sh unlink
+      condition: always()
+      continueOnError: true
+      displayName: 'Remove the sources link of the build job (shard ${{ parameters.shardIndex }})'
+      env:
         CI_BUILD_SOURCES_DIR: $(BuildSourcesDir)
     - task: PublishTestResults@2
       displayName: 'Publish test results (shard ${{ parameters.shardIndex }})'
@@ -114,7 +120,7 @@ steps:
         echo "Tests that had started and not completed when the test host ended:"
         INFLIGHT=$(grep -h 'Completed="False"' "$OUT"/Sequence_*.xml | sed -E 's/.*Test Name="([^"]*)".*/\1/' | sort -u)
         printf '%s\n' "$INFLIGHT" | sed -e 's/^/  /'
-        # AB#10903: one error line that names the tests in flight, so an aborted run ("Test Run Aborted",
+        # one error line that names the tests in flight, so an aborted run ("Test Run Aborted",
         # crash, out of memory, blame-hang) says in the build summary which tests were running. The names are
         # test method names; ##vso/##[ are defused like the host errors below.
         COUNT=$(printf '%s\n' "$INFLIGHT" | grep -c . || true)
@@ -127,13 +133,13 @@ steps:
       else
         echo "No Sequence_*.xml: no test host crash or hang timeout in this run."
       fi
-      # AB#10903: host count and peak memory of the integration test process (TestHostTracker), also on green runs.
+      # host count and peak memory of the integration test process (TestHostTracker), also on green runs.
       if ls "$(Agent.TempDirectory)"/identity-host-errors/identity-test-hosts-*.log >/dev/null 2>&1; then
         mkdir -p "$OUT/test-hosts"
         cp "$(Agent.TempDirectory)"/identity-host-errors/identity-test-hosts-*.log "$OUT/test-hosts/"
         echo "Test host count and memory (last sample and summary per process):"
         SUMMARY_MD="$OUT/test-hosts/test-host-summary.md"
-        printf '%s\n\n' '### Integration test hosts (AB#10903)' > "$SUMMARY_MD"
+        printf '%s\n\n' '### Integration test hosts' > "$SUMMARY_MD"
         for f in "$OUT"/test-hosts/identity-test-hosts-*.log; do
           grep '\[TestHosts\] sample' "$f" | tail -n 1
           LINE=$(grep '\[TestHosts\] summary' "$f" || echo "$(basename "$f"): no summary (the test process ended before its last test)")
@@ -168,12 +174,12 @@ steps:
       targetPath: '$(Build.ArtifactStagingDirectory)/hang-evidence'
       artifact: 'hang-evidence-$(System.JobName)-$(System.JobAttempt)'
       publishLocation: 'pipeline'
-  # AB#8334: Ryuk is disabled above, so nothing reaps the shared Mongo Testcontainer when the
+  # Ryuk is disabled above, so nothing reaps the shared Mongo Testcontainer when the
   # test host dies before the assembly fixture disposes it (blame-hang kill, step timeout,
   # cancel). The DinD sidecar's
   # nested dockerd puts those containers in the node's root cgroup, outside the pod limits,
   # and an unlimited mongod grew to ~11 GiB each: nine leftovers held ~100 GiB of the 125 GiB
-  # node srv-infra-01 and starved the other builds ("Free memory is lower than 5%", random
+  # the CI node and starved the other builds ("Free memory is lower than 5%", random
   # integration test timeouts). One agent runs one job, so every Testcontainers container in
   # this daemon belongs to this job; -v also removes the anonymous data volumes.
   - script: |

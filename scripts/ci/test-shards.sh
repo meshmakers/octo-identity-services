@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-shards.sh -- plan and run the integration test shards of the identity CI (AB#10904).
+# test-shards.sh -- plan and run the integration test shards of the identity CI.
 #
 #   plan <plan-dir> <shard-count>
 #       Build job. Discovers the tests of the integration test assembly, writes the shard plan (test-shards.js) into
@@ -116,8 +116,17 @@ case "${1:-}" in
     exit "$RC"
     ;;
 
+  unlink)
+    # After the job: remove the symlink that `run` made at the build job's sources path, so that no directory is left on
+    # the agent for the next job to trip over. Only a symlink of the shape of an agent work folder is removed.
+    BUILD_ROOT="${CI_BUILD_SOURCES_DIR:-}"
+    if [ -n "$BUILD_ROOT" ] && [ -L "$BUILD_ROOT" ] && [[ "$BUILD_ROOT" =~ ^/azp/_work/[0-9]+/s$ ]]; then
+      rm -f -- "$BUILD_ROOT" && echo "Removed the link $BUILD_ROOT"
+    fi
+    ;;
+
   *)
-    echo "usage: test-shards.sh plan <plan-dir> <shard-count> | run <plan-dir> <shard-index> <results-dir> <warn-minutes>" >&2
+    echo "usage: test-shards.sh plan <plan-dir> <shard-count> | run <plan-dir> <shard-index> <results-dir> <warn-minutes> | unlink" >&2
     exit 2
     ;;
 esac

@@ -198,7 +198,7 @@ green.
 
 ## Test hosts: one per class, derived hosts per test, and the leak guard
 
-The suite builds several hundred in-process web hosts per run (AB#10903; 1,094 web hosts and 56 fixture service providers for the 2,207 integration tests): one `CustomWebApplicationFactory` per
+The suite builds several hundred in-process web hosts per run (1,094 web hosts and 56 fixture service providers for the 2,207 integration tests): one `CustomWebApplicationFactory` per
 test class (class fixture) and, in classes that need their own services or settings, one `WithWebHostBuilder` derivative per
 test. A host is a whole service graph with its test server, data protection, OpenIddict and MongoDB clients; a host that stays
 reachable after its test keeps all of it.
@@ -288,7 +288,7 @@ whole step. A stall now leaves evidence in three places; read them in this order
    more than about 50 min can reach the step timeout first; the long-running notice and the Mongo samples remain), and the log names the tests in flight. No memory dump is written (GBs), only
    `Sequence_*.xml`. The steps *Collect hang evidence* and *Publish hang evidence* print the tests that had started and
    not completed, end with **one error line in the build summary** (`Test host aborted with N test(s) in flight: <first 10
-   names>`, or that the Sequence file names none; AB#10903) and publish the pipeline artifact **`hang-evidence-<job>-<attempt>`** (one per job: `linux`, or `test_shard_<n>` on a main build) (`Sequence_*.xml`, `samples.log`, `host-errors/`) when the
+   names>`, or that the Sequence file names none) and publish the pipeline artifact **`hang-evidence-<job>-<attempt>`** (one per job: `linux`, or `test_shard_<n>` on a main build) (`Sequence_*.xml`, `samples.log`, `host-errors/`) when the
    job failed. `host-errors/` holds the server errors (log level Error and above) of the in-process test hosts, one file
    per test process, written to the directory named by `OCTO_TEST_HOST_ERROR_LOG_DIR` (secrets redacted); the step also
    prints the first 200 lines of each file.
@@ -308,11 +308,10 @@ build keep theirs. Locally the sampler works the same way (set `MONGO_DIAG_CONTA
 tests, then `scripts/ci/mongo-hang-diagnostics.sh report <dir> Failed`.
 
 
-## CI layout: integration test shards (AB#10904)
+## CI layout: integration test shards
 
 A green identity CI run on `main` takes less than 15 minutes because the integration tests run in parallel jobs, each with
-its own Docker daemon and its own MongoDB Testcontainer (the Mongo of one agent pod is never shared). Capacity decision
-(AB#10904, comments 6755246 and 6755248): step 1 only. **Main builds are sharded; every other build keeps one test job**,
+its own Docker daemon and its own MongoDB Testcontainer (the Mongo of one agent pod is never shared). Capacity decision: step 1 only. **Main builds are sharded; every other build keeps one test job**,
 because three agents per run do not fit the 8-agent pool `meshmakers-ci-agents` when several runs overlap.
 
 | Build | Layout | Jobs |
@@ -328,13 +327,14 @@ plus the plan in `.ci-shard-plan/`) and `publish-inputs-<attempt>` (packages, CK
 Docker diagnostics, hang sampler, test run and evidence steps of the single layout; no restore or build. `publish`: runs when
 every shard is green or skipped and publishes what the single job published after its tests (CK validation and publish,
 multi-arch image, artifacts) from the build job's restore results, so the image is checked against the restore that built the
-tests. A failing shard turns the run red and nothing is pushed.
+tests. A failing shard turns the run red and nothing is pushed; a shard that hits its job timeout is Canceled, not Failed, so the condition of `publish` names the result of every shard (Succeeded or Skipped) instead of testing for failure.
 
 The test build output holds the absolute sources path of the build job (`/azp/_work/<n>/s`: static web assets manifest, the
 `[CallerFilePath]` of the golden files), and the agents of the pool number their work folders differently. A shard therefore
 links that path to its own checkout (`test-shards.sh run`). If the path exists on the agent as a real directory (the leftover
 workspace of an earlier job), the shard removes it first, but only when it has the shape `/azp/_work/<n>/s`; any other real
-directory stops the shard.
+directory stops the shard. A last step of the shard (always runs, `test-shards.sh unlink`) removes the link again, so that no
+directory is left on the agent for the next job.
 
 **Shard plan** (`scripts/ci/test-shards.js`, called by `scripts/ci/test-shards.sh`). Nothing is listed by hand. The build job
 discovers the tests of `IdentityServices.IntegrationTests.dll` (`dotnet test --list-tests`) and distributes the test **classes**

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# classify-changes.sh -- decides whether the .NET tests of this run are needed (AB#10904, path filter).
+# classify-changes.sh -- decides whether the .NET tests of this run are needed (path filter).
 #
 # A change that only touches the npm dependency files of the Angular client (src/IdentityServices/ClientApp/package.json
 # and package-lock.json, e.g. an npm Dependabot PR) cannot change what the .NET tests check. The Build step still runs
