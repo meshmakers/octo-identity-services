@@ -148,7 +148,7 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
 ## Sign-in card (AB#8542)
 
 - `shared/components/auth-card` (`<app-auth-card [title]="…">`) is the flat Deep Sea card of every sign-in surface
-  (login and tenant discovery now; 2FA, LDAP, forgot/reset password, logout, logged-out and error follow in AB#8543 /
+  (login and tenant discovery, AB#8542; 2FA, LDAP, forgot/reset password, AB#8543; logout, logged-out and error,
   AB#8544): head with the Octo mark, body with the title (`h1`) and the page, foot with version, EN/DE switch and
   theme switch. The language switch sits in the foot so DOM order = visual order; on the login page the keyboard
   order is username → password → remember me → sign in → providers → links → language → theme, and the empty
@@ -170,6 +170,17 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
   server sent no text. Text matching is a stopgap until the API sends stable error codes (Known limitation of AB#8537).
   An expired reset token adds "Request new link" to the inline alert; password-rule errors stay in ASP.NET Identity's
   words under a translated heading.
+- Logout, logged-out and error page (AB#8544): logout asks to confirm on the card (sign out primary, cancel
+  secondary); the logout call, the single-logout iframe and the redirect to `logged-out` are unchanged. The logged-out
+  page makes the way back the primary action: "Return to the application" when the logout carried a post-logout
+  `returnUri`, otherwise "Sign in again". The error page never shows raw server text in its body: known OAuth codes
+  (`OAUTH_ERROR_MESSAGES`, from the resolved error context) and the fixed sentences of the external-login callback
+  (`EXTERNAL_LOGIN_ERROR_MESSAGES`) map to one sentence-case explanation, everything else gets `ERROR_PAGE.MSG_GENERIC`;
+  the raw values stay in the collapsed technical details. An error id for support (activity id, else request id, else
+  the opaque `errorId`, also when its lookup fails) sits in a read-only field with a copy button. The primary action
+  goes back to the application when the server resolved its registered ClientUri, otherwise to sign-in
+  (`error.component.spec.ts`, `logout.component.spec.ts`). The front-channel `logout/callback` page runs in a hidden
+  iframe and keeps its plain text.
 - External providers (`shared/components/external-provider-button`): Google ("G" mark, "Sign in with Google" /
   "Über Google anmelden") and Microsoft (four-square logo, "Sign in with Microsoft") in the light and dark variants of
   their brand guidelines; LDAP, parent tenants and every other provider are neutral secondary buttons with icon and the

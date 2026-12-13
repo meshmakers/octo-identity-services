@@ -1,105 +1,74 @@
-@use '../../../styles/legacy-shim' as *;
+// Error page on the Deep Sea sign-in card (AB#8544). Shared primitives (auth-alert, auth-field,
+// auth-btn, auth-links) live in styles/_auth.scss; only the support-id row and the technical
+// details are local.
 
 :host {
   display: block;
-  flex: 1;
 }
 
-.lcars-auth-container {
-  @include lcars-centered-container(480px);
+.error-support {
+  margin-bottom: var(--theme-space-4);
 }
 
-.error-content {
-  text-align: center;
+.error-support__row {
+  display: flex;
+  gap: var(--theme-space-2);
+  align-items: stretch;
 }
 
-.error-icon {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto var(--lcars-spacing-lg);
-  color: var(--theme-status-error);
-
-  svg {
-    width: 100%;
-    height: 100%;
-  }
+.error-support__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--theme-font-mono);
+  font-size: 12px;
 }
 
-.error-title {
-  color: var(--theme-text-primary);
-  font-size: var(--lcars-font-size-lg);
-  margin-bottom: var(--lcars-spacing-md);
+.error-support__copy {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
 }
 
-.error-message {
-  color: var(--theme-status-error);
-  font-size: var(--lcars-font-size-base);
-  margin-bottom: var(--lcars-spacing-sm);
-}
-
-.error-description {
-  color: var(--theme-text-secondary);
-  font-size: var(--lcars-font-size-sm);
-  margin-bottom: var(--lcars-spacing-lg);
-}
-
-.error-hint {
-  color: var(--theme-text-secondary);
-  font-size: var(--lcars-font-size-sm);
-  margin-bottom: var(--lcars-spacing-lg);
+.error-support__status {
+  display: block;
+  min-height: 16px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--theme-text-accent);
 }
 
 .error-technical {
-  width: 100%;
-  margin-bottom: var(--lcars-spacing-lg);
-  text-align: left;
+  margin-top: var(--theme-space-4);
+  font-size: 12px;
+  color: var(--theme-text-secondary);
 
   summary {
-    @include lcars-uppercase-label;
-    color: var(--theme-text-secondary);
     cursor: pointer;
-    margin-bottom: var(--lcars-spacing-sm);
-  }
-
-  // Inside the disclosure the rows sit close together; the standalone spacing
-  // below is meant for a single block on the page.
-  .error-details {
-    margin-bottom: var(--lcars-spacing-sm);
-  }
-}
-
-.error-details {
-  display: flex;
-  flex-direction: column;
-  gap: var(--lcars-spacing-xs);
-  margin-bottom: var(--lcars-spacing-xl);
-  padding: var(--lcars-spacing-md);
-  background: color-mix(in srgb, var(--theme-bg-elevated) 50%, transparent);
-  border-radius: var(--lcars-radius-sm);
-
-  &__label {
-    @include lcars-uppercase-label;
     color: var(--theme-text-secondary);
+
+    &:focus-visible {
+      outline: none;
+      border-radius: var(--theme-radius-xs);
+      box-shadow: var(--theme-focus-ring);
+    }
   }
 
-  &__value {
-    font-family: var(--lcars-font-mono);
-    font-size: var(--lcars-font-size-sm);
-    color: var(--theme-status-warning);
-    word-break: break-all;
+  dl {
+    margin: var(--theme-space-2) 0 0;
   }
-}
 
-.lcars-actions {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--lcars-spacing-sm);
-}
+  dt {
+    margin-top: var(--theme-space-2);
+    color: var(--theme-text-muted);
+  }
 
-.lcars-button-outline {
-  @include lcars-button-outline;
-  display: inline-block;
-  padding: var(--lcars-spacing-sm) var(--lcars-spacing-xl);
-  text-decoration: none;
+  dd {
+    margin: 2px 0 0;
+  }
+
+  code {
+    font-family: var(--theme-font-mono);
+    color: var(--theme-text-primary);
+    overflow-wrap: anywhere;
+  }
 }

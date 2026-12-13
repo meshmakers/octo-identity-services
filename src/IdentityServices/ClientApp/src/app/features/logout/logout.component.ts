@@ -1,58 +1,54 @@
 import { Component, OnInit, inject, ChangeDetectionStrategy } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { LcarsPanelComponent } from '../../shared/components/lcars-panel/lcars-panel.component';
-import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars-header.component';
+import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
 import { LogoutContext } from '../../core/models/login.models';
 
+/**
+ * Logout confirmation on the Deep Sea sign-in card (AB#8544). The logout call, the sign-out iframe
+ * for single logout and the redirect to the logged-out page are unchanged.
+ */
 @Component({
   selector: 'app-logout',
   standalone: true,
-  imports: [CommonModule, TranslatePipe, LcarsPanelComponent, LcarsHeaderComponent],
+  imports: [TranslatePipe, AuthCardComponent],
   template: `
-    <div class="lcars-auth-container">
-      <app-lcars-panel>
-        <app-lcars-header
-          [subtitle]="'LOGOUT.SUBTITLE' | translate">
-        </app-lcars-header>
-
-        <div *ngIf="loading" class="lcars-loading">
-          <div class="lcars-loading__spinner"></div>
-          <span class="lcars-loading__text">{{ 'COMMON.LOADING' | translate }}</span>
+    <app-auth-card [title]="'LOGOUT.TITLE' | translate">
+      @if (loading) {
+        <div class="auth-loading" role="status">
+          <span class="auth-spinner" aria-hidden="true"></span>
+          <span>{{ 'COMMON.LOADING' | translate }}</span>
         </div>
+      } @else {
+        <p class="auth-intro" data-testid="logout-prompt">{{ 'LOGOUT.PROMPT' | translate }}</p>
 
-        <ng-container *ngIf="!loading">
-          <div class="logout-content">
-            <p class="logout-message">
-              {{ 'LOGOUT.PROMPT' | translate }}
-            </p>
+        @if (context?.clientName) {
+          <p class="auth-intro" data-testid="logout-client">
+            {{ 'LOGOUT.CLIENT_INFO' | translate }} <strong>{{ context!.clientName }}</strong>
+          </p>
+        }
 
-            <div *ngIf="context?.clientName" class="logout-client">
-              {{ 'LOGOUT.CLIENT_INFO' | translate }} <strong>{{ context!.clientName }}</strong>
-            </div>
-
-            <div class="lcars-actions">
-              <button
-                type="button"
-                class="lcars-button-primary"
-                (click)="onLogout()"
-                [disabled]="submitting">
-                {{ (submitting ? 'LOGOUT.SIGNING_OUT' : 'LOGOUT.SIGN_OUT') | translate }}
-              </button>
-              <button
-                type="button"
-                class="lcars-button-outline"
-                (click)="onCancel()"
-                [disabled]="submitting">
-                {{ 'COMMON.CANCEL' | translate }}
-              </button>
-            </div>
-          </div>
-        </ng-container>
-      </app-lcars-panel>
-    </div>
+        <button
+          type="button"
+          class="auth-btn auth-btn--primary"
+          data-testid="logout-confirm"
+          [attr.aria-busy]="submitting"
+          [disabled]="submitting"
+          (click)="onLogout()">
+          @if (submitting) { <span class="auth-spinner" aria-hidden="true"></span> }
+          {{ (submitting ? 'LOGOUT.SIGNING_OUT' : 'LOGOUT.SIGN_OUT') | translate }}
+        </button>
+        <button
+          type="button"
+          class="auth-btn auth-btn--secondary"
+          data-testid="logout-cancel"
+          [disabled]="submitting"
+          (click)="onCancel()">
+          {{ 'COMMON.CANCEL' | translate }}
+        </button>
+      }
+    </app-auth-card>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './logout.component.scss'

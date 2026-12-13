@@ -90,16 +90,31 @@
     "APP_FALLBACK": "Die Anwendung",
     "BACK_TO_APP": "Zurück zu {{app}}",
     "BACK_TO_SIGN_IN": "Zurück zur Anmeldung",
+    "COPIED": "Fehler-ID kopiert.",
+    "COPY": "Kopieren",
     "DETAIL_ACTIVITY_ID": "Aktivitäts-ID",
     "DETAIL_APPLICATION": "Anwendung",
     "DETAIL_DESCRIPTION": "Beschreibung",
     "DETAIL_ERROR": "Fehler",
     "DETAIL_REQUEST_ID": "Anfrage-ID",
     "HINT_CONFIG": "Dies ist ein Konfigurationsproblem und lässt sich nicht durch eine erneute Anmeldung beheben — bitte geben Sie die untenstehenden Details an Ihre Administratorin oder Ihren Administrator weiter.",
+    "MSG_ACCOUNT_NOT_CREATED": "Ihr Konto konnte nicht angelegt werden. Versuchen Sie es später erneut oder wenden Sie sich an Ihre Administration.",
     "MSG_CLIENT_NOT_REGISTERED": "{{app}} ist für den Arbeitsbereich \"{{tenant}}\" nicht registriert oder nicht aktiviert.",
-    "MSG_GENERIC": "Ein unerwarteter Fehler ist aufgetreten.",
+    "MSG_EXTERNAL_FAILED": "Die Anmeldung beim externen Anbieter wurde nicht abgeschlossen. Versuchen Sie es erneut oder melden Sie sich auf anderem Weg an.",
+    "MSG_EXTERNAL_MISSING_CLAIMS": "Der externe Anbieter hat nicht alle Angaben für die Anmeldung gesendet. Bitten Sie Ihre Administration, die Einstellungen des Anbieters zu prüfen.",
+    "MSG_GENERIC": "Etwas Unerwartetes ist schiefgelaufen. Versuchen Sie es erneut oder geben Sie die Fehler-ID unten an Ihre Administration weiter.",
     "MSG_INVALID_REDIRECT": "{{app}} hat eine Rücksprungadresse gesendet, die in diesem Arbeitsbereich nicht dafür registriert ist.",
-    "SUBTITLE": "Fehler",
+    "MSG_NO_SELF_REGISTRATION": "Über diesen Anbieter können keine neuen Konten angelegt werden. Bitten Sie Ihre Administration, Sie zuerst einzuladen.",
+    "MSG_OAUTH_ACCESS_DENIED": "Der Zugriff wurde verweigert. Die Anmeldung wurde abgebrochen oder Sie dürfen diese Anwendung nicht verwenden.",
+    "MSG_OAUTH_CONSENT_REQUIRED": "Die Anwendung benötigt Ihre Zustimmung, bevor Sie fortfahren können. Kehren Sie zur Anwendung zurück und melden Sie sich erneut an.",
+    "MSG_OAUTH_INVALID_CLIENT": "Die Anwendung ist bei diesem Anmeldedienst nicht bekannt. Bitten Sie Ihre Administration, die Registrierung zu prüfen.",
+    "MSG_OAUTH_INVALID_REQUEST": "Die Anwendung hat eine ungültige Anmeldeanfrage gesendet. Kehren Sie zur Anwendung zurück und versuchen Sie es erneut.",
+    "MSG_OAUTH_INVALID_SCOPE": "Die Anwendung hat Zugriff angefordert, der ihr nicht erlaubt ist. Bitten Sie Ihre Administration, die Einstellungen zu prüfen.",
+    "MSG_OAUTH_LOGIN_REQUIRED": "Sie müssen sich erneut anmelden, um fortzufahren.",
+    "MSG_OAUTH_SERVER_ERROR": "Beim Anmeldedienst ist ein Problem aufgetreten. Versuchen Sie es gleich noch einmal.",
+    "MSG_OAUTH_TEMPORARILY_UNAVAILABLE": "Der Anmeldedienst ist gerade ausgelastet. Versuchen Sie es gleich noch einmal.",
+    "MSG_OAUTH_UNAUTHORIZED_CLIENT": "Die Anwendung darf Sie auf diesem Weg nicht anmelden. Bitten Sie Ihre Administration, die Einstellungen zu prüfen.",
+    "SUPPORT_ID_LABEL": "Fehler-ID für den Support",
     "TECHNICAL_DETAILS": "Technische Details",
     "TITLE_CLIENT_NOT_REGISTERED": "Anwendung hier nicht verfügbar",
     "TITLE_GENERIC": "Etwas ist schiefgelaufen",
@@ -153,10 +168,10 @@
     "USERNAME_PLACEHOLDER": "Verzeichnis-Benutzernamen eingeben"
   },
   "LOGGED_OUT": {
-    "MESSAGE": "Sie wurden erfolgreich abgemeldet.",
+    "MESSAGE": "Sie wurden abgemeldet.",
     "RETURN_TO_APP": "Zurück zur Anwendung",
     "SIGN_IN_AGAIN": "Erneut anmelden",
-    "SUBTITLE": "Abgemeldet"
+    "TITLE": "Abgemeldet"
   },
   "LOGIN": {
     "CONTINUE_TO_PROFILE": "Weiter zum Profil",
@@ -184,7 +199,7 @@
     "PROMPT": "Möchten Sie sich von Ihrer Sitzung abmelden?",
     "SIGNING_OUT": "Abmeldung läuft…",
     "SIGN_OUT": "Abmelden",
-    "SUBTITLE": "Abmelden"
+    "TITLE": "Abmelden"
   },
   "LOGOUT_CALLBACK": {
     "COMPLETED": "Abmeldung abgeschlossen",

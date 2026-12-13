@@ -89,17 +89,32 @@
   "ERROR_PAGE": {
     "APP_FALLBACK": "The application",
     "BACK_TO_APP": "Back to {{app}}",
-    "BACK_TO_SIGN_IN": "Back to Sign In",
+    "BACK_TO_SIGN_IN": "Back to sign in",
+    "COPIED": "Error ID copied.",
+    "COPY": "Copy",
     "DETAIL_ACTIVITY_ID": "Activity ID",
     "DETAIL_APPLICATION": "Application",
     "DETAIL_DESCRIPTION": "Description",
     "DETAIL_ERROR": "Error",
     "DETAIL_REQUEST_ID": "Request ID",
     "HINT_CONFIG": "This is a configuration issue, not something you can fix by signing in again — please pass the details below to your administrator.",
+    "MSG_ACCOUNT_NOT_CREATED": "Your account could not be created. Try again later, or contact your administrator.",
     "MSG_CLIENT_NOT_REGISTERED": "{{app}} is not registered, or not enabled, for the workspace \"{{tenant}}\".",
-    "MSG_GENERIC": "An unexpected error occurred.",
+    "MSG_EXTERNAL_FAILED": "Sign-in with the external provider did not complete. Try again, or sign in another way.",
+    "MSG_EXTERNAL_MISSING_CLAIMS": "The external provider did not send the details needed to sign you in. Ask your administrator to check the provider settings.",
+    "MSG_GENERIC": "Something unexpected went wrong. Try again, or give the error ID below to your administrator.",
     "MSG_INVALID_REDIRECT": "{{app}} sent a return address that is not registered for it in this workspace.",
-    "SUBTITLE": "Error",
+    "MSG_NO_SELF_REGISTRATION": "This provider cannot create new accounts. Ask your administrator to invite you first.",
+    "MSG_OAUTH_ACCESS_DENIED": "Access was denied. Sign-in was cancelled or you are not allowed to use this application.",
+    "MSG_OAUTH_CONSENT_REQUIRED": "The application needs your permission before you can continue. Go back to the application and sign in again.",
+    "MSG_OAUTH_INVALID_CLIENT": "The application is not known to this sign-in service. Ask your administrator to check its registration.",
+    "MSG_OAUTH_INVALID_REQUEST": "The application sent a sign-in request that is not valid. Go back to the application and try again.",
+    "MSG_OAUTH_INVALID_SCOPE": "The application asked for access it is not allowed to have. Ask your administrator to check its settings.",
+    "MSG_OAUTH_LOGIN_REQUIRED": "You need to sign in again to continue.",
+    "MSG_OAUTH_SERVER_ERROR": "The sign-in service ran into a problem. Try again in a moment.",
+    "MSG_OAUTH_TEMPORARILY_UNAVAILABLE": "The sign-in service is busy right now. Try again in a moment.",
+    "MSG_OAUTH_UNAUTHORIZED_CLIENT": "The application is not allowed to sign you in this way. Ask your administrator to check its settings.",
+    "SUPPORT_ID_LABEL": "Error ID for support",
     "TECHNICAL_DETAILS": "Technical details",
     "TITLE_CLIENT_NOT_REGISTERED": "Application not available here",
     "TITLE_GENERIC": "Something went wrong",
@@ -153,10 +168,10 @@
     "USERNAME_PLACEHOLDER": "Enter your directory username"
   },
   "LOGGED_OUT": {
-    "MESSAGE": "You have been successfully signed out.",
-    "RETURN_TO_APP": "Return to Application",
+    "MESSAGE": "You have been signed out.",
+    "RETURN_TO_APP": "Return to the application",
     "SIGN_IN_AGAIN": "Sign in again",
-    "SUBTITLE": "Signed out"
+    "TITLE": "Signed out"
   },
   "LOGIN": {
     "CONTINUE_TO_PROFILE": "Continue to profile",
@@ -181,10 +196,10 @@
   },
   "LOGOUT": {
     "CLIENT_INFO": "You will be signed out from",
-    "PROMPT": "Would you like to sign out of your session?",
+    "PROMPT": "Do you want to sign out of your session?",
     "SIGNING_OUT": "Signing out…",
-    "SIGN_OUT": "Sign Out",
-    "SUBTITLE": "Sign out"
+    "SIGN_OUT": "Sign out",
+    "TITLE": "Sign out"
   },
   "LOGOUT_CALLBACK": {
     "COMPLETED": "Logout completed",

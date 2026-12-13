@@ -20,6 +20,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   Failures show inline, screen-reader-announced messages: known API sentences become translated texts that say what
   to do next (retry, use a recovery code, request a new link), the rate limit (429) has its own text, and any other
   server text is shown unchanged (`core/utils/server-message.ts`). Sign-in logic is unchanged.
+- New (AB#8544): the logout confirmation, the logged-out page and the error page use the Deep Sea sign-in card with
+  one clear way back (to the application or to sign-in). The error page explains known OAuth errors and external
+  sign-in failures in one translated sentence, never shows raw server text outside the collapsed technical details,
+  and offers the error id for support in a copyable field. Logout and single logout are unchanged.
 - Fix (AB#10983): browsers no longer fill a saved e-mail address into the user code field of the device code page.
 
 - New (security, AB#10818): a provisioning service client (`ClientProvisioning`) may give a client it provisioned itself
