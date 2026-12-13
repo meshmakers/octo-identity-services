@@ -64,6 +64,8 @@ case "${1:-}" in
     discover "$FILTER" "$RESULTS/discovery-shard-$INDEX.txt" || fail "[shards] test discovery of shard $INDEX failed."
     node "$HERE/test-shards.js" check "$PLAN_DIR/shard-$INDEX.tests" "$RESULTS/discovery-shard-$INDEX.txt" | defuse
     if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+      echo "Output of the discovery run (last 25 lines):"
+      tail -n 25 "$RESULTS/discovery-shard-$INDEX.txt" | defuse
       fail "[shards] shard $INDEX: the filter does not select the planned tests (see the lines above); a test would run twice or not at all."
     fi
 
