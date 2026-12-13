@@ -8,10 +8,10 @@ import { LoggedOutComponent } from './logged-out.component';
 import { AuthApiService } from '../../core/services/auth-api.service';
 
 /**
- * AB#8544: logout confirmation and logged-out page on the sign-in card, with a clear way back.
+ * Logout confirmation and logged-out page on the sign-in card, with a clear way back.
  * The logout flow itself (context lookup, logout call, sign-out iframe, redirect) is unchanged.
  */
-describe('Logout pages on the sign-in card (AB#8544)', () => {
+describe('Logout pages on the sign-in card', () => {
   afterEach(() => TestBed.resetTestingModule());
 
   function setup(component: typeof LogoutComponent | typeof LoggedOutComponent, queryParams: Record<string, string>,

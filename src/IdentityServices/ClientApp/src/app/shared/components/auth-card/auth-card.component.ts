@@ -9,12 +9,12 @@ import { AppLanguage, LanguageService } from '../../../core/services/language.se
 import { ThemeToggleComponent } from '../theme-toggle/theme-toggle.component';
 
 /**
- * The flat Deep Sea sign-in card (AB#8542, ui-concept-ai-os.md §6; wireframe
+ * The flat Deep Sea sign-in card (ui-concept-ai-os.md §6; wireframe
  * docs/wireframes/identity-sign-in-wireframe.html). Head: Octo mark. Body: the title and the page
  * content. Foot: version, the EN/DE language switch and the system | light | dark theme switch.
  *
  * The language switch sits in the foot, after the page content, so DOM order = visual order and the
- * keyboard reaches the form first (username ... links, then language and theme; AB#8542).
+ * keyboard reaches the form first (username ... links, then language and theme).
  *
  * Every sign-in surface uses it (login, tenant discovery, 2FA, LDAP, forgot/reset password, logout,
  * logged-out, error). Shared form primitives (`auth-field`, `auth-btn`, `auth-alert`, ...) live in

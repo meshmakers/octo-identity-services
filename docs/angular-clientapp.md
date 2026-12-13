@@ -6,7 +6,7 @@ applies_to: "src/IdentityServices/ClientApp/**"
 # Angular ClientApp (Deep Sea theme)
 
 The Identity Services includes an Angular SPA frontend in `src/IdentityServices/ClientApp/`. It is styled with the
-Deep Sea theme of Refinery Studio (Feature AB#8537); see "Theme layer" below. The former LCARS style is retired.
+Deep Sea theme of Refinery Studio; see "Theme layer" below. The former LCARS style is retired.
 
 ## Angular Build Commands
 
@@ -93,14 +93,14 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
 
 - `src/app/core/` - Services, interceptors, models
 - `src/app/shared/` - Reusable components (`auth-card` = the Deep Sea sign-in card, `theme-toggle`, `external-provider-button`;
-  `lcars-panel` / `lcars-header` only for the account pages until AB#8538)
+  `lcars-panel` / `lcars-header` only for the account pages until they are restyled)
 - `src/app/features/` - Feature components (login, logout, consent, device, manage, grants, error, setup)
 - `src/styles/` - `styles.scss` (theme, base, focus, reduced motion), `_auth.scss` (sign-in card primitives),
   `_legacy-shim.scss` (temporary), `_provider-brands.scss`
 
-## Theme layer (Deep Sea, AB#8540)
+## Theme layer (Deep Sea)
 
-- **Source**: `@meshmakers/octo-theme` (octo-frontend-libraries, AB#8539), the Deep Sea SCSS of Refinery Studio
+- **Source**: `@meshmakers/octo-theme` (octo-frontend-libraries), the Deep Sea SCSS of Refinery Studio
   published without Angular/Apollo peers. `package.json` pins the public npm release exactly (`3.5.1080`, train
   r3.5.108); raise the pin when the theme changes. `src/styles/styles.scss` does `@use '@meshmakers/octo-theme' as octo;` and
   `@include octo.theme();`: the `--theme-*` tokens for dark (default) and light, the foundation tokens and the Kendo
@@ -127,12 +127,12 @@ ones (HTTP 5xx, cross-tenant refusal) show a banner above the buttons. Specs:
   controls use `--theme-focus-ring`); under `prefers-reduced-motion: reduce` all transitions and animations are off.
 - **Temporary shim**: `src/styles/_legacy-shim.scss` keeps the old `lcars-*` classes, mixins and `--lcars-*` custom
   properties of the pages not restyled yet, mapped onto Deep Sea tokens (no glows, flat radius, sentence case).
-  Components use it with `@use '<relative>/styles/legacy-shim' as *;`. Do not add new users; it is deleted with AB#8551
-  (Feature AB#8538). New pages use the `--theme-*` tokens directly.
+  Components use it with `@use '<relative>/styles/legacy-shim' as *;`. Do not add new users; it is deleted when the
+  account pages are restyled. New pages use the `--theme-*` tokens directly.
 - Spec: `octo-frontend-refinery-studio/docs/concepts/ui-concept-ai-os.md` §6. Wireframe of the sign-in card:
   `docs/wireframes/identity-sign-in-wireframe.html`.
 
-## Fonts (self-hosted, AB#8541)
+## Fonts (self-hosted)
 
 Montserrat (display), Roboto (UI) and Roboto Mono come from `@meshmakers/octo-theme/fonts/fonts.css` (first entry of
 `styles` in `angular.json`; latin and latin-ext, Montserrat 400/500/600/700, Roboto 400/500/700, Roboto Mono 400/500,
@@ -144,19 +144,18 @@ build output and in the image. `index.html` loads nothing from Google (no `fonts
 
 Known limitation: `Program.cs` sets `Cache-Control` only for `index.html` (no-store); the hashed `media/` fonts get
 no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). Long-lived `immutable` caching needs an
-`OnPrepareResponse` change there (server side, follow-up outside AB#8537).
+`OnPrepareResponse` change there (server side, a separate follow-up).
 
-## Sign-in card (AB#8542)
+## Sign-in card
 
 - `shared/components/auth-card` (`<app-auth-card [title]="…">`) is the flat Deep Sea card of every sign-in surface
-  (login and tenant discovery, AB#8542; 2FA, LDAP, forgot/reset password, AB#8543; logout, logged-out and error,
-  AB#8544): head with the Octo mark, body with the title (`h1`) and the page, foot with version, EN/DE switch and
+  (login and tenant discovery; 2FA, LDAP, forgot/reset password; logout, logged-out and error): head with the Octo mark, body with the title (`h1`) and the page, foot with version, EN/DE switch and
   theme switch. The language switch sits in the foot so DOM order = visual order; on the login page the keyboard
   order is username → password → remember me → sign in → providers → links → language → theme, and the empty
   username field gets the focus when the form appears unless another field has it (`login.component.focus.spec.ts`). The
   selected language segment uses the solid accent with `--theme-text-on-accent` (like the octo-ui segmented toggle);
-  accent text on the subtle tint missed the 4.5:1 target in light mode (`auth-card.component.spec.ts`). Layout per `docs/wireframes/identity-sign-in-wireframe.html` (rev 2, confirmed by Freya; her
-  implementation notes are comment 6755454 on AB#8542).
+  accent text on the subtle tint missed the 4.5:1 target in light mode (`auth-card.component.spec.ts`). Layout per `docs/wireframes/identity-sign-in-wireframe.html` (revision 2,
+  confirmed in review).
 - The default Octo mark is a CSS mask of `assets/images/logo.svg` filled with `--theme-text-accent`, so it keeps its
   contrast in both modes; an OEM `logoUrl` is shown as an `<img>` unchanged.
 - Primitives in `src/styles/_auth.scss` (global, so later pages reuse them): `auth-field` + `auth-input`, `auth-check`,
@@ -164,16 +163,16 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
   `auth-alert` (`--error`, `--warning`, `--success`, `--info`; messages carry `role="alert"`), `auth-loading`,
   `auth-state`, `auth-option-list` / `auth-option` (selection = accent border + `--theme-bg-selected`, keyboard focus =
   focus ring). No glows, scanlines or pulses; radius 2–6 px; mint only on the primary button, links, focus and selection.
-  AB#8543 adds `auth-tabs` / `auth-tab` (2FA method switch, `aria-pressed`), `auth-input--code` (one-time codes,
+  The 2FA and password pages add `auth-tabs` / `auth-tab` (2FA method switch, `aria-pressed`), `auth-input--code` (one-time codes,
   mono), `auth-field__error` and `a.auth-btn` (link as button).
-- Error texts (AB#8543, `core/utils/server-message.ts`): a code the server sends wins (today only HTTP 429 of the
+- Error texts (`core/utils/server-message.ts`): a code the server sends wins (today only HTTP 429 of the
   sign-in rate limit → `COMMON.ERROR_TOO_MANY_ATTEMPTS`), then a known fixed sentence of `AuthApiController` maps to a
   translated text that says what to do next (`TWO_FACTOR_MESSAGES`, `LDAP_MESSAGES`, `FORGOT_PASSWORD_MESSAGES`,
   `RESET_PASSWORD_MESSAGES`), and any unmapped server text is shown unchanged; the page fallback appears only when the
-  server sent no text. Text matching is a stopgap until the API sends stable error codes (Known limitation of AB#8537).
+  server sent no text. Text matching is a stopgap until the API sends stable error codes (known limitation).
   An expired reset token adds "Request new link" to the inline alert; password-rule errors stay in ASP.NET Identity's
   words under a translated heading.
-- Logout, logged-out and error page (AB#8544): logout asks to confirm on the card (sign out primary, cancel
+- Logout, logged-out and error page: logout asks to confirm on the card (sign out primary, cancel
   secondary); the logout call, the single-logout iframe and the redirect to `logged-out` are unchanged. The logged-out
   page makes the way back the primary action: "Return to the application" when the logout carried a post-logout
   `returnUri`, otherwise "Sign in again". The error page never shows raw server text in its body: known OAuth codes
@@ -196,7 +195,7 @@ no `Cache-Control` and revalidate by ETag (one 304 per font on a repeat visit). 
 - Logic is unchanged: the login keeps its sections and conditions (client info, local form, remember me, divider,
   providers, signed-in, tenant unavailable, quiet parent hand-off as the loading state); tenant discovery keeps its two
   steps and the preselected first organization; only the rate-limit message uses the warning style (`errorTone`).
-- Device code page (AB#10983): the user code field is `autocomplete="one-time-code"` with the neutral name/id
+- Device code page: the user code field is `autocomplete="one-time-code"` with the neutral name/id
   `deviceVerificationCode`, `autocapitalize="off"`, `spellcheck="false"`, `data-1p-ignore`, `data-lpignore="true"`,
   `data-form-type="other"`, so password managers do not fill a saved e-mail address into it (Chrome ignores
   `autocomplete="off"` and took the old name `userCode` for a username). Spec: `device-code.component.spec.ts`.

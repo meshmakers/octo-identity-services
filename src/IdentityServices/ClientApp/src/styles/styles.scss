@@ -1,5 +1,5 @@
 // =============================================================================
-// Identity UI - global stylesheet (Deep Sea theme, AB#8540 / Feature AB#8537)
+// Identity UI - global stylesheet (Deep Sea theme)
 //
 // Theme tokens come from @meshmakers/octo-theme (the same SCSS as the Deep Sea theme of
 // Refinery Studio, without Angular/Apollo peers): dark by default, light under
@@ -7,8 +7,8 @@
 // <html data-theme="light">. Use var(--theme-*) for every colour; never a literal.
 //
 // _legacy-shim.scss is TEMPORARY (old lcars-* classes of the account pages, deleted
-// with AB#8551). _provider-brands.scss holds the only fixed colours (identity-provider
-// brand colours). _auth.scss holds the sign-in card primitives (AB#8542).
+// when the account pages are restyled). _provider-brands.scss holds the only fixed colours (identity-provider
+// brand colours). _auth.scss holds the sign-in card primitives.
 // =============================================================================
 
 @use '@meshmakers/octo-theme' as octo;
@@ -28,7 +28,7 @@
 }
 
 html {
-  // Density pass (AB#5135): rem base 14 px, so every rem-based size stays compact.
+  // Density pass: rem base 14 px, so every rem-based size stays compact.
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -195,7 +195,7 @@ button {
   }
 }
 
-// === Focus (AB#8540: one visible ring for every focusable control, both modes) ===
+// === Focus (one visible ring for every focusable control, both modes) ===
 
 :focus {
   outline: none;
@@ -206,7 +206,7 @@ button {
   outline-offset: 2px;
 }
 
-// === Reduced motion (AB#8540: no transitions or animations) ===
+// === Reduced motion (no transitions or animations) ===
 
 @media (prefers-reduced-motion: reduce) {
   *,

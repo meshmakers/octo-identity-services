@@ -4,10 +4,10 @@ import { ThemeToggleComponent } from './theme-toggle.component';
 import { THEME_STORAGE_KEY, ThemeService } from '../../../core/services/theme.service';
 
 /**
- * AB#8542 (Freya's change 6): the theme switch is a radio group system | light | dark with
+ * The theme switch is a radio group system | light | dark with
  * role="radio", aria-checked, one tab stop and arrow-key navigation; the choice is persisted.
  */
-describe('ThemeToggleComponent (AB#8542)', () => {
+describe('ThemeToggleComponent', () => {
   let store: Map<string, string>;
 
   beforeEach(() => {

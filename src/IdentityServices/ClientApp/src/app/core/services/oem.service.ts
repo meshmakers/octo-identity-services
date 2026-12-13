@@ -35,7 +35,7 @@ export class OemService {
   }
 
   /**
-   * Maps the OEM colours onto the Deep Sea accent tokens (AB#8540). They are written inline on
+   * Maps the OEM colours onto the Deep Sea accent tokens. They are written inline on
    * `<html>`, so they win over the theme's dark and light defaults in both modes.
    * primaryColor → `--theme-accent` and its companions; accentColor → `--theme-accent-2`.
    * Only hex colours (#rgb / #rrggbb) are accepted; anything else is ignored and the theme default stays.

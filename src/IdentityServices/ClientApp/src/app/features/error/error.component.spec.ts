@@ -8,11 +8,11 @@ import { AuthApiService } from '../../core/services/auth-api.service';
 import { ErrorContext } from '../../core/models/error.models';
 
 /**
- * AB#8544: the error page explains an OAuth error in one sentence-case sentence, shows an error id
+ * The error page explains an OAuth error in one sentence-case sentence, shows an error id
  * for support in a copyable field and offers one primary way back (to the application when the
  * server resolved its ClientUri, else to sign-in) - never raw server or exception text in the body.
  */
-describe('ErrorComponent on the sign-in card (AB#8544)', () => {
+describe('ErrorComponent on the sign-in card', () => {
   afterEach(() => TestBed.resetTestingModule());
 
   function create(queryParams: Record<string, string>, lookup?: Observable<ErrorContext>) {

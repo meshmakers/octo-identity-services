@@ -4,11 +4,11 @@ import { provideTranslateService } from '@ngx-translate/core';
 import { DeviceCodeComponent } from './device-code.component';
 
 /**
- * AB#10983: browsers must not autofill a saved e-mail address or username into the user code field.
+ * Browsers must not autofill a saved e-mail address or username into the user code field.
  * Chrome's password manager ignores autocomplete="off" and treats a field named "userCode" as a
  * username field, so the field is a one-time code with a neutral name and the password-manager opt-outs.
  */
-describe('DeviceCodeComponent user code field (AB#10983)', () => {
+describe('DeviceCodeComponent user code field', () => {
   const navigate = vi.fn();
 
   function create(queryParams: Record<string, string> = {}) {

@@ -1,7 +1,7 @@
 import angularJson from '../../angular.json';
 
 /**
- * AB#8541: the sign-in pages load their fonts from the identity service, never from Google.
+ * The sign-in pages load their fonts from the identity service, never from Google.
  * The build takes the self-hosted @font-face rules and their OFL licences from @meshmakers/octo-theme.
  */
 describe('self-hosted fonts', () => {

@@ -11,7 +11,7 @@ import {
 } from '../../core/utils/server-message';
 
 /**
- * The error page on the Deep Sea sign-in card (AB#8544).
+ * The error page on the Deep Sea sign-in card.
  *
  * It says in one sentence-case sentence what happened (known OAuth codes and the fixed sentences of
  * the external-login callback are translated; anything else gets the generic sentence - raw server

@@ -104,9 +104,9 @@ and octo-asset-repo-services do); `dotnet test Octo.Identity.sln -c DebugL` is t
    tests need Docker for the MongoDB Testcontainer). Before every commit and every push; the rule below has the
    details.
 2. Touched `src/IdentityServices/ClientApp/`: `npm run lint` in that folder (`docs/angular-clientapp.md`). The ClientApp
-   renders on the Deep Sea theme (`@meshmakers/octo-theme`, Feature AB#8537): theme layer, sign-in card and i18n rules
+   renders on the Deep Sea theme (`@meshmakers/octo-theme`): theme layer, sign-in card and i18n rules
    are in `docs/angular-clientapp.md` ("Theme layer", "Fonts", "Sign-in card", "i18n"). Fonts are self-hosted from
-   `@meshmakers/octo-theme/fonts` (AB#8541); never add a Google Fonts link.
+   `@meshmakers/octo-theme/fonts`; never add a Google Fonts link.
 3. Update the doc in `docs/` that covers the code you changed, in the same commit.
 4. Touched `AGENTS.md` or a file in `docs/`: `Test-OctoAgentDocs -Fix` (octo-tools) reports 0 errors. It rewrites the
    generated routing table, so run it before you stage.

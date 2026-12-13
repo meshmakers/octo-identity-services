@@ -2,10 +2,10 @@ import { TestBed } from '@angular/core/testing';
 import { THEME_STORAGE_KEY, ThemeService } from './theme.service';
 
 /**
- * AB#8540: dark by default, the OS preference decides without a stored choice, an explicit choice
+ * Dark by default, the OS preference decides without a stored choice, an explicit choice
  * sets data-theme on <html> and survives a reload (index.html reads the same storage key).
  */
-describe('ThemeService (AB#8540)', () => {
+describe('ThemeService', () => {
   const root = document.documentElement;
   let prefersLight = false;
   let originalMatchMedia: typeof window.matchMedia;

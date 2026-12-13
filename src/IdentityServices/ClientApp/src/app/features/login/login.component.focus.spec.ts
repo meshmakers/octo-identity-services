@@ -7,12 +7,12 @@ import { AuthApiService } from '../../core/services/auth-api.service';
 import { ExternalProvider, LoginContext } from '../../core/models/login.models';
 
 /**
- * AB#8542 (Odin's decision on the tab order): the EN/DE switch sits in the card foot next to the theme
+ * The EN/DE switch sits in the card foot next to the theme
  * switch, so DOM order = visual order and the keyboard reaches the form first:
  * username -> password -> remember me -> sign in -> external providers -> links -> language -> theme.
  * The empty username field gets the focus when the form appears, unless another field already has it.
  */
-describe('LoginComponent keyboard order and autofocus (AB#8542)', () => {
+describe('LoginComponent keyboard order and autofocus', () => {
   const google: ExternalProvider = { scheme: 'Google', displayName: 'Google', isLdap: false, isParentTenant: false };
 
   const context: LoginContext = {

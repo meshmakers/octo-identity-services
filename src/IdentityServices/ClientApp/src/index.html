@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <meta name="color-scheme" content="dark light">
 
-  <!-- AB#8540: apply a stored light/dark choice before the first paint (no flash of the wrong theme).
+  <!-- Apply a stored light/dark choice before the first paint (no flash of the wrong theme).
        Same key as ThemeService (THEME_STORAGE_KEY); without a choice the OS preference decides in CSS. -->
   <script>
     try {
@@ -17,7 +17,7 @@
     } catch (e) { /* storage unavailable: follow the OS preference */ }
   </script>
 
-  <!-- Fonts are self-hosted (AB#8541): @meshmakers/octo-theme/fonts/fonts.css in angular.json "styles". -->
+  <!-- Fonts are self-hosted: @meshmakers/octo-theme/fonts/fonts.css in angular.json "styles". -->
 </head>
 <body>
   <app-root></app-root>

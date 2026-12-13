@@ -2,8 +2,8 @@ import en from '../assets/i18n/en.json';
 import de from '../assets/i18n/de.json';
 
 /**
- * en.json and de.json carry the same key set (AB#8542 AC "en/de key parity", reused by every later
- * story of Feature AB#8537 and AB#8538). A key that exists in one language only shows the raw key to
+ * en.json and de.json carry the same key set (reused by every page
+ * that adds texts). A key that exists in one language only shows the raw key to
  * the users of the other.
  */
 interface Tree { [key: string]: string | Tree }
@@ -28,7 +28,7 @@ function placeholders(text: string): string[] {
   return [...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map(m => m[1]).sort();
 }
 
-describe('i18n en/de key parity (AB#8542)', () => {
+describe('i18n en/de key parity', () => {
   const enKeys = flatten(en as Tree);
   const deKeys = flatten(de as Tree);
 

@@ -13,7 +13,7 @@ export type ThemeMode = 'light' | 'dark';
 export const THEME_STORAGE_KEY = 'identity-ui.theme';
 
 /**
- * Dark/light mode of the identity ClientApp on the Deep Sea theme (AB#8540, Feature AB#8537).
+ * Dark/light mode of the identity ClientApp on the Deep Sea theme.
  *
  * Dark is the default. Without a stored choice the OS preference decides (the theme's
  * `prefers-color-scheme` rules do that in CSS; no attribute is set). An explicit choice is

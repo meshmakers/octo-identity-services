@@ -1,11 +1,11 @@
 import { AuthCardComponent } from './auth-card.component';
 
 /**
- * AB#8537 (AC6, contrast): the selected language segment is painted with the solid accent and its paired
+ * Contrast: the selected language segment is painted with the solid accent and its paired
  * text token (--theme-text-on-accent), like the octo-ui segmented toggle. Accent text on the subtle accent
  * tint measured 4.33:1 in light mode, below the ui-concept §6.2 target of 4.5:1 for secondary text.
  */
-describe('AuthCardComponent language switch styles (AB#8537)', () => {
+describe('AuthCardComponent language switch styles', () => {
   // Component styles without comments, emulated-encapsulation attributes and build placeholders.
   const css = ((AuthCardComponent as unknown as { ɵcmp: { styles: string[] } }).ɵcmp.styles ?? [])
     .join('\n')

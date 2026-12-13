@@ -4,10 +4,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { OemService } from './oem.service';
 
 /**
- * AB#8540: the OEM colours fill the Deep Sea accent tokens instead of the retired LCARS variables
+ * The OEM colours fill the Deep Sea accent tokens instead of the retired LCARS variables
  * (--octo-mint / --neo-cyan). Favicon and title keep working.
  */
-describe('OemService Deep Sea accent mapping (AB#8540)', () => {
+describe('OemService Deep Sea accent mapping', () => {
   const root = document.documentElement;
 
   afterEach(() => {

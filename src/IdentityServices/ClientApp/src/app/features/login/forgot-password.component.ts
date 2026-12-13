@@ -23,7 +23,7 @@ import { FORGOT_PASSWORD_MESSAGES, httpErrorText } from '../../core/utils/server
   template: `
     <app-auth-card [title]="(submitted ? 'FORGOT_PASSWORD.CHECK_EMAIL_TITLE' : 'FORGOT_PASSWORD.SUBTITLE') | translate">
       @if (submitted) {
-        <!-- The same confirmation whether or not the address exists (unchanged, AB#8543). -->
+        <!-- The same confirmation whether or not the address exists (unchanged behaviour). -->
         <div class="auth-state" data-state="link-sent">
           <div class="auth-state__icon">
             <fa-icon [icon]="icons.sent" aria-hidden="true"></fa-icon>

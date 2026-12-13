@@ -2,11 +2,11 @@ import { providerBrand, providerLabel } from './external-provider-button.compone
 import { ExternalProvider } from '../../../core/models/login.models';
 
 /**
- * AB#8542 (Freya's changes 2 and 8): Google and Microsoft buttons get their brand look and the
+ * Google and Microsoft buttons get their brand look and the
  * translated "Sign in with …" label; a parent tenant whose display name is the server's English
  * fallback "Login via <id>" gets the translated LOGIN.SIGN_IN_VIA_PARENT; any other display name stays.
  */
-describe('external provider button labels (AB#8542)', () => {
+describe('external provider button labels', () => {
   const provider = (p: Partial<ExternalProvider>): ExternalProvider =>
     ({ scheme: 'meshtest:Other', displayName: 'Other', isLdap: false, isParentTenant: false, ...p });
 

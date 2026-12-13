@@ -12,10 +12,10 @@ import {
 import en from '../../../assets/i18n/en.json';
 
 /**
- * AB#8543 (Odin): a code the server sends wins (HTTP 429), a known sentence maps to a translated text, and anything
+ * A code the server sends wins (HTTP 429), a known sentence maps to a translated text, and anything
  * unmapped shows the server's own text - never a generic "error" that hides the cause.
  */
-describe('server message mapping (AB#8543)', () => {
+describe('server message mapping', () => {
   const translate = { instant: (key: string) => `t:${key}` };
 
   it('maps a known sentence trimmed and case-insensitively', () => {

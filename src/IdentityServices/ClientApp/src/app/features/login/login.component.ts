@@ -58,7 +58,7 @@ export class LoginComponent implements OnInit {
   tenantId = 'System';
 
   /**
-   * Autofocus of the username field (AB#8542): when the local form appears, the empty username field
+   * Autofocus of the username field: when the local form appears, the empty username field
    * gets the focus, unless the user (or the browser) already put it somewhere else. A field the
    * browser filled in keeps its value and is left alone.
    */

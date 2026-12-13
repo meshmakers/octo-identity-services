@@ -34,7 +34,7 @@ export class TenantDiscoveryComponent implements OnInit {
   step: 'input' | 'select' | 'error' = 'input';
   loading = false;
   errorMessage?: string;
-  /** Presentation only: a rate limit is a wait (warning style), every other error a failure (AB#8542). */
+  /** Presentation only: a rate limit is a wait (warning style), every other error a failure. */
   errorTone: 'error' | 'warning' = 'error';
 
   /**

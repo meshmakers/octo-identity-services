@@ -36,7 +36,7 @@ const GOOGLE_NAMES = new Set(['google']);
 const MICROSOFT_NAMES = new Set(['microsoft']);
 
 /**
- * Brand of a provider (conservative, AB#8542). The DTO carries no provider type, so the brand is
+ * Brand of a provider (conservative). The DTO carries no provider type, so the brand is
  * taken only from an exact, unambiguous name: the scheme name after the tenant prefix or the display
  * name is exactly "Google" or "Microsoft" (case-insensitive). Everything else ("Company SSO",
  * "Azure Entra ID", "Google Workspace") gets the neutral button.
@@ -55,7 +55,7 @@ export function providerBrand(provider: ExternalProvider): ProviderBrand {
   return 'neutral';
 }
 
-/** Label of a provider button (AB#8542, Freya's changes 2 and 8 on AB#8542). */
+/** Label of a provider button. */
 export function providerLabel(provider: ExternalProvider): ProviderLabel {
   if (provider.isParentTenant) {
     const match = PARENT_FALLBACK_LABEL.exec(provider.displayName ?? '');

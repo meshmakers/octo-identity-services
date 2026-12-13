@@ -230,7 +230,7 @@ export class ResetPasswordComponent implements OnInit {
   }
 
   /**
-   * Shows a refused reset inline (AB#8543): a known server sentence becomes a translated text (an
+   * Shows a refused reset inline: a known server sentence becomes a translated text (an
    * expired token adds "Request new link"), an unknown one is shown as the server sends it, and the
    * password-rule errors are listed under a translated heading (ASP.NET Identity's own words).
    */

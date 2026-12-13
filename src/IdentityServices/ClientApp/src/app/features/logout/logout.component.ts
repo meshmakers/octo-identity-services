@@ -6,7 +6,7 @@ import { AuthApiService } from '../../core/services/auth-api.service';
 import { LogoutContext } from '../../core/models/login.models';
 
 /**
- * Logout confirmation on the Deep Sea sign-in card (AB#8544). The logout call, the sign-out iframe
+ * Logout confirmation on the Deep Sea sign-in card. The logout call, the sign-out iframe
  * for single logout and the redirect to the logged-out page are unchanged.
  */
 @Component({

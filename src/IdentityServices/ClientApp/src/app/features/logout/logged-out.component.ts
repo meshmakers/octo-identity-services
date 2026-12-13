@@ -6,7 +6,7 @@ import { faCircleCheck } from '@fortawesome/free-solid-svg-icons';
 import { AuthCardComponent } from '../../shared/components/auth-card/auth-card.component';
 
 /**
- * Logged-out page on the Deep Sea sign-in card (AB#8544). The way back is the primary action: to
+ * Logged-out page on the Deep Sea sign-in card. The way back is the primary action: to
  * the application when the logout carried a post-logout return address, otherwise to sign-in.
  * Reading `returnUri` is unchanged.
  */

@@ -1,5 +1,5 @@
 // =============================================================================
-// TEMPORARY legacy shim - identity ClientApp (AB#8540, Feature AB#8537)
+// TEMPORARY legacy shim - identity ClientApp
 //
 // The account pages (consent, device, grants, setup, manage/*) still use the old
 // lcars-* class names, the lcars-* mixins and the --lcars-* custom properties.
@@ -7,7 +7,7 @@
 // pages stay readable in dark and light mode until they are restyled. Glows,
 // scanlines and pulses are gone; colours come only from --theme-* tokens.
 //
-// DELETE this file with the last story of Feature AB#8538 (AB#8551). Do not add new
+// DELETE this file when the account pages are restyled. Do not add new
 // users: new pages are built on the --theme-* tokens directly.
 //
 // Use from a component stylesheet:   @use '<relative>/styles/legacy-shim' as *;
@@ -46,7 +46,7 @@
   --lcars-radius-asymmetric-reverse: var(--theme-radius-md);
   --lcars-radius-pill: var(--theme-radius-md);
 
-  // Spacing (density of AB#5135 kept)
+  // Spacing (density kept)
   --lcars-spacing-xs: 4px;
   --lcars-spacing-sm: 8px;
   --lcars-spacing-md: 12px;

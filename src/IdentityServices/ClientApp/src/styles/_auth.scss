@@ -1,5 +1,5 @@
 // =============================================================================
-// Sign-in card primitives (AB#8542 / Feature AB#8537)
+// Sign-in card primitives
 //
 // Shared by every sign-in surface inside <app-auth-card> (login, tenant discovery, 2FA,
 // LDAP, forgot/reset password, logout, logged-out, error). Flat Deep Sea look per
@@ -366,7 +366,7 @@
     background: var(--theme-bg-hover);
   }
 
-  // Selected and keyboard focus look different (Freya, AB#8542): selection = accent border and
+  // Selected and keyboard focus look different: selection = accent border and
   // the selected background, focus = the focus ring.
   &--selected {
     border-color: var(--theme-accent);
@@ -378,7 +378,7 @@
   }
 }
 
-// --- Method switch (2FA: authenticator | email | recovery; AB#8543) ---
+// --- Method switch (2FA: authenticator | email | recovery) ---
 // A row of toggle buttons (aria-pressed): the active one = accent border and the selected
 // background, keyboard focus = the focus ring - the same pair as .auth-option.
 
@@ -424,7 +424,7 @@
   letter-spacing: 0.12em;
 }
 
-// Error list under an alert (server-side password rules, AB#8543).
+// Error list under an alert (server-side password rules).
 .auth-alert ul {
   margin: var(--theme-space-1) 0 0;
   padding-left: var(--theme-space-4);

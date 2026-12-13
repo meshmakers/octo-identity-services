@@ -12,8 +12,8 @@ interface ThemeOption {
 }
 
 /**
- * Three-way theme switch of the sign-in card: system | light | dark (AB#8542, Freya's change 6 on
- * AB#8542). A radio group per WAI-ARIA: `role="radio"` + `aria-checked` on every option, one tab stop
+ * Three-way theme switch of the sign-in card: system | light | dark.
+ * A radio group per WAI-ARIA: `role="radio"` + `aria-checked` on every option, one tab stop
  * (the checked option), arrow keys move and select. The choice is persisted by {@link ThemeService};
  * "system" follows `prefers-color-scheme`, and without a stored choice and without an OS preference
  * the page stays dark.
