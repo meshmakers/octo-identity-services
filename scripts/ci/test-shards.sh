@@ -59,6 +59,12 @@ case "${1:-}" in
     FILTER="$(cat "$FILTER_FILE")"
     mkdir -p "$RESULTS"
 
+    # A pipeline artifact does not keep the Unix execute bit. xunit v3 starts the test assembly's own executable (the apphost
+    # next to the dll, a file without extension) as a process: restore the bit, or discovery fails with "Permission denied".
+    for f in tests/*/bin/"${CONFIGURATION}"/net10.0/*; do
+      case "$(basename "$f")" in *.*) ;; *) [ -f "$f" ] && chmod +x "$f" ;; esac
+    done
+
     # Coverage proof, shard side: the filter must select exactly the tests the plan gave this shard. The plan itself is a
     # partition of the discovered tests, so every test is in exactly one shard.
     discover "$FILTER" "$RESULTS/discovery-shard-$INDEX.txt" || fail "[shards] test discovery of shard $INDEX failed."
