@@ -25,14 +25,19 @@ import { LcarsHeaderComponent } from '../../shared/components/lcars-header/lcars
 
           <form (ngSubmit)="onSubmit()">
             <div class="lcars-form-group">
-              <label for="userCode">{{ 'DEVICE.CODE_LABEL' | translate }}</label>
+              <label for="deviceVerificationCode">{{ 'DEVICE.CODE_LABEL' | translate }}</label>
               <input
                 type="text"
-                id="userCode"
-                name="userCode"
+                id="deviceVerificationCode"
+                name="deviceVerificationCode"
                 [(ngModel)]="userCode"
                 required
-                autocomplete="off"
+                autocomplete="one-time-code"
+                autocapitalize="off"
+                spellcheck="false"
+                data-1p-ignore
+                data-lpignore="true"
+                data-form-type="other"
                 placeholder="123456789"
                 class="user-code-input"
                 [disabled]="submitting" />
