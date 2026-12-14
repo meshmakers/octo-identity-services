@@ -179,6 +179,25 @@ public class TenantExchangeSourceSelectionTests
     }
 
     [Fact]
+    public async Task ShadowSource_WithAVerifiedHomeSession_PassesTheGatesShadowNameCheck()
+    {
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns((string?)null);
+        _crossTenantAuth.ValidateCrossTenantAccessAsync(Target, Source, SourceUserId)
+            .Returns(new CrossTenantAuthResult
+            {
+                SourceTenantId = Source,
+                SourceUserId = SourceUserId,
+                SourceUserName = ShadowUserName
+            });
+        _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
+
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+
+        result.Should().NotBeNull();
+        result!.SourceUserId.Should().Be(SourceUserId);
+    }
+
+    [Fact]
     public async Task LocalSource_WithoutCrossTenantProvenance_IsJudgedAsItself()
     {
         _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns("kbernkopf");
