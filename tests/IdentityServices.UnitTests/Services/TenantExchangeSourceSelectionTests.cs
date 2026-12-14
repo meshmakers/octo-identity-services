@@ -158,6 +158,26 @@ public class TenantExchangeSourceSelectionTests
         await _crossTenantAuth.DidNotReceiveWithAnyArgs().ValidateCrossTenantAccessAsync(default!, default!, default!);
     }
 
+    [Theory]
+    [InlineData("xt_home_admin")]
+    [InlineData("XT_home_admin")]
+    public async Task ShadowSource_WhoseNameLookupFailed_IsStillRefusedWithoutProvenance(string gateUserName)
+    {
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns((string?)null);
+        _crossTenantAuth.ValidateCrossTenantAccessAsync(Target, Source, SourceUserId)
+            .Returns(new CrossTenantAuthResult
+            {
+                SourceTenantId = Source,
+                SourceUserId = SourceUserId,
+                SourceUserName = gateUserName
+            });
+        _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
+
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: false);
+
+        result.Should().BeNull();
+    }
+
     [Fact]
     public async Task LocalSource_WithoutCrossTenantProvenance_IsJudgedAsItself()
     {

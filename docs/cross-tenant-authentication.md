@@ -81,6 +81,7 @@ of the token exchange, the source identity of `tenant-switch`) only when its ses
 `OctoRoleStore`) and survives refresh, the security-stamp revalidation and a re-sign-in after a change of the user
 (`OctoSignInManager.RefreshSignInAsync` keeps every `amr` value, the framework kept only the first). A shadow user signed in any other way (password, external IdP, LDAP, impersonation) crosses
 no tenant boundary: the exchange, `cross-tenant-token` and `tenant-switch` refuse it and log a WARN with the user id
+(the exchange checks the user name the authorization gate read once more, so a failed name lookup fails closed)
 (judging it as itself would not help: a shadow user created from it in the target gets the roles mapped to every tier
 of its name). `OctoUserManager.CheckPasswordAsync`
 returns `false` for every `xt_` user (prefix in any case), and the parent-tenant password walk of `CrossTenantAuthenticationService`

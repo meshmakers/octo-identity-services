@@ -767,6 +767,16 @@ public class TenantExchangeProcessor(
                 continue;
             }
 
+            // The candidate list was built from a separate name lookup that fails open on a read error, so the
+            // gate's own view of the user decides once more.
+            if (!subjectIsFromVerifiedHome && CrossTenantShadowUserName.IsShadowUserName(candidateResult.SourceUserName))
+            {
+                logger.LogWarning(
+                    "Token exchange refused: shadow user '{SourceUserId}' in tenant '{SourceTenantId}' has no session from its home identity",
+                    candidateUserId, candidateTenantId);
+                return null;
+            }
+
             authorizedWithoutMapping ??= candidateResult;
 
             var mapping = await externalTenantUserMappingStore.FindBySourceUserAsync(
