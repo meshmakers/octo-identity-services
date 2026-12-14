@@ -17,16 +17,16 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     cause - never an empty key ring (ASP.NET would create a new key) and never a write.
 /// </summary>
 /// <remarks>
-///     Own fixture: the system tenant of <see cref="IdentityServicesFixture" /> holds only the System model until a test
+///     Own fixture: the system tenant of <see cref="BareSystemTenantFixture" /> holds only the System model until a test
 ///     runs the setup, which this class does only after the read before it.
 /// </remarks>
-public class DataProtectionKeyStoreBeforeIdentityModelIntegrationTests : IClassFixture<IdentityServicesFixture>
+public class DataProtectionKeyStoreBeforeIdentityModelIntegrationTests : IClassFixture<BareSystemTenantFixture>
 {
     private static readonly PlatformKeyRing KeyRing = PlatformKeyRing.CreateK1();
 
-    private readonly IdentityServicesFixture _fixture;
+    private readonly BareSystemTenantFixture _fixture;
 
-    public DataProtectionKeyStoreBeforeIdentityModelIntegrationTests(IdentityServicesFixture fixture,
+    public DataProtectionKeyStoreBeforeIdentityModelIntegrationTests(BareSystemTenantFixture fixture,
         ITestOutputHelper outputHelper)
     {
         _fixture = fixture;

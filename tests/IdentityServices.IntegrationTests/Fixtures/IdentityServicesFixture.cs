@@ -44,6 +44,13 @@ public class IdentityServicesFixture : DatabaseFixture
         TestTenantId = $"{prefix}-{Guid.NewGuid():N}"[..TenantIdMaxLength];
     }
 
+    /// <summary>
+    ///     Whether the system tenant gets System.Identity and System.Notification right after it is created
+    ///     (<see cref="InstalledSystemTenantModels" />). Only a test of the state before that import turns it off
+    ///     (<see cref="BareSystemTenantFixture" />).
+    /// </summary>
+    protected virtual bool ImportsInstalledSystemModels => true;
+
     protected override async Task InitializeServicesAsync()
     {
         await base.InitializeServicesAsync();
@@ -77,6 +84,14 @@ public class IdentityServicesFixture : DatabaseFixture
 
         // Create system tenant
         await systemContext.CreateSystemTenantAsync();
+
+        // AB#10878: as an installed system, the system tenant holds System.Identity before any child tenant's setup
+        // provisions its client mirrors (a CkCacheException "Client mirror provisioning failed" per child setup without
+        // it) or anything reads the key ring.
+        if (ImportsInstalledSystemModels)
+        {
+            await InstalledSystemTenantModels.ImportAsync(systemContext);
+        }
 
         // Create test tenant
         using var session = await systemContext.GetAdminSessionAsync();

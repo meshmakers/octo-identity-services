@@ -2,7 +2,6 @@ using IdentityServerPersistence.Configuration.Options;
 using IdentityServices.IntegrationTests.Configuration;
 using IdentityServices.IntegrationTests.Fixtures;
 using MassTransit;
-using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.Configuration;
 using Meshmakers.Octo.Common.DistributionEventHub;
@@ -21,8 +20,6 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using NLog.Web;
-using Persistence.IdentityCkModel.Generated.System.Identity.v3;
-using Meshmakers.Octo.Services.Notifications.Generated.System.Notification.v2;
 using OpenIddict.Server;
 using Xunit;
 
@@ -213,26 +210,11 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         Console.Error.Flush();
 
         // AB#10878: a production system tenant always holds System.Identity before a host reads its Data Protection
-        // key ring. CreateSystemTenantAsync imports only the System model, and every host of the suite read the key
-        // ring at start before its own setup imported System.Identity - one KeyRingProvider error per host start
-        // (~100 per run). Import the identity's models here, as an installed system has them; the host's setup then
-        // finds them in place and skips the import.
-        await ImportSystemCkModelAsync(systemContext, SystemIdentityCkIds.CkModelId);
-        await ImportSystemCkModelAsync(systemContext, SystemNotificationCkIds.CkModelId);
+        // key ring; every host of the suite read it at start before its own setup imported the model (~100
+        // KeyRingProvider errors per run).
+        await InstalledSystemTenantModels.ImportAsync(systemContext);
         Console.Error.WriteLine("[WebFactory] System.Identity and System.Notification imported");
         Console.Error.Flush();
-    }
-
-    private static async Task ImportSystemCkModelAsync(ISystemContext systemContext, CkModelId ckModelId)
-    {
-        var operationResult = new OperationResult();
-        await systemContext.ImportCkModelAsync(ckModelId, operationResult);
-        if (operationResult.HasErrors || operationResult.HasFatalErrors)
-        {
-            throw new InvalidOperationException(
-                $"Import of CK model '{ckModelId}' into the test system tenant failed: " +
-                string.Join("; ", operationResult.GetMessages()));
-        }
     }
 
     public new async ValueTask DisposeAsync()
