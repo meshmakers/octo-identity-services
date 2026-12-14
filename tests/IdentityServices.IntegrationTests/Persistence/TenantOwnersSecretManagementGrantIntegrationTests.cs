@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     against a real MongoDB (Testcontainers). Each test uses its own child tenant; the fixture registers no
 ///     blueprint catalog, so roles and the TenantOwners group are materialised in-test at their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");

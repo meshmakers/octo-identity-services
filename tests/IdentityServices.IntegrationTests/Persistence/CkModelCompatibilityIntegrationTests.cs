@@ -27,7 +27,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     higher version id (only the model row; the types stay those of the embedded version, which is exactly what a
 ///     by-name check sees). Each test uses its own GUID-suffixed child tenant.
 /// </remarks>
-[Collection("Sequential")]
 public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;

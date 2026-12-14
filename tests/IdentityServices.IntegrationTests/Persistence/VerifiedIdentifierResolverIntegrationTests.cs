@@ -28,7 +28,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     </para>
 ///     <para>Users are created in-test so assertions do not depend on the blueprint seed.</para>
 /// </remarks>
-[Collection("Sequential")]
 public class VerifiedIdentifierResolverIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;

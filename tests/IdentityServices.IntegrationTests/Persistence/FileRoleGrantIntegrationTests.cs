@@ -24,7 +24,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     anything. Each test uses its own child tenant. The fixture does not register the System.Identity.Bootstrap
 ///     blueprint catalog (Program.cs-only), so the roles are materialised in-test at their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class FileRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId ReportingManagementRtId = new("660000000000000000000009");

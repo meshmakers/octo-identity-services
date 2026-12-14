@@ -1020,11 +1020,17 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..20];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    /// <summary>
+    ///     AB#9629: the system tenant is set up once per class, not once per test: the setup is idempotent, and every test
+    ///     works with users, groups and child tenants of its own.
+    /// </summary>
+    private Task EnsureSystemSetupAsync()
+        => _fixture.GetOrCreateSharedAsync("system-setup", async () =>
+        {
+            var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
+            await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
+            return true;
+        });
 
     private CrossTenantAuthenticationService CreateCrossTenantAuthService(ISystemContext systemContext)
     {

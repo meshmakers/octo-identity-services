@@ -37,7 +37,7 @@ namespace IdentityServices.IntegrationTests.Api.Auth;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The source tenant A is the factory's system tenant; each test creates its own child tenant B
+///         The source tenant A is the factory's system tenant; the tests share the class's child tenant B (AB#9629)
 ///         with an enabled <see cref="RtOctoTenantIdentityProvider" /> pointing to A. The entry points:
 ///     </para>
 ///     <list type="number">
@@ -696,7 +696,8 @@ public class CrossTenantSecondFactorTests : IntegrationTestBase
     {
         var ct = TestContext.Current.CancellationToken;
         var childTenantId = await CreateChildTenantAsync();
-        var otherChildTenantId = await CreateChildTenantAsync();
+        // A second, distinct child: the challenge must not be accepted by any tenant but the one it was issued for.
+        var otherChildTenantId = await CreateChildTenantAsync(slot: "b");
         var user = await CreateUserWithAuthenticatorAsync("xt2fa_wrongtenant", ct);
 
         var challenge = await PasswordLoginCapturingChallengeAsync(CreateCookieClient(), childTenantId, user.UserName, ct);
@@ -1180,9 +1181,21 @@ public class CrossTenantSecondFactorTests : IntegrationTestBase
         return (await userManager.FindByNameAsync(userName))!;
     }
 
-    private async Task<string> CreateChildTenantAsync(string? parentTenantId = null, bool allowSelfRegistration = true)
+    /// <summary>
+    ///     AB#9629: the child tenant B of the class, shared by its tests (one per parent, self-registration setting and
+    ///     <paramref name="slot" />): every test signs in with source users, roles and mappings of its own, so a shared B
+    ///     keeps them independent. A test that needs a second, distinct child asks for another <paramref name="slot" />.
+    /// </summary>
+    private Task<string> CreateChildTenantAsync(string? parentTenantId = null, bool allowSelfRegistration = true,
+        string slot = "a")
     {
         parentTenantId ??= SourceTenantId;
+        return Factory.GetOrCreateSharedAsync($"child|{parentTenantId}|{allowSelfRegistration}|{slot}",
+            () => CreateNewChildTenantAsync(parentTenantId, allowSelfRegistration));
+    }
+
+    private async Task<string> CreateNewChildTenantAsync(string parentTenantId, bool allowSelfRegistration)
+    {
         var childTenantId = $"xt2fa{Guid.NewGuid():N}"[..20];
         var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
         using (var session = await systemContext.GetAdminSessionAsync())

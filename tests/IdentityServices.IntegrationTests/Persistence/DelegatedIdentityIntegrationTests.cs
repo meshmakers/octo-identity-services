@@ -31,7 +31,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///         what the blueprint seed provisions in the fixture.
 ///     </para>
 /// </remarks>
-[Collection("Sequential")]
 public class DelegatedIdentityIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;

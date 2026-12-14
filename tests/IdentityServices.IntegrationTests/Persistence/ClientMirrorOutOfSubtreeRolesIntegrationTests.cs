@@ -25,7 +25,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     a hand-set role stays. Real MongoDB (Testcontainers): the provider is a child tenant of the system tenant, the
 ///     mirror lives in its child, and the subtree read is controlled through the discovery service.
 /// </summary>
-[Collection("Sequential")]
 public class ClientMirrorOutOfSubtreeRolesIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string Deploy = "CommunicationManagement";

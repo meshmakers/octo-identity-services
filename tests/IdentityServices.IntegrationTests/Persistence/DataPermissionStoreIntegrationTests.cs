@@ -19,7 +19,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 /// CRUD, policy binding via PolicyPermission, role grants via GrantsPermission, the
 /// enforcement-mode flip (the AB#4974 operator action) and cascading permission removal.
 /// </summary>
-[Collection("Sequential")]
 public class DataPermissionStoreIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;

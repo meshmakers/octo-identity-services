@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     contract the handlers and the typed GraphQL mutations are built against: the method set, the roles, the
 ///     sensitive parameters and results, the data access, and that no seeded type replaces the generic create.
 /// </summary>
-[Collection("Sequential")]
 public class IdentityMethodDeclarationsIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string UserManagement = "UserManagement";

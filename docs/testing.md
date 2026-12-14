@@ -10,7 +10,10 @@ applies_to: "tests/**"
 > **State of the code (checked 2026-11-16):** the collection classes this section names
 > (`IdentityPersistenceCollection`, `WebFactoryCollection`, the folder `tests/…/Collections/`) do not exist in this
 > branch line. The integration tests share one MongoDB container through `Fixtures/SharedMongoDbContainer.cs`, and the
-> test classes use `IClassFixture<…>` or `[Collection("Sequential")]`. Look at a neighbouring test class before you
+> test classes use `IClassFixture<…>`. Every test class is its own collection (AB#9629): the implicit collection
+> `Sequential` without a definition is gone, because no class in it shared process-wide state (each fixture and factory
+> has its own system database). A class that does share process-wide state gets a named collection with a
+> `[CollectionDefinition]` that names that state in a comment. Look at a neighbouring test class before you
 > follow the rule for new test classes below. The rules on process-wide state in the next section apply unchanged.
 > The container counts, test counts and run times in this section and in the last section of this file were measured
 > with the collection fixtures and do not describe the current code; the advice to re-run serially (`-m:1`) holds.

@@ -25,7 +25,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     (Testcontainers); the fixture registers no blueprint catalog, so roles and the group are materialised in-test at
 ///     their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");

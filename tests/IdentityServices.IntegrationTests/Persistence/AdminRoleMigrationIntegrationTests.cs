@@ -21,7 +21,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     AB#8165: the admin role migration (Off / DryRun / Apply) against a real MongoDB (Testcontainers). Each test
 ///     uses its own child tenant; roles and the TenantOwners group are materialised in-test at their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class AdminRoleMigrationIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");

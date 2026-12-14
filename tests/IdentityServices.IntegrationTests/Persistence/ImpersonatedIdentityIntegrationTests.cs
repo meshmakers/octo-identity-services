@@ -33,7 +33,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///         the blueprint seed provisions in the fixture.
 ///     </para>
 /// </remarks>
-[Collection("Sequential")]
 public class ImpersonatedIdentityIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;

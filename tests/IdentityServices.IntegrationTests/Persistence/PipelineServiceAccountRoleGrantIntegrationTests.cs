@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     tenant. The fixture does not apply the System.Identity.Bootstrap blueprint, so the roles are created in-test at
 ///     their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId FileManagementRtId = new("660000000000000000000061");

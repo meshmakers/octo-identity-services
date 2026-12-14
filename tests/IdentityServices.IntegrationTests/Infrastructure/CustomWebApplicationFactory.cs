@@ -78,6 +78,30 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
     public string MongoConnectionString => SharedMongoDbContainer.ConnectionString;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<object>>> _shared = new();
+
+    /// <summary>
+    ///     AB#9629: builds a value once per factory (that is once per test class) and hands the same value to every later
+    ///     call with the same <paramref name="key" />, as <see cref="Fixtures.ServiceCollectionFixture.GetOrCreateSharedAsync{T}" />
+    ///     does for the fixture classes. For the child tenants a class's tests share: every tenant setup imports the whole
+    ///     seed and creates ~300 WiredTiger tables on the global schema lock of the shared test MongoDB, so a tenant per test
+    ///     was the largest part of the run time. A test that writes into a shared tenant uses its own users, roles and
+    ///     clients, so the tests stay independent of their order. A failed build is not cached: the next call tries again.
+    /// </summary>
+    public async Task<T> GetOrCreateSharedAsync<T>(string key, Func<Task<T>> factory) where T : notnull
+    {
+        var lazy = _shared.GetOrAdd(key, _ => new Lazy<Task<object>>(async () => await factory()));
+        try
+        {
+            return (T)await lazy.Value;
+        }
+        catch
+        {
+            _shared.TryRemove(new KeyValuePair<string, Lazy<Task<object>>>(key, lazy));
+            throw;
+        }
+    }
+
     /// <summary>
     ///     The system database of this host (unique per factory). Every MongoDB application name of the host's repository
     ///     clients for it contains this name (AB#8424, <see cref="TestHostMongoClientReleaseTests" />).

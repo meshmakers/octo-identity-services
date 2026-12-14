@@ -26,7 +26,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     tenant's removal (declined) and never serves an untracked copy. Real MongoDB (Testcontainers), the production
 ///     provisioning service and tenant setup. The fixture seeds no blueprint, so the roles of a child are created in-test.
 /// </summary>
-[Collection("Sequential")]
 public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string Deploy = "CommunicationManagement";

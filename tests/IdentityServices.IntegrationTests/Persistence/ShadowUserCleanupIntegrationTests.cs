@@ -25,7 +25,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     AB#8305: the cleanup of rights-less cross-tenant shadow users (Off / DryRun / Apply) against a real MongoDB
 ///     (Testcontainers). Each test uses its own child tenants.
 /// </summary>
-[Collection("Sequential")]
 public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
