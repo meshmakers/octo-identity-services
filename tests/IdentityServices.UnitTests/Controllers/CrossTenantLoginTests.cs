@@ -11,6 +11,7 @@ using Meshmakers.Octo.Backend.IdentityServices.OpenIddict.Interaction;
 using OpenIddict.Abstractions;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -340,8 +341,7 @@ public class CrossTenantLoginTests
 
         result.Value!.Success.Should().BeFalse();
         result.Value.RequiresTwoFactor.Should().BeFalse("no challenge without readable second-factor options");
-        await _signInManager.DidNotReceiveWithAnyArgs().SignInAsync(default!, default(bool), default);
-        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
+        await AssertNoSignInAsync();
     }
 
     [Fact]
@@ -530,7 +530,7 @@ public class CrossTenantLoginTests
         result.Value.Should().NotBeNull();
         result.Value!.Success.Should().BeFalse();
         result.Value.ErrorMessage.Should().Contain("Self-registration");
-        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
+        await AssertNoSignInAsync();
     }
 
     [Fact]
@@ -740,7 +740,7 @@ public class CrossTenantLoginTests
         result.Value.ErrorMessage.Should().Contain("Self-registration");
         await _crossTenantUserProvisioningService.DidNotReceiveWithAnyArgs()
             .FindOrCreateCrossTenantUserAsync(default!, default!, default);
-        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
+        await AssertNoSignInAsync();
     }
 
     [Fact]
@@ -780,7 +780,11 @@ public class CrossTenantLoginTests
         result.Value!.Success.Should().BeFalse();
         await _crossTenantAuthService.DidNotReceiveWithAnyArgs()
             .ValidateCrossTenantAccessAsync(default!, default!, default!);
-        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
+        await AssertNoSignInAsync();
+        await _events.Received(1).StoreFailureAsync("Tenant Switch Failure",
+            Arg.Is<string>(message => message.Contains("not established from a home identity")));
+        await _events.DidNotReceive().StoreFailureAsync(Arg.Any<string>(),
+            Arg.Is<string>(message => message.Contains("not the caller's own identity")));
     }
 
     [Fact]
@@ -799,6 +803,15 @@ public class CrossTenantLoginTests
         result.Value!.Success.Should().BeTrue(result.Value.ErrorMessage);
         await _signInManager.Received(1)
             .SignInWithClaimsAsync(caller, false, Arg.Is(CarriesCrossTenantProvenance()));
+    }
+
+    private async Task AssertNoSignInAsync()
+    {
+        await _signInManager.DidNotReceiveWithAnyArgs().SignInAsync(default!, default(bool), default);
+        await _signInManager.DidNotReceiveWithAnyArgs().SignInAsync(default!, default(AuthenticationProperties)!, default);
+        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
+        await _signInManager.DidNotReceiveWithAnyArgs()
+            .SignInWithClaimsAsync(default!, default(AuthenticationProperties), default!);
     }
 
     [Fact]

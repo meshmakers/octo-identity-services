@@ -1967,6 +1967,13 @@ public class AuthApiController(
             logger.LogWarning(
                 "Tenant switch denied: the session of user '{CallerUserId}' in tenant '{TargetTenantId}' was not established from a home identity",
                 currentUserId, targetTenantId);
+            await auditService.StoreFailureAsync("Tenant Switch Failure",
+                $"Caller '{currentUserId}' (tenant '{targetTenantId}'): session not established from a home identity");
+            return new TenantSwitchResultDto
+            {
+                Success = false,
+                ErrorMessage = "Access to target tenant denied"
+            };
         }
 
         var source = caller == null || !sessionIsFromVerifiedHome

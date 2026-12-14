@@ -85,7 +85,17 @@ no tenant boundary: the exchange, `cross-tenant-token` and `tenant-switch` refus
 (judging it as itself would not help: a shadow user created from it in the target gets the roles mapped to every tier
 of its name). `OctoUserManager.CheckPasswordAsync`
 returns `false` for every `xt_` user (prefix in any case), and the parent-tenant password walk of `CrossTenantAuthenticationService`
-skips them, so no stored password signs a shadow user in. Sessions issued
+skips them, so no stored password signs a shadow user in. A tenant switch refused for missing provenance is audited
+as "Tenant Switch Failure" with the reason "session not established from a home identity".
+
+**Residual (AB#11074):** `amr` proves that a verified crossing happened, not whose. The home identity is still read
+from the subject's current `xt_` user name, so a write to the tenant database outside the API that renames a shadow
+user (same RtId and security stamp) would carry its existing session or refresh token to another home user. The API
+refuses renames into or within the `xt_` namespace, and the tenant restore strips `xt_` users and clients (AB#9381,
+octo-construction-kit-engine-mongodb), which therefore has to ship no later than this change. AB#11074 binds the
+verified source user id as a claim and judges the home identity by it.
+
+Sessions issued
 before this change carry no such `amr` and lose the home fallback until the next sign-in. Tests
 `TenantExchangeShadowUserProvenanceTests`, `OctoUserManagerShadowUserPasswordTests`, `CrossTenantSignInTests`,
 `OctoRoleStoreSignInEvidenceTests`, `OctoSignInManagerRefreshTests`.
