@@ -5,6 +5,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
+  (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
+  of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring
+  (ASP.NET would create a new key), never a write; the model check runs only after the type miss. Diagnostics only - a
+  production system tenant has the model before the first read. The integration test host imports `System.Identity` and
+  `System.Notification` into its system tenant before the host starts, as an installed system has them, so a host no
+  longer logs a `KeyRingProvider` error at start (about 100 per suite run).
 - New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
   The ClientApp compiles its theme from `@meshmakers/octo-theme` 3.5.1080 (public npm release, AB#8539); the LCARS style and the Kendo Default theme
   are gone, the account pages keep their classes in a temporary shim until AB#8538 (AB#8540). Login and tenant discovery
