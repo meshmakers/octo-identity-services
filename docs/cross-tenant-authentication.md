@@ -88,11 +88,11 @@ returns `false` for every `xt_` user (prefix in any case), and the parent-tenant
 skips them, so no stored password signs a shadow user in. A tenant switch refused for missing provenance is audited
 as "Tenant Switch Failure" with the reason "session not established from a home identity".
 
-**Residual (AB#11074):** `amr` proves that a verified crossing happened, not whose. The home identity is still read
+**Residual:** `amr` proves that a verified crossing happened, not whose. The home identity is still read
 from the subject's current `xt_` user name, so a write to the tenant database outside the API that renames a shadow
 user (same RtId and security stamp) would carry its existing session or refresh token to another home user. The API
-refuses renames into or within the `xt_` namespace, and the tenant restore strips `xt_` users and clients (AB#9381,
-octo-construction-kit-engine-mongodb), which therefore has to ship no later than this change. AB#11074 binds the
+refuses renames into or within the `xt_` namespace, and the tenant restore of octo-construction-kit-engine-mongodb
+strips `xt_` users and clients, so that restore change has to ship no later than this change. A follow-up binds the
 verified source user id as a claim and judges the home identity by it.
 
 Sessions issued
