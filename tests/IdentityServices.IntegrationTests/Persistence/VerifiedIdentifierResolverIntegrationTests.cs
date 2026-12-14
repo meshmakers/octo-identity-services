@@ -194,11 +194,7 @@ public class VerifiedIdentifierResolverIntegrationTests : IClassFixture<Identity
 
     private static string NewValue(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..24];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private (VerifiedIdentifierResolver resolver, ITenantRepository repo) CreateResolver()
     {

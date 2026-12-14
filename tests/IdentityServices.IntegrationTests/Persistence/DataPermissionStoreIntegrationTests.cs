@@ -125,11 +125,7 @@ public class DataPermissionStoreIntegrationTests : IClassFixture<IdentityService
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..24];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     // The full index update of the tenant, as the services run it. It builds the unique association index only in a
     // tenant without duplicate active associations, so the dry-run deduplication (it removes nothing) proves the index

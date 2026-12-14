@@ -200,11 +200,7 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
         return ((result.Result as OkObjectResult)!.Value as IEnumerable<ProvisioningSourceUserDto>)!.ToList();
     }
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private async Task<string> CreateChildTenantAsync(string tenantId)
     {

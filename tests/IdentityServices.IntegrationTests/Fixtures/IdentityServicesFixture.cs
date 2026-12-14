@@ -1,4 +1,5 @@
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Services.Infrastructure.Services;
 
 namespace IdentityServices.IntegrationTests.Fixtures;
 
@@ -108,6 +109,19 @@ public class IdentityServicesFixture : DatabaseFixture
             throw;
         }
     }
+
+    /// <summary>
+    ///     AB#9629: runs the default configuration of the system tenant
+    ///     (<see cref="IDefaultConfigurationCreatorService.SetupAsync" />) once per fixture, that is once per test class.
+    ///     The setup is idempotent, and the tests of a class that call it work with users, clients and child tenants of
+    ///     their own, so a setup before every test only repeated the seed import. A test of the setup itself calls the
+    ///     service.
+    /// </summary>
+    public Task EnsureSystemTenantSetUpAsync() => GetOrCreateSharedAsync("system-tenant-setup", async () =>
+    {
+        await GetService<IDefaultConfigurationCreatorService>().SetupAsync(GetSystemContext().TenantId);
+        return true;
+    });
 
     /// <summary>
     /// Gets a tenant context for the test tenant.

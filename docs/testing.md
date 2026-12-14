@@ -391,6 +391,18 @@ name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run b
   one hierarchy up side by side (`Task.WhenAll`). A test that writes into the shared hierarchy uses its own users or compares
   before and after, so the tests stay independent of their order. Used by the ancestry, source-user lookup, user-store
   concurrency and service-account exchange gate tests.
+  The same for the classes on a web host: `CustomWebApplicationFactory.GetOrCreateSharedAsync(key, factory)` builds a
+  child tenant once per class (AB#9629; a failed build is not cached, in either helper). A class shares at most three
+  tenants (slots); a test that changes what applies to the whole tenant - an e-mail domain rule, an identity provider
+  or its self-registration setting, two roles of one name, the roles of TenantOwners, a migration - creates its own and
+  says why in a comment `AB#9629: own tenant - <reason>` at that line. A test on a shared tenant that asserts
+  "nothing written" counts before and after (the tests of one class run one after another) instead of expecting an
+  empty tenant. Used by the admin-provisioning facade, cross-tenant second-factor and login-mapping tests.
+- *System setup per test.* `IdentityServicesFixture.EnsureSystemTenantSetUpAsync()` runs the default configuration
+  of the system tenant once per class; the persistence tests call it instead of `SetupAsync` before every test. A test
+  of what the setup itself does (`DataProtectionKeySeedIntegrationTests`) keeps calling the service.
+- *Mirror tests.* The client-mirror classes create the client first and the child after it, because the child's setup
+  provisions the mirror; they keep a tenant per test until a shared child gets its mirrors through the same path.
 - *Registry wait.* `TenantRegistry` re-reads its cached tenant list for an unknown id only when the snapshot is older than five
   seconds, so a test that polls for a tenant it just created waited up to five seconds per tenant.
   `Infrastructure/TenantRegistryTestSupport.IsTenantKnownAsync` drops the snapshot before the lookup; the tests that poll the

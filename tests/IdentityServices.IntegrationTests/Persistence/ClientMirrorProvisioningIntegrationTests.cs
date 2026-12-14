@@ -820,12 +820,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
     /// Brings the system tenant + the identity CK model online so we can persist
     /// <c>RtClient</c> / <c>RtClientMirror</c> entities. Idempotent across tests.
     /// </summary>
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        var systemTenantId = _fixture.GetSystemContext().TenantId;
-        await setup.SetupAsync(systemTenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private async Task<string> CreateChildTenantAsync(string tenantId)
     {

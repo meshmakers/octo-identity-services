@@ -212,11 +212,7 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..20];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private static AllowedTenantsResolver CreateResolver(ISystemContext systemContext)
     {
