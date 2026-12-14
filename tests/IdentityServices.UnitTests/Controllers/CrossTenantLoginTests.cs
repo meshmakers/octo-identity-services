@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -38,6 +39,8 @@ public class CrossTenantLoginTests
     private readonly ICrossTenantUserProvisioningService _crossTenantUserProvisioningService;
     private readonly ILoginGroupAssignmentService _loginGroupAssignmentService;
     private readonly ICrossTenantAncestryGuard _ancestryGuard = Substitute.For<ICrossTenantAncestryGuard>();
+    private readonly ICrossTenantSecondFactorVerifier _secondFactorVerifier =
+        Substitute.For<ICrossTenantSecondFactorVerifier>();
     private readonly AuthApiController _sut;
 
     public CrossTenantLoginTests()
@@ -97,9 +100,9 @@ public class CrossTenantLoginTests
             Substitute.For<IEntraIdVerifiedIdentifierEnrollmentService>(),
             _dataProtectionProvider,
             _crossTenantUserProvisioningService,
-            Substitute.For<ICrossTenantSecondFactorVerifier>(),
+            _secondFactorVerifier,
             new RegisteredTenantsShadowUserChainResolver("OctoSystem"),
-            Substitute.For<IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>(),
+            CookieOptionsMonitor(),
             Options.Create(new OctoSystemConfiguration { SystemTenantId = "OctoSystem" }),
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.Services.IUserCredentialChangeService>(),
             new Meshmakers.Octo.Backend.IdentityServices.Services.CrossTenantChallengeReplayGuard(
@@ -796,6 +799,94 @@ public class CrossTenantLoginTests
         result.Value!.Success.Should().BeTrue(result.Value.ErrorMessage);
         await _signInManager.Received(1)
             .SignInWithClaimsAsync(caller, false, Arg.Is(CarriesCrossTenantProvenance()));
+    }
+
+    [Fact]
+    public async Task PasswordLogin_SourceUserWithoutTwoFactor_SignsInWithCrossTenantProvenance()
+    {
+        SetupControllerContext("meshtest");
+        _signInManager.PasswordSignInAsync("admin", "secret", false, true)
+            .Returns(Microsoft.AspNetCore.Identity.SignInResult.Failed);
+        _crossTenantAuthService.AuthenticateAsync("meshtest", "admin", "secret").Returns(new CrossTenantAuthResult
+        {
+            SourceTenantId = "OctoSystem",
+            SourceUserId = Guid.NewGuid().ToString("N"),
+            SourceUserName = "admin"
+        });
+        _identityProviderStore.GetAllAsync().Returns(Array.Empty<RtIdentityProvider>());
+        var shadowUser = new RtUser { RtId = OctoObjectId.GenerateNewId(), UserName = "xt_OctoSystem_admin" };
+        _crossTenantUserProvisioningService.FindOrCreateCrossTenantUserAsync(
+                Arg.Any<CrossTenantAuthResult>(), "meshtest", Arg.Is(false))
+            .Returns(shadowUser);
+
+        var result = await _sut.Login(new LoginRequestDto { Username = "admin", Password = "secret" });
+
+        result.Value!.Success.Should().BeTrue(result.Value.ErrorMessage);
+        await _signInManager.Received(1)
+            .SignInWithClaimsAsync(shadowUser, false, Arg.Is(CarriesCrossTenantProvenance()));
+    }
+
+    [Fact]
+    public async Task TwoFactorCompletion_OfAPasswordFallback_SignsInWithProvenanceAndSecondFactor()
+    {
+        var sourceUserId = Guid.NewGuid().ToString("N");
+        SetupControllerContext("meshtest");
+        var authenticationService = Substitute.For<Microsoft.AspNetCore.Authentication.IAuthenticationService>();
+        authenticationService.AuthenticateAsync(Arg.Any<HttpContext>(), Arg.Any<string>())
+            .Returns(Microsoft.AspNetCore.Authentication.AuthenticateResult.NoResult());
+        _sut.HttpContext.RequestServices = new ServiceCollection()
+            .AddSingleton(authenticationService)
+            .BuildServiceProvider();
+        _sut.HttpContext.Request.Headers.Cookie =
+            $"{CrossTenantTwoFactorCookieName}={PendingTwoFactorChallenge("OctoSystem", sourceUserId, "meshtest")}";
+        _signInManager.GetTwoFactorAuthenticationUserAsync().Returns((RtUser?)null);
+        _secondFactorVerifier.VerifyAsync("OctoSystem", sourceUserId, Arg.Any<SecondFactorCodeKind>(), "123456")
+            .Returns(SecondFactorVerificationStatus.Verified);
+        _crossTenantAuthService.ValidateCrossTenantAccessAsync("meshtest", "OctoSystem", sourceUserId)
+            .Returns(new CrossTenantAuthResult
+            {
+                SourceTenantId = "OctoSystem",
+                SourceUserId = sourceUserId,
+                SourceUserName = "admin",
+                SourceUserRequiresSecondFactor = true
+            });
+        var shadowUser = new RtUser { RtId = OctoObjectId.GenerateNewId(), UserName = "xt_OctoSystem_admin" };
+        _crossTenantUserProvisioningService.FindOrCreateCrossTenantUserAsync(
+                Arg.Any<CrossTenantAuthResult>(), "meshtest", Arg.Is(false))
+            .Returns(shadowUser);
+
+        var result = await _sut.LoginTwoFactor(new TwoFactorLoginRequestDto { Code = "123456" });
+
+        result.Value!.Success.Should().BeTrue(result.Value.ErrorMessage);
+        await _signInManager.Received(1).SignInWithClaimsAsync(shadowUser, false, Arg.Is<IEnumerable<Claim>>(claims =>
+            CrossTenantSignIn.IsFromVerifiedHomeIdentity(claims) && SecondFactorEvidence.IsPresent(claims)));
+    }
+
+    private const string CrossTenantTwoFactorCookieName = ".AspNetCore.Octo.CrossTenantTwoFactor";
+
+    private string PendingTwoFactorChallenge(string sourceTenantId, string sourceUserId, string targetTenantId)
+    {
+        var protector = _dataProtectionProvider.CreateProtector("CrossTenantTwoFactorChallenge")
+            .ToTimeLimitedDataProtector();
+        var challenge = JsonSerializer.Serialize(new
+        {
+            SourceTenantId = sourceTenantId,
+            SourceUserId = sourceUserId,
+            TargetTenantId = targetTenantId,
+            RememberLogin = false,
+            Nonce = Guid.NewGuid().ToString("N")
+        });
+        return protector.Protect(challenge, TimeSpan.FromMinutes(5));
+    }
+
+    private static IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>
+        CookieOptionsMonitor()
+    {
+        var monitor = Substitute.For<
+            IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>();
+        monitor.Get(Arg.Any<string>())
+            .Returns(_ => new Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions());
+        return monitor;
     }
 
     private static System.Linq.Expressions.Expression<Predicate<IEnumerable<Claim>>> CarriesCrossTenantProvenance() =>

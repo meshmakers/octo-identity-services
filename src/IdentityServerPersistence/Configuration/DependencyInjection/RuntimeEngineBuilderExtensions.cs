@@ -213,6 +213,7 @@ public static class RuntimeEngineBuilderExtensions
             .AddUserStore<OctoUserStore>()
             // AB#7854: atomic failure counting and reset (OctoUserManager overrides AccessFailedAsync).
             .AddUserManager<OctoUserManager>()
+            .AddSignInManager<OctoSignInManager>()
             .AddRoleManager<RoleManager<RtRole>>()
             .AddDefaultTokenProviders()
             .AddErrorDescriber<OctoErrorDescriber>()

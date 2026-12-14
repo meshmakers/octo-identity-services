@@ -1977,8 +1977,8 @@ public class AuthApiController(
              !string.Equals(request.SourceUserId, source.Value.UserId, StringComparison.Ordinal)))
         {
             logger.LogWarning(
-                "Tenant switch denied: caller '{CallerUserName}' in tenant '{TargetTenantId}' named a source identity of tenant '{SourceTenantId}' which is not the caller's own",
-                caller?.UserName ?? "(unknown)", targetTenantId, request.SourceTenantId);
+                "Tenant switch denied: caller '{CallerUserId}' in tenant '{TargetTenantId}' named a source identity of tenant '{SourceTenantId}' which is not the caller's own",
+                currentUserId, targetTenantId, request.SourceTenantId);
             await auditService.StoreFailureAsync("Tenant Switch Failure",
                 $"Caller '{currentUserId}' (tenant '{targetTenantId}') named source user '{request.SourceUserId ?? "(none)"}' of tenant '{request.SourceTenantId}': not the caller's own identity");
             return new TenantSwitchResultDto
