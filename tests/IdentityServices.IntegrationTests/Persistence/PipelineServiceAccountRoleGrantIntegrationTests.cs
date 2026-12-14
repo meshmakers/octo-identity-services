@@ -197,7 +197,7 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
         var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(systemContext.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
 
         var tenantId = $"pipesa-{Guid.NewGuid():N}"[..24];
         using (var session = await systemContext.GetAdminSessionAsync())

@@ -397,12 +397,20 @@ name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run b
   or its self-registration setting, two roles of one name, the roles of TenantOwners, a migration - creates its own and
   says why in a comment `AB#9629: own tenant - <reason>` at that line. A test on a shared tenant that asserts
   "nothing written" counts before and after (the tests of one class run one after another) instead of expecting an
-  empty tenant. Used by the admin-provisioning facade, cross-tenant second-factor and login-mapping tests.
+  empty tenant, or narrows the check to its own data (its source user's mappings and shadow users). Used by the
+  admin-provisioning facade, cross-tenant second-factor, login-mapping and sibling-grant tests; the sibling-grant tests
+  that change the source tenant's allow-list keep their own pair.
 - *System setup per test.* `IdentityServicesFixture.EnsureSystemTenantSetUpAsync()` runs the default configuration
   of the system tenant once per class; the persistence tests call it instead of `SetupAsync` before every test. A test
   of what the setup itself does (`DataProtectionKeySeedIntegrationTests`) keeps calling the service.
-- *Mirror tests.* The client-mirror classes create the client first and the child after it, because the child's setup
-  provisions the mirror; they keep a tenant per test until a shared child gets its mirrors through the same path.
+- *Mirror tests.* A child's setup provisions the mirrors of the flagged clients that exist at that moment. The
+  client-mirror classes share a child and give a client created after it its mirror through the production path:
+  `IClientMirrorProvisioningService.ProvisionForChildTenantAsync` (the service the setup and
+  `Client.ProvisionMirrorInTenant` call) or the REST facade, never a test-only hook. Each class keeps at least one test
+  on the original path - client first, then a child whose setup creates the mirror - and names it so ("InItsSetup",
+  "FromTheChildSetup"). A test that changes the whole child (drops its database user, deletes a tenant configuration)
+  keeps its own. `ClientMirrorRestMethodFacadeTests` shares only its plain child: its other tests arrange tenant
+  topologies and prove that nothing was written there, which the backfill of another test would break.
 - *Registry wait.* `TenantRegistry` re-reads its cached tenant list for an unknown id only when the snapshot is older than five
   seconds, so a test that polls for a tenant it just created waited up to five seconds per tenant.
   `Infrastructure/TenantRegistryTestSupport.IsTenantKnownAsync` drops the snapshot before the lookup; the tests that poll the

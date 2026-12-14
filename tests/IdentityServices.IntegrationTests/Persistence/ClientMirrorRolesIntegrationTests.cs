@@ -25,6 +25,8 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     (nested ones included), idempotently; identity removes only the roles it manages, adopts listed hand grants, honours a
 ///     tenant's removal (declined) and never serves an untracked copy. Real MongoDB (Testcontainers), the production
 ///     provisioning service and tenant setup. The fixture seeds no blueprint, so the roles of a child are created in-test.
+///     AB#9629: the tests share one child tenant (<see cref="SharedChildAsync" />); the test named "InItsSetup" keeps the
+///     original path, a client created before the child whose setup creates the mirror.
 /// </summary>
 public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
@@ -48,9 +50,9 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task WithoutAList_NothingChanges_ForTheMirror()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("none");
         await CreateConfidentialClientAsync(system, clientId);
-        var child = await CreateChildAsync(system);
 
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
 
@@ -61,13 +63,17 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     }
 
     [Fact]
-    public async Task NewChild_GetsExactlyTheListedRoles_AndASecondPassWritesNothing()
+    public async Task NewChild_GetsExactlyTheListedRolesInItsSetup_AndASecondPassWritesNothing()
     {
         var (system, service) = await InitializeAsync();
         var clientId = NewClientId("new");
         await CreateConfidentialClientAsync(system, clientId);
         (await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct)).Should().NotBeNull();
+        // AB#9629: own tenant - the original path: the client exists before the child, the child's setup creates
+        // the mirror with its roles (the other tests share a child and provision through the same service).
         var child = await CreateChildAsync(system);
+        (await MirrorRolesAsync(system, child, clientId)).Should().BeEquivalentTo([Deploy],
+            "the child's setup provisions the mirror with the listed roles");
 
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
 
@@ -94,10 +100,10 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task NestedGrandchild_GetsTheRolesStraightFromTheSystemTenant_InItsSetup()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("nest");
         await CreateConfidentialClientAsync(system, clientId);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct);
-        var child = await CreateChildAsync(system);
 
         var grandchild = await CreateGrandchildAsync(system, child);
 
@@ -110,12 +116,12 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task MissingRole_IsWarned_ProvisioningSucceeds_AndTheRoleIsAddedOnceItExists()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("miss");
         const string custom = "MirrorRolesCustomRole";
         await InsertRolesAsync(system, system.TenantId, custom);
         await CreateConfidentialClientAsync(system, clientId);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [custom, Deploy], dryRun: false, Ct);
-        var child = await CreateChildAsync(system);
 
         var provisioned = await service.ProvisionForChildTenantAsync(system.TenantId, child);
         var plan = (await service.SetMirrorRolesAsync(system.TenantId, clientId, [custom, Deploy], dryRun: true, Ct))!
@@ -136,10 +142,10 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task ChangingTheList_AddsAndRemovesOnlyManagedRoles_HandSetRolesStayAndAreListed()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("chg");
         await CreateConfidentialClientAsync(system, clientId);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct);
-        var child = await CreateChildAsync(system);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
         await AddEdgeAsync(system, child, clientId, Bot); // set by hand by an operator
 
@@ -161,9 +167,9 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task SettingTheList_AdoptsAHandGrant_AndClearingItRemovesTheAdoptedRole_NeverAnotherHandGrant()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("adopt");
         await CreateConfidentialClientAsync(system, clientId);
-        var child = await CreateChildAsync(system);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
         await AddEdgeAsync(system, child, clientId, Deploy); // a hand grant made before the list existed
         await AddEdgeAsync(system, child, clientId, Bot);
@@ -190,9 +196,9 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task DryRun_WritesNothingAnywhere_AndReturnsThePlanTheWriteExecutes()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("dry");
         await CreateConfidentialClientAsync(system, clientId);
-        var child = await CreateChildAsync(system);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
         var rowBefore = (await TrackingRowAsync(system, clientId, child))!;
 
@@ -215,10 +221,10 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task RoleTheTenantRemoved_IsRecordedAsDeclined_AndNotAddedAgain_ARebuiltMirrorIsGrantedAgain()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("decl");
         await CreateConfidentialClientAsync(system, clientId);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct);
-        var child = await CreateChildAsync(system);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
         (await MirrorRolesAsync(system, child, clientId)).Should().BeEquivalentTo(Deploy);
 
@@ -268,9 +274,9 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task TrackedRow_ButTheChildClientLacksThisParentsMarker_GetsNoRoles()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("stray");
         await CreateConfidentialClientAsync(system, clientId);
-        var child = await CreateChildAsync(system);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
         (await TrackingRowAsync(system, clientId, child)).Should().NotBeNull("the pair is tracked");
         // The child's client of that id now carries another parent's marker (a copy restored from another cluster's dump
@@ -287,10 +293,10 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task UntrackedCopyWithTheSameClientId_GetsNoRoles()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("untr");
         await CreateConfidentialClientAsync(system, clientId, autoProvision: false);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct);
-        var child = await CreateChildAsync(system);
         // A copy restored from another cluster's dump: the mirror marker, but no tracking row of this parent.
         await InsertChildClientAsync(system, child, clientId, provisionedBy: system.TenantId);
 
@@ -306,12 +312,12 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task RoleTheOriginalsTenantDoesNotKnowAsTheSameBuiltInRole_IsNeverGrantedInTheChild()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("refu");
         const string app = "MirrorRolesChildApp";
         const string onlyChild = "MirrorRolesOnlyChild";
         await InsertRolesAsync(system, system.TenantId, app); // a custom role of the same name in the original's tenant
         await CreateConfidentialClientAsync(system, clientId);
-        var child = await CreateChildAsync(system);
         await InsertRoleAsync(system, child, app, wellKnownName: app); // an app role installed only in the child
         await InsertRoleAsync(system, child, onlyChild, wellKnownName: null);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
@@ -332,9 +338,9 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task RowWriteLosingToAConcurrentBump_StillRecordsTheAddedRoleAsManaged_SoClearingTheListRemovesIt()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("race");
         await CreateConfidentialClientAsync(system, clientId);
-        var child = await CreateChildAsync(system);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
         var bumped = 0;
         service.Roles.BeforeRowWriteForTests = async (id, _) =>
@@ -363,10 +369,10 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task PublicClient_ListThatReachedTheStore_IsNeverAssigned()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("pub");
         await CreateConfidentialClientAsync(system, clientId, publicClient: true);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct);
-        var child = await CreateChildAsync(system);
 
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
 
@@ -377,9 +383,10 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task FailingRoleWrite_IsLogged_DoesNotFailTheProvisioning_AndTheNextPassConverges()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("fail");
         await CreateConfidentialClientAsync(system, clientId);
-        var child = await CreateChildAsync(system);
+        await service.ProvisionForChildTenantAsync(system.TenantId, child);
         service.Roles.BeforeRowWriteForTests = (id, _) =>
             id == clientId ? throw new TimeoutException("injected: tracking row write failed") : Task.CompletedTask;
 
@@ -404,10 +411,10 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     public async Task MirrorSecretRotation_LeavesTheRolesAsTheyAre_AndNoLogLineCarriesASecret()
     {
         var (system, service) = await InitializeAsync();
+        var child = await SharedChildAsync(system);
         var clientId = NewClientId("rot");
         await CreateConfidentialClientAsync(system, clientId);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct);
-        var child = await CreateChildAsync(system);
         await service.ProvisionForChildTenantAsync(system.TenantId, child);
 
         var rotated = await service.RotateMirrorSecretAsync(system.TenantId, clientId, child);
@@ -426,7 +433,7 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     {
         await _fixture.InitializeAsync();
         var system = _fixture.GetSystemContext();
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(system.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
         // The names of a list count only as roles the tenant of the original knows (fail-closed).
         await InsertRolesAsync(system, system.TenantId, SeedRoles);
         var service = new ClientMirrorProvisioningService(new TypedLogger(_log), system,
@@ -435,6 +442,14 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
     }
 
     private static string NewClientId(string prefix) => $"mr-{prefix}-{Guid.NewGuid():N}"[..24];
+
+    /// <summary>
+    ///     AB#9629: the child tenant the tests of this class share. A test creates its client after this child exists and
+    ///     provisions the mirror through <see cref="ClientMirrorProvisioningService.ProvisionForChildTenantAsync" />, the
+    ///     service the tenant setup and <c>Client.ProvisionMirrorInTenant</c> call; every test uses its own client id.
+    /// </summary>
+    private Task<string> SharedChildAsync(ISystemContext system)
+        => _fixture.GetOrCreateSharedAsync("mirror-roles-child", () => CreateChildAsync(system));
 
     private async Task<string> CreateChildAsync(ISystemContext system)
     {

@@ -5,6 +5,14 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- Test (AB#9629, M1): the identity integration tests share their child tenants per test class instead of setting a new
+  tenant up per test (at most three per class; a test that changes what applies to the whole tenant keeps its own,
+  named in an `AB#9629: own tenant - <reason>` comment), set the system tenant up once per class, and the implicit
+  "Sequential" collection is split: every class is its own collection unless it shares process-wide state, named at its
+  `CollectionDefinition`. The client-mirror tests give a client created after the shared child its mirror through the
+  production provisioning service or the REST facade and keep one test per class on the original setup path. A shared
+  tenant's "nothing written" checks count before and after or look at the test's own data only; no assertion is
+  relaxed. Test code and `docs/testing.md` only; no product behaviour change.
 - Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
   (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
   of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring

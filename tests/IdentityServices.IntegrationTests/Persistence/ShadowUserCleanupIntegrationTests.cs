@@ -444,7 +444,7 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
         var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(systemContext.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
 
         var tenantId = $"xtclean-{Guid.NewGuid():N}"[..24];
         using (var session = await systemContext.GetAdminSessionAsync())

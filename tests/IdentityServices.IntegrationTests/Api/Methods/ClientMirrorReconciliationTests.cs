@@ -40,6 +40,8 @@ namespace IdentityServices.IntegrationTests.Api.Methods;
 ///     the real <c>Client.AddSecret</c> / <c>Client.RemoveSecret</c> handlers and the real token endpoint. The failure is
 ///     injected by a decorator of <see cref="IClientMirrorProvisioningService" /> whose <c>SyncMirrorsForClientAsync</c>
 ///     throws (child database unreachable); everything else, including the reconciliation, is the production service.
+///     AB#9629: the tests share one child tenant (<see cref="SharedChildWithMirrorsAsync" />); a test whose name says
+///     "FromTheChildSetup" keeps the original path, and a test that changes the whole child tenant keeps its own.
 /// </summary>
 public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
 {
@@ -89,11 +91,12 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
     }
 
     [Fact]
-    public async Task RemovedSecret_WhenTheMirrorSyncFails_StaysValidInTheChild_UntilTheJobRuns_ThenTheChildTokenFails()
+    public async Task RemovedSecret_OfAMirrorFromTheChildSetup_WhenTheMirrorSyncFails_StaysValidInTheChild_UntilTheJobRuns()
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
+        // AB#9629: own tenant - the original path: the client exists before the child, the child's setup creates the mirror.
         var child = await CreateChildTenantAsync();
         (await RequestTokenAsync(child, client.ClientId, secret, ct)).Should().Be(HttpStatusCode.OK,
             "the mirror carries the parent's secret");
@@ -128,7 +131,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
 
         var secret = (await AddAsync(client, ct, _syncFails)).Value!.Value!;
 
@@ -147,7 +150,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         (await RequestTokenAsync(child, client.ClientId, secret, ct)).Should().Be(HttpStatusCode.OK);
 
         // An expiry written without a mirror sync (the stores sync only after their own writes).
@@ -181,7 +184,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
             .WithPostLogoutRedirectUris("https://app.example/").WithCorsOrigins("https://app.example")
             .WithAccessTokenLifetime(1234).WithAllowOfflineAccess().WithFrontChannelLogoutUri("https://app.example/fc"));
         await AddAsync(client, ct);
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         await RunJobAsync(ct);
         var before = await GetMirrorAsync(child, client.ClientId);
         var rowBefore = (await GetTrackingRowAsync(client.ClientId, child))!.SecretHashVersion;
@@ -199,7 +202,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         (await RequestTokenAsync(child, client.ClientId, secret, ct)).Should().Be(HttpStatusCode.OK);
 
         // The parent client is gone, its mirror cleanup never ran.
@@ -227,7 +230,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         await RemoveAsync(client, secret, ct, _syncFails);
 
         // Two scopes = two replicas working on the same databases at the same time.
@@ -246,7 +249,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         await AddAsync(client, ct);
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         var ownBefore = await RotateMirrorSecretAsync(client.ClientId, child);
         (await RequestTokenAsync(child, client.ClientId, ownBefore, ct)).Should().Be(HttpStatusCode.OK);
         // The job has something to repair: a parent secret whose copy failed.
@@ -276,7 +279,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var removed = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         var added = (await AddAsync(client, ct, _syncFails)).Value!.Value!;
         var fired = false;
 
@@ -301,7 +304,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         await EraseChildClientsAsync(child, client.ClientId);
         var fired = false;
 
@@ -334,6 +337,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
+        // AB#9629: own tenant - the test drops the MongoDB user of the child's database.
         var child = await CreateChildTenantAsync();
         (await RequestTokenAsync(child, client.ClientId, secret, ct)).Should().Be(HttpStatusCode.OK);
 
@@ -372,7 +376,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         await EraseChildClientsAsync(child, client.ClientId);
 
         await Task.WhenAll(RunJobAsync(ct), RunJobAsync(ct));
@@ -393,7 +397,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         var added = (await AddAsync(client, ct, _syncFails)).Value!.Value!;
         var parentReads = 0;
         HttpStatusCode? putStatus = null;
@@ -437,6 +441,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
             .WithGrantTypes("client_credentials", OctoCliTokenExchangeGrant.TokenExchangeGrantType));
         try
         {
+            // AB#9629: own tenant - the test deletes the child's octo-cli grant marker, a configuration of the whole tenant.
             var child = await CreateChildTenantAsync();
             var childContext = (await Factory.Services.GetRequiredService<ISystemContext>()
                 .TryFindTenantContextAsync(child))!;
@@ -485,7 +490,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var secret = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         await EraseChildClientsAsync(child, client.ClientId);
         var fired = false;
 
@@ -517,7 +522,7 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateFlaggedClientAsync();
         var removed = (await AddAsync(client, ct)).Value!.Value!;
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         (await RemoveAsync(client, removed, ct, _syncFails)).IsSuccess.Should().BeTrue();
         var childRepo = await RepositoryAsync(child);
 
@@ -633,6 +638,21 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
             IsEmphasized = false,
             IsRequired = false
         });
+    }
+
+    /// <summary>
+    ///     AB#9629: the child tenant the tests of this class share, with the mirrors of every flagged system client that
+    ///     exists now. A test creates its client before this call; the mirror comes from
+    ///     <see cref="IClientMirrorProvisioningService.ProvisionForChildTenantAsync" />, the production service the child's
+    ///     setup and <c>Client.ProvisionMirrorInTenant</c> call.
+    /// </summary>
+    private async Task<string> SharedChildWithMirrorsAsync()
+    {
+        var child = await Factory.GetOrCreateSharedAsync("client-mirror-reconcile-child", CreateChildTenantAsync);
+        using var scope = _enabled.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>()
+            .ProvisionForChildTenantAsync(Factory.Services.GetRequiredService<ISystemContext>().TenantId, child);
+        return child;
     }
 
     /// <summary>A child tenant of the system tenant; its setup provisions the mirrors of every flagged system client.</summary>

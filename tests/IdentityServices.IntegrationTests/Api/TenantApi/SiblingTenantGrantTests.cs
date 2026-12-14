@@ -36,8 +36,10 @@ namespace IdentityServices.IntegrationTests.Api.TenantApi;
 /// </summary>
 /// <remarks>
 ///     Registry: system → S and system → T (siblings). S permits T through the arranged test policy, or through the
-///     production allow-list (<c>PUT CrossTenantGrantPermissions</c> in S) where a test withdraws the permission. Every test
-///     creates its own tenants, users, roles and groups.
+///     production allow-list (<c>PUT CrossTenantGrantPermissions</c> in S) where a test withdraws the permission.
+///     AB#9629: the tests share one permitted pair S/T (<see cref="SharedSiblingsAsync" />); every test creates its own
+///     users, roles and groups and checks only the mappings and shadow users of its own source user. A test that changes
+///     S's allow-list affects every grant of the pair and keeps its own pair.
 /// </remarks>
 public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : IntegrationTestBase(factory)
 {
@@ -46,7 +48,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     [Fact]
     public async Task SiblingUserGrantedWithAGroup_GetsExactlyTheGroupsRolesOnTheFirstExchange_AndOneShadowUser()
     {
-        var (source, target) = await SiblingsAsync(permitted: true);
+        var (source, target) = await SharedSiblingsAsync();
         var bob = await InsertUserAsync(source, "bob");
         await GiveSourceRoleAsync(source, bob.Id, "srcadmin");
         var r1 = await InsertRoleAsync(target, "r1");
@@ -71,7 +73,8 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         outcome.Error.Should().BeNull(outcome.ErrorDescription);
         outcome.TargetTenantId.Should().Be(target, "the issued token is stamped tenant_id=T");
         roles.Should().BeEquivalentTo([r1.Name, r2.Name], "exactly the group's roles: nothing from S, no other T role");
-        (await ShadowUsersAsync(target)).Should().ContainSingle()
+        (await ShadowUsersAsync(target)).Where(u => u.UserName?.Contains(bob.UserName, StringComparison.Ordinal) == true)
+            .Should().ContainSingle()
             .Which.UserName.Should().Be(CrossTenantShadowUserName.Build(source, bob.UserName));
         (await CountLoginProvidersAsync(target)).Should().Be(providersBefore,
             "a sibling grant creates no RtOctoTenantIdentityProvider (T offers no 'Login via S')");
@@ -80,20 +83,22 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     [Fact]
     public async Task CreateFromANonPermittedSibling_Is403_AndStoresNothing()
     {
-        var (source, target) = await SiblingsAsync(permitted: false);
+        // AB#9629: the shared T with a sibling of its own, which no policy permits for T.
+        var (_, target) = await SharedSiblingsAsync();
+        var source = await CreateTenantAsync("sgs");
         var bob = await InsertUserAsync(source, "bob");
         var group = await InsertGroupAsync(target, "grp", (await InsertRoleAsync(target, "r1")).Id);
 
         var create = await CreateAsync(target, source, bob, groupIds: [group.Id.ToString()]);
 
         await AssertProblemAsync(create, HttpStatusCode.Forbidden, CrossTenantGrantProblemCodes.SourceTenantNotPermitted);
-        (await MappingsAsync(target)).Should().BeEmpty();
+        (await MappingsAsync(target, source)).Should().BeEmpty();
     }
 
     [Fact]
     public async Task CreateForAUserAbsentOrBlockedInTheSource_Is403_WithTheSameBody_AsAnUnknownTenant()
     {
-        var (source, target) = await SiblingsAsync(permitted: true);
+        var (source, target) = await SharedSiblingsAsync();
         var locked = await InsertUserAsync(source, "lock", lockedOut: true);
         var shadow = await InsertUserAsync(source, "xt_other_x");
         var absent = new TestUser(OctoObjectId.GenerateNewId(), "ghost", "ghost@user.example");
@@ -111,12 +116,14 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         }
 
         bodies.Distinct().Should().ContainSingle("one answer for every refusal reveals nothing about S");
-        (await MappingsAsync(target)).Should().BeEmpty();
+        var refused = new[] { absent.Id, locked.Id, shadow.Id }.Select(id => id.ToString()).ToHashSet();
+        (await MappingsAsync(target)).Where(m => refused.Contains(m.SourceUserId)).Should().BeEmpty();
     }
 
     [Fact]
     public async Task ExchangeAfterTheSourceWithdrawsThePermission_IsAccessDenied_AndCreatesNoShadowUser()
     {
+        // AB#9629: own pair - the test changes S's allow-list, which decides every grant of the pair.
         var (source, target) = await SiblingsAsync(permitted: false);
         var bob = await InsertUserAsync(source, "bob");
         var group = await InsertGroupAsync(target, "grp", (await InsertRoleAsync(target, "r1")).Id);
@@ -142,6 +149,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     {
         // The caller holds a token of tenant A as xt_{S}_{bob} (bob switched into A earlier). The grant in T names the
         // home identity (S, bob); the exchange judges that candidate too (AB#4966), also for the withdrawn case.
+        // AB#9629: own pair - the test changes S's allow-list, which decides every grant of the pair.
         var (source, target) = await SiblingsAsync(permitted: false);
         var other = await CreateTenantAsync("sga");
         var bob = await InsertUserAsync(source, "bob");
@@ -166,20 +174,22 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     [Fact]
     public async Task ExchangeWithoutAGrantInTheTarget_IsRefused_AndLeavesTheTargetUnchanged()
     {
-        var (source, target) = await SiblingsAsync(permitted: true);
+        var (source, target) = await SharedSiblingsAsync();
         var bob = await InsertUserAsync(source, "bob");
+        var shadowUsersBefore = (await ShadowUsersAsync(target)).Count;
+        var mappingsBefore = (await MappingsAsync(target)).Count;
 
         var (outcome, _) = await ExchangeAsync(target, source, bob.Id.ToString());
 
         outcome.Error.Should().Be(Errors.UnauthorizedClient, "a sibling without a grant is refused as before");
-        (await ShadowUsersAsync(target)).Should().BeEmpty();
-        (await MappingsAsync(target)).Should().BeEmpty();
+        (await ShadowUsersAsync(target)).Should().HaveCount(shadowUsersBefore, "the refused exchange creates no shadow user");
+        (await MappingsAsync(target)).Should().HaveCount(mappingsBefore, "the refused exchange stores no mapping");
     }
 
     [Fact]
     public async Task UnknownGroupId_Is400_ListsTheUnknownIds_AndStoresNothing()
     {
-        var (source, target) = await SiblingsAsync(permitted: true);
+        var (source, target) = await SharedSiblingsAsync();
         var bob = await InsertUserAsync(source, "bob");
         var group = await InsertGroupAsync(target, "grp", (await InsertRoleAsync(target, "r1")).Id);
         var groupOfS = await InsertGroupAsync(source, "sgr");
@@ -191,13 +201,13 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         var body = await AssertProblemAsync(create, HttpStatusCode.BadRequest, CrossTenantGrantProblemCodes.UnknownGroup);
         body["unknownGroupIds"]!.AsArray().Select(n => n!.GetValue<string>()).Should()
             .BeEquivalentTo([missing, groupOfS.Id.ToString(), "not-an-id"], "a group of S is no group of T");
-        (await MappingsAsync(target)).Should().BeEmpty("nothing is stored when one group id is unknown");
+        (await MappingsAsync(target, source, bob)).Should().BeEmpty("nothing is stored when one group id is unknown");
     }
 
     [Fact]
     public async Task DuplicateGrant_Is409_AsBefore()
     {
-        var (source, target) = await SiblingsAsync(permitted: true);
+        var (source, target) = await SharedSiblingsAsync();
         var bob = await InsertUserAsync(source, "bob");
         var group = await InsertGroupAsync(target, "grp", (await InsertRoleAsync(target, "r1")).Id);
 
@@ -207,7 +217,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
 
         await AssertProblemAsync(second, HttpStatusCode.Conflict,
             ExternalTenantUserMappingProblems.AlreadyExistsCode);
-        (await MappingsAsync(target)).Should().ContainSingle();
+        (await MappingsAsync(target, source, bob)).Should().ContainSingle();
     }
 
     [Fact]
@@ -215,7 +225,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     {
         // AB#7927 applies to the groups' roles as to direct roles: a caller with UserManagement only may not hand out
         // TenantManagement through a group either.
-        var (source, target) = await SiblingsAsync(permitted: true);
+        var (source, target) = await SharedSiblingsAsync();
         var bob = await InsertUserAsync(source, "bob");
         var tenantManagement = await FindRoleByNameAsync(target, "TenantManagement");
         var group = await InsertGroupAsync(target, "adm", tenantManagement);
@@ -225,7 +235,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         create.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await create.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should()
             .Contain("TenantManagement");
-        (await MappingsAsync(target)).Should().BeEmpty();
+        (await MappingsAsync(target, source, bob)).Should().BeEmpty();
     }
 
     // ------------------------------------------------------------------ revocation (AB#8344)
@@ -266,7 +276,8 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         await GroupsOf(g.Target).RemoveMemberExternalUserAsync(g.Group.Id, g.Mapping.RtId.ToString());
 
         await AssertRevokedAsync(g, "the mapping stays, but is member of no group any more");
-        (await MappingsAsync(g.Target)).Should().ContainSingle("removing the membership does not delete the grant");
+        (await MappingsAsync(g.Target, g.Source, g.Bob)).Should()
+            .ContainSingle("removing the membership does not delete the grant");
     }
 
     [Fact]
@@ -298,6 +309,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     [Fact]
     public async Task WithdrawingThePermission_AfterTheUserSwitchedIn_RefusesTheNextExchangeWithGrantNotPermitted()
     {
+        // AB#9629: own pair - the test changes S's allow-list, which decides every grant of the pair.
         var (source, target) = await SiblingsAsync(permitted: false);
         await SetAllowListAsync(source, [target]);
         var g = await GrantedAndSwitchedInAsync(source, target);
@@ -308,7 +320,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         outcome.Error.Should().Be(Errors.AccessDenied);
         outcome.ErrorDescription.Should().StartWith(TenantExchangeProcessor.GrantNotPermittedMarker);
         outcome.ShadowUser.Should().BeNull();
-        (await MappingsAsync(g.Target)).Should().ContainSingle("the grant stays; S's permission decides");
+        (await MappingsAsync(g.Target, g.Source, g.Bob)).Should().ContainSingle("the grant stays; S's permission decides");
     }
 
     [Fact]
@@ -346,7 +358,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         await DeleteRoleAsync(g.Target, mapped.Id);
 
         await AssertRevokedAsync(g, "the mapping names only a role that no longer exists in T");
-        (await MappingsAsync(g.Target)).Should().ContainSingle().Which.MappedRoleIds.Should()
+        (await MappingsAsync(g.Target, g.Source, g.Bob)).Should().ContainSingle().Which.MappedRoleIds.Should()
             .Contain(mapped.Id.ToString(), "the dead id stays in the list; only the gate ignores it");
     }
 
@@ -391,7 +403,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     {
         if (source == null || target == null)
         {
-            (source, target) = await SiblingsAsync(permitted: true);
+            (source, target) = await SharedSiblingsAsync();
         }
 
         var bob = await InsertUserAsync(source, "bob");
@@ -405,7 +417,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         outcome.Error.Should().BeNull(outcome.ErrorDescription);
         roles.Should().BeEquivalentTo([r1.Name, r2.Name]);
 
-        var mapping = (await MappingsAsync(target)).Should().ContainSingle().Subject;
+        var mapping = (await MappingsAsync(target, source, bob)).Should().ContainSingle().Subject;
         return new Granted(source, target, bob, r1, r2, group, mapping, outcome.ShadowUser!);
     }
 
@@ -422,14 +434,16 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         outcome.ErrorDescription.Should().Contain("must grant the user access again", "a sibling user needs a new grant")
             .And.NotContain("ProvisionCurrentUser", "that route serves ancestor sources only");
         outcome.ShadowUser.Should().BeNull(because);
-        (await ShadowUsersAsync(g.Target)).Should().ContainSingle(because)
+        (await ShadowUsersAsync(g.Target, g.Source, g.Bob)).Should().ContainSingle(because)
             .Which.RtId.Should().Be(g.ShadowUser.RtId, "this story does not delete the shadow user (AB#8305 does)");
     }
 
     /// <summary>No association of any role (GroupMember, AssignedRole, …) still points at or from the deleted mapping.</summary>
     private async Task AssertNoEdgeOfAsync(string tenantId, RtExternalTenantUserMapping mapping, Named group)
     {
-        (await MappingsAsync(tenantId)).Should().BeEmpty();
+        (await MappingsAsync(tenantId)).Where(m => m.SourceTenantId == mapping.SourceTenantId
+                                                   && m.SourceUserId == mapping.SourceUserId)
+            .Should().BeEmpty("the source user's grant is deleted");
         var repo = await RepositoryOfAsync(tenantId);
         using (var session = await repo.GetSessionAsync())
         {
@@ -561,6 +575,13 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
             null);
         return userStore.GetRolesAsync(user, TestContext.Current.CancellationToken);
     }
+
+    /// <summary>
+    ///     AB#9629: the permitted pair S/T the tests of this class share - one per test host. A test that changes S's
+    ///     allow-list uses <see cref="SiblingsAsync" /> instead.
+    /// </summary>
+    private Task<(string Source, string Target)> SharedSiblingsAsync()
+        => Factory.GetOrCreateSharedAsync("sibling-grant|permitted-pair", () => SiblingsAsync(permitted: true));
 
     private async Task<(string Source, string Target)> SiblingsAsync(bool permitted)
     {
@@ -703,6 +724,22 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         await session.CommitTransactionAsync();
         return users.Items.Where(u => CrossTenantShadowUserName.IsShadowUserName(u.UserName)).ToList();
     }
+
+    /// <summary>The shadow users of <paramref name="bob" /> of <paramref name="source" /> in T only (AB#9629: T is shared).</summary>
+    private async Task<List<RtUser>> ShadowUsersAsync(string tenantId, string source, TestUser bob)
+    {
+        var name = CrossTenantShadowUserName.Build(source, bob.UserName);
+        return (await ShadowUsersAsync(tenantId)).Where(u => u.UserName == name).ToList();
+    }
+
+    /// <summary>The mappings of <paramref name="bob" /> of <paramref name="source" /> in T only (AB#9629: T is shared).</summary>
+    private async Task<List<RtExternalTenantUserMapping>> MappingsAsync(string tenantId, string source, TestUser bob)
+        => (await MappingsAsync(tenantId))
+            .Where(m => m.SourceTenantId == source && m.SourceUserId == bob.Id.ToString()).ToList();
+
+    /// <summary>The mappings of every user of <paramref name="source" /> in T.</summary>
+    private async Task<List<RtExternalTenantUserMapping>> MappingsAsync(string tenantId, string source)
+        => (await MappingsAsync(tenantId)).Where(m => m.SourceTenantId == source).ToList();
 
     private async Task<List<RtExternalTenantUserMapping>> MappingsAsync(string tenantId)
     {

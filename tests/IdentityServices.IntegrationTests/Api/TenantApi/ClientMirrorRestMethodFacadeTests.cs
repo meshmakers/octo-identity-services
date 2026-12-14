@@ -149,7 +149,7 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
         var host = Host(switchOn);
         var ct = TestContext.Current.CancellationToken;
         var client = await NewClientAsync(flagged: false);
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildAsync();
         using var http = FacadeCaller.User(TenantManagement, SecretManagement).Client(host);
         var rtId = client.RtId.ToString();
 
@@ -207,12 +207,14 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
     #region Same mirror state as REST
 
     [Fact]
-    public async Task RestAndMethod_LeaveTheSameMirrorStateInParentAndChild()
+    public async Task RestAndMethod_LeaveTheSameMirrorStateInParentAndChild_ForMirrorsFromTheChildSetup()
     {
         var host = Host(true);
         var ct = TestContext.Current.CancellationToken;
         var restClient = await NewClientAsync(flagged: true);
         var methodClient = await NewClientAsync(flagged: true);
+        // AB#9629: own tenant - the original path: both clients exist before the child, the child's setup creates
+        // the mirrors, and the explicit provisioning finds them present.
         var child = await CreateChildTenantAsync();
         using var http = FacadeCaller.User(TenantManagement, SecretManagement).Client(host);
 
@@ -432,7 +434,7 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
     {
         var host = Host(true, enforceSecretManagement: true);
         var client = await NewClientAsync(flagged: true);
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildAsync();
         await ProvisionAsync(host, client, child);
         var ownBefore = OwnSecretValues(await FindMirrorAsync(child, client.ClientId!));
 
@@ -472,7 +474,7 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
         var host = Host(true, enforceSecretManagement: true, roleEnforcementWarn: true);
         var ct = TestContext.Current.CancellationToken;
         var client = await NewClientAsync(flagged: true);
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildAsync();
         await ProvisionAsync(host, client, child);
         var ownBefore = OwnSecretValues(await FindMirrorAsync(child, client.ClientId!));
 
@@ -1161,8 +1163,18 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
         });
     }
 
+    /// <summary>
+    ///     AB#9629: the plain child of the system tenant the tests of this class share; a test provisions its client into it
+    ///     over the REST facade or the method, as production does. It is not dropped at the end of a test. Every other test
+    ///     keeps its own tenants: they arrange a tenant topology (isolated parents, providers, siblings, stale children) and
+    ///     prove that nothing was written there, which another test's backfill into the children of the system tenant would
+    ///     break in a shared tenant.
+    /// </summary>
+    private Task<string> SharedChildAsync()
+        => Factory.GetOrCreateSharedAsync("mirror-facade-child", () => CreateChildTenantAsync(dropAtTheEnd: false));
+
     /// <summary>A new child tenant of the system tenant, or of <paramref name="parentTenantId" />.</summary>
-    private async Task<string> CreateChildTenantAsync(string? parentTenantId = null)
+    private async Task<string> CreateChildTenantAsync(string? parentTenantId = null, bool dropAtTheEnd = true)
     {
         var childTenantId = $"mfac{Guid.NewGuid():N}"[..20];
         var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
@@ -1182,7 +1194,11 @@ public class ClientMirrorRestMethodFacadeTests : IntegrationTestBase,
             await session.CommitTransactionAsync();
         }
 
-        _createdTenants.Add((childTenantId, parentTenantId));
+        if (dropAtTheEnd)
+        {
+            _createdTenants.Add((childTenantId, parentTenantId));
+        }
+
         using (var scope = CreateScope())
         {
             await scope.ServiceProvider.GetRequiredService<IDefaultConfigurationCreatorService>()

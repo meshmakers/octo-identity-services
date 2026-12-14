@@ -284,7 +284,7 @@ public class ScratchTenantCreatorGrantIntegrationTests : IClassFixture<IdentityS
     {
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(systemContext.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
         return systemContext;
     }
 
