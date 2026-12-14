@@ -814,7 +814,7 @@ public class TenantExchangeProcessor(
 
     /// <summary>
     ///     The source identities an exchange is judged for: the immediate source, plus — for an <c>xt_</c> shadow user —
-    ///     its home identity when that can be resolved (AB#4966). A shadow user whose session does not come from the verified
+    ///     its home identity when that can be resolved. A shadow user whose session does not come from the verified
     ///     home identity has no candidate at all: its name is data of the source tenant's database and proves nothing, and
     ///     a shadow user created in the target from it would inherit the roles mapped to every tier of that name.
     /// </summary>
