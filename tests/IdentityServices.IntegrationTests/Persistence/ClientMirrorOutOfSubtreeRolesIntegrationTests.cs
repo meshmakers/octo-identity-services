@@ -119,19 +119,25 @@ public class ClientMirrorOutOfSubtreeRolesIntegrationTests : IClassFixture<Ident
 
     /// <summary>
     ///     Provider P (child of the system tenant) with a confidential client listing <see cref="Deploy" />, mirrored into
-    ///     P's child C while C is inside P's subtree, so the mirror holds Deploy as a managed role.
+    ///     P's child C while C is inside P's subtree, so the mirror holds Deploy as a managed role. P and C are built once
+    ///     per class (AB#9629); the assertions read only the test's own client, its mirror and its tracking row.
     /// </summary>
     private async Task<(ISystemContext System, ClientMirrorProvisioningService Service, string Provider, string Child,
         string ClientId)> ArrangeMirrorWithManagedRoleAsync()
     {
         await _fixture.InitializeAsync();
         var system = _fixture.GetSystemContext();
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(system.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
         var service = new ClientMirrorProvisioningService(NullLogger<ClientMirrorProvisioningService>.Instance, system,
             _discovery);
 
-        var provider = await CreateTenantAsync(system, system.TenantId, "mop");
-        var child = await CreateTenantAsync(system, provider, "moc");
+        // AB#9629: P and C are shared by the tests of this class; each test mirrors a client of its own, and the
+        // subtree answer lives in the test's own discovery substitute.
+        var (provider, child) = await _fixture.GetOrCreateSharedAsync("out-of-subtree-provider-and-child", async () =>
+        {
+            var p = await CreateTenantAsync(system, system.TenantId, "mop");
+            return (p, await CreateTenantAsync(system, p, "moc"));
+        });
         _discovery.GetScopeDescendantsAsync(provider)
             .Returns(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { child });
         var clientId = $"mo-{Guid.NewGuid():N}"[..20];

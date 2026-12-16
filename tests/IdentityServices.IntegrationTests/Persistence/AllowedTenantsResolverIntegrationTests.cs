@@ -54,7 +54,7 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
 
         var systemContext = _fixture.GetSystemContext();
         var parentTenantId = systemContext.TenantId;
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedChildAsync();
         var localUser = await CreateUserAsync(systemContext, childTenantId, "local");
 
         var allowed = await CreateResolver(systemContext).ResolveAsync(childTenantId, localUser);
@@ -77,11 +77,11 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
         var parentTenantId = systemContext.TenantId;
         var parentUser = await CreateUserAsync(systemContext, parentTenantId, "carol");
 
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedChildAsync();
         await CreateMappingAsync(systemContext, childTenantId, parentTenantId, parentUser.RtId, parentUser.UserName!);
         var childShadow = await ProvisionShadowAsync(systemContext, childTenantId, parentTenantId, parentUser);
 
-        var grandchildTenantId = await CreateChildWithParentProviderAsync(childTenantId);
+        var grandchildTenantId = await SharedGrandchildAsync();
         await CreateMappingAsync(systemContext, grandchildTenantId, childTenantId, childShadow.RtId, childShadow.UserName!);
         var grandchildShadow = await ProvisionShadowAsync(systemContext, grandchildTenantId, childTenantId, childShadow);
 
@@ -110,13 +110,13 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
         var parentTenantId = systemContext.TenantId;
         var parentUser = await CreateUserAsync(systemContext, parentTenantId, "dave");
 
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedChildAsync();
         await CreateMappingAsync(systemContext, childTenantId, parentTenantId, parentUser.RtId, parentUser.UserName!);
-        var grandchildTenantId = await CreateChildWithParentProviderAsync(childTenantId);
+        var grandchildTenantId = await SharedGrandchildAsync();
         await CreateMappingAsync(systemContext, grandchildTenantId, childTenantId,
             OctoObjectId.GenerateNewId(), $"xt_{parentTenantId}_{parentUser.UserName}");
         // A child that maps somebody else must not appear.
-        var unrelatedTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var unrelatedTenantId = await SharedUnrelatedChildAsync();
         await CreateMappingAsync(systemContext, unrelatedTenantId, parentTenantId, OctoObjectId.GenerateNewId(), "somebody-else");
 
         var allowed = await CreateResolver(systemContext).ResolveAsync(parentTenantId, parentUser);
@@ -136,7 +136,7 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
-        var childTenantId = await CreateChildWithParentProviderAsync(systemContext.TenantId);
+        var childTenantId = await SharedChildAsync();
         var localUser = await CreateUserAsync(systemContext, childTenantId, "erin");
 
         var discovery = new TenantDiscoveryService(
@@ -159,6 +159,7 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
+        // AB#9629: own tenants - the underscore home tenant and its child are the topology under test.
         var homeTenantId = await CreateChildTenantAsync($"{NewId("home")}_tenant");
         var homeUser = await CreateUserAsync(systemContext, homeTenantId, "frank");
         var childTenantId = await CreateChildWithParentProviderAsync(homeTenantId);
@@ -185,6 +186,8 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
+        // AB#9629: own tenants - the victim, its child, the attacker tenant named after the victim and its login
+        // tenant are the topology under test.
         var victimTenantId = await CreateChildTenantAsync(NewId("victim"));
         var victim = await CreateUserAsync(systemContext, victimTenantId, "corp_v");
         var victimChildTenantId = await CreateChildWithParentProviderAsync(victimTenantId);
@@ -213,6 +216,21 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..20];
 
     private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
+
+    /// <summary>
+    ///     AB#9629: the tenants the chain tests of this class share - a child B of the system tenant A that delegates to
+    ///     A, a grandchild C that delegates to B, and an unrelated child of A. Every tenant setup imports the whole seed,
+    ///     so a tenant per test was most of this class's run time. Each test adds only users and mappings of its own and
+    ///     asserts on what its own users are offered.
+    /// </summary>
+    private Task<string> SharedChildAsync() => _fixture.GetOrCreateSharedAsync("allowed-tenants-child",
+        () => CreateChildWithParentProviderAsync(_fixture.GetSystemContext().TenantId));
+
+    private Task<string> SharedGrandchildAsync() => _fixture.GetOrCreateSharedAsync("allowed-tenants-grandchild",
+        async () => await CreateChildWithParentProviderAsync(await SharedChildAsync()));
+
+    private Task<string> SharedUnrelatedChildAsync() => _fixture.GetOrCreateSharedAsync("allowed-tenants-unrelated",
+        () => CreateChildWithParentProviderAsync(_fixture.GetSystemContext().TenantId));
 
     private static AllowedTenantsResolver CreateResolver(ISystemContext systemContext)
     {
