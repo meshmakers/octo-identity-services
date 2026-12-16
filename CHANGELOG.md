@@ -20,6 +20,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   test hosts set the MongoDB heartbeat to its minimum (500 ms, `OctoSystemConfiguration.HeartbeatIntervalMs` of
   octo-construction-kit-engine-mongodb), so a disposed host is no longer kept reachable by the driver's 10 s heartbeat
   timer. Test code and `docs/testing.md` only; no product behaviour change.
+- Test (AB#9629, M3): `ClientMirrorRestMethodFacadeTests` (30 tests, the longest serial class of the suite) is split
+  into `ClientMirrorRestMethodFacadeTests`, `ClientMirrorStaleRemovalFacadeTests` and
+  `ClientMirrorOutOfSubtreeReconciliationFacadeTests` over a common `ClientMirrorRestMethodFacadeTestBase`, each its own
+  collection with its own hosts, so they run in parallel; no test removed or changed. `TenantExchangeIntegrationTests`
+  and `ClientMirrorOutOfSubtreeRolesIntegrationTests` share their tenants per class; a test that needs a tenant of its
+  own says why in an `AB#9629: own tenant - <reason>` comment. Test code and docs only; no product behaviour change.
 - Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
   (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
   of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring

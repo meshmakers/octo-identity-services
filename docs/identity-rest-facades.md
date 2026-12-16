@@ -520,6 +520,8 @@ Tests: `Api/TenantApi/ClientMirrorRestMethodFacadeTests` (both switch values: ev
 event each, nothing on the broker; REST and the dispatcher leave the same tracking rows and child clients; a rotated secret authenticates in its child
 tenant only and is in no log, audit or trace; a child outside the caller's subtree and outside the parent's subtree is refused and nothing is written
 there; another tenant's token; a caller without the role; an unreadable parent client; the rotation under `SecretManagementRoleEnforcement=Enforce`),
+`Api/TenantApi/ClientMirrorStaleRemovalFacadeTests` and `Api/TenantApi/ClientMirrorOutOfSubtreeReconciliationFacadeTests` (stale removal and
+out-of-subtree reconciliation over REST and the method path; `docs/client-mirroring.md`),
 `Controllers/ClientMirrorControllerTests` (unit, real handlers), `Authorization/ClientMirrorScopePipelineTests`.
 
 ## REST facades of admin provisioning and the mapping create (System.Identity 3.5.0)

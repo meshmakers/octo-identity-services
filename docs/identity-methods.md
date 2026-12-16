@@ -290,7 +290,8 @@ the REST facade, a bus or GraphQL call without `SecretManagement` is refused); `
   secret is minted and stored as the mirror's own secret (description marker `octo:mirror-own-secret`, so the mirror sync and the reconciliation keep it);
   the clear text is only the result. Audit details never carry it or its hash.
 - **Audit:** one `Identity.Method` event per call: `clientId`, `childTenantId`, `enabled` (flag), `newlyProvisioned` (backfill), `reason` on a refusal.
-- REST facades and parity table: `docs/identity-rest-facades.md`. Tests: `Api/TenantApi/ClientMirrorRestMethodFacadeTests`,
+- REST facades and parity table: `docs/identity-rest-facades.md`. Tests: `Api/TenantApi/ClientMirrorRestMethodFacadeTests`, `Api/TenantApi/ClientMirrorStaleRemovalFacadeTests`,
+  `Api/TenantApi/ClientMirrorOutOfSubtreeReconciliationFacadeTests`,
   `Controllers/ClientMirrorControllerTests`, `Methods/IdentityMethodHostTests`, `Persistence/IdentityMethodDeclarationsIntegrationTests`.
 
 ## `Client.SetMirrorRoles` (System.Identity 3.9.0)

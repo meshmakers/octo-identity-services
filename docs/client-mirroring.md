@@ -516,7 +516,7 @@ The migration is forward-only; an older identity image works with lower-case row
 lower-case id.
 
 Tests: `ClientMirrorSubtreeTests` and `ClientMirrorTenantIdMigrationTests` (unit) and
-`ClientMirrorRestMethodFacadeTests` (real host and MongoDB: stale removal over REST under `RoleEnforcement=Enforce`, stale removal by the provider and by the system tenant, `OUT_OF_SCOPE` for a sibling tenant's caller (stale and live
+`ClientMirrorStaleRemovalFacadeTests` and `ClientMirrorOutOfSubtreeReconciliationFacadeTests` (real host and MongoDB: stale removal over REST under `RoleEnforcement=Enforce`, stale removal by the provider and by the system tenant, `OUT_OF_SCOPE` for a sibling tenant's caller (stale and live
 mirror), for a caller of another subtree holding the child (user and service client), for an ancestor of the provider
 that is not the system tenant (user and service client) and for a caller without a known tenant, disabling, a removed
 scope and a shorter lifetime reaching an out-of-subtree mirror and their widening counterparts not reaching it (sync and
