@@ -405,8 +405,7 @@ public sealed partial class OctoUserStore(
         // set only by the sign-in itself, never taken from stored user claims — anything able to write RtUser.Claims
         // (an import, another service) would otherwise mint second-factor evidence for every session of the user.
         var source = dbUser.Claims?
-            .Where(x => !string.Equals(x.ClaimType, SecondFactorEvidence.AuthenticationMethodClaimType,
-                StringComparison.OrdinalIgnoreCase))
+            .Where(x => !CrossTenantSignIn.IsSignInClaimType(x.ClaimType))
             .Select(x => new Claim(x.ClaimType, x.ClaimValue));
         var claimsAsync = source?.ToList();
 

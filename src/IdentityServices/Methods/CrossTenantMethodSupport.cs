@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using IdentityServerPersistence.Services;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -7,6 +8,7 @@ using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Authorization;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 
 namespace Meshmakers.Octo.Backend.IdentityServices.Methods;
@@ -76,6 +78,35 @@ internal static class CrossTenantMethodSupport
     ///     principal's content: a bus call - with or without a tenant - is never a REST call.
     /// </summary>
     public static bool IsRestFacadeCall(CkMethodPrincipal principal) => RestFacadePrincipals.IsMarked(principal);
+
+    /// <summary>
+    ///     The claims of the caller's token, which carry its sign-in method and cross-tenant binding: those of the HTTP user
+    ///     for a call a REST facade of this process made, else those of the forwarded access token the method host validated.
+    ///     Empty when neither is readable (an encrypted or missing token), so a shadow user is then judged without a binding
+    ///     (fail closed).
+    /// </summary>
+    public static IReadOnlyList<Claim> CallerTokenClaims(IdentityMethodCall call)
+    {
+        if (RestFacadePrincipals.TokenClaims(call.Principal) is { } facadeClaims)
+        {
+            return facadeClaims;
+        }
+
+        if (string.IsNullOrWhiteSpace(call.CallerAccessToken))
+        {
+            return [];
+        }
+
+        try
+        {
+            var forwardedToken = new JsonWebToken(call.CallerAccessToken);
+            return forwardedToken.IsEncrypted ? [] : forwardedToken.Claims.ToList();
+        }
+        catch (ArgumentException)
+        {
+            return [];
+        }
+    }
 
     /// <summary>The <c>METHOD_FORBIDDEN</c> answer for a target tenant outside the caller's (or the parent's) subtree.</summary>
     public static CkMethodFailure OutOfScope(IdentityMethodCall call)

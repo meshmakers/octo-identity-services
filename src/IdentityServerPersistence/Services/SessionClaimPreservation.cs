@@ -26,7 +26,7 @@ public static class SessionClaimPreservation
 {
     /// <summary>The claim types that belong to the sign-in, not to the user.</summary>
     public static readonly IReadOnlyList<string> SessionClaimTypes =
-        [SecondFactorEvidence.AuthenticationMethodClaimType, "idp", "sid"];
+        [SecondFactorEvidence.AuthenticationMethodClaimType, "idp", "sid", ..CrossTenantBinding.ClaimTypes];
 
     /// <summary><see cref="SecurityStampValidatorOptions.OnRefreshingPrincipal" /> handler.</summary>
     public static Task OnRefreshingPrincipalAsync(SecurityStampRefreshingPrincipalContext context)

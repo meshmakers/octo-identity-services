@@ -1,3 +1,4 @@
+using IdentityServerPersistence.Services;
 using System.Security.Claims;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -85,6 +86,13 @@ public static class OctoClaimsDestinations
 
                 // Otherwise intentionally not destined into tokens; userinfo serves them
                 // (pre-migration wire format — keeps tokens small).
+                break;
+
+            case CrossTenantBinding.SourceTenantClaimType:
+            case CrossTenantBinding.SourceUserClaimType:
+            case CrossTenantBinding.HomeTenantClaimType:
+            case CrossTenantBinding.HomeUserClaimType:
+                yield return Destinations.AccessToken;
                 break;
 
             case OctoClaimTypes.TenantGeneration:

@@ -21,6 +21,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using OpenIddict.Server;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Shared.TestUtilities.Builders;
 using Xunit;
 
 namespace IdentityServices.IntegrationTests.Persistence;
@@ -100,7 +101,8 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
         var auth = await CreateAuthServiceAsync(CrossTenantAncestryMode.Enforce, h.Target);
 
         var result = await (await CreateExchangeProcessorAsync(auth, h.Target))
-            .ResolveExchangeSourceAsync(h.Target, sibling, shadow.Id.ToString(), subjectIsFromVerifiedHome: true);
+            .ResolveExchangeSourceAsync(h.Target, sibling, shadow.Id.ToString(),
+                CrossTenantSessionClaims.VerifiedFrom(h.Parent, h.ParentUser.Id.ToString()));
 
         result.Should().NotBeNull();
         result!.SourceTenantId.Should().Be(h.Parent);

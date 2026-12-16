@@ -44,6 +44,7 @@ public class ExternalLoginEmailVerificationTests
     private readonly ILoginGroupAssignmentService _groups = Substitute.For<ILoginGroupAssignmentService>();
     private readonly IAuthenticationService _authentication = Substitute.For<IAuthenticationService>();
     private readonly UserManager<RtUser> _userManager;
+    private readonly SignInManager<RtUser> _signInManager;
     private readonly AuthApiController _sut;
     private RtUser? _created;
 
@@ -56,7 +57,7 @@ public class ExternalLoginEmailVerificationTests
             Substitute.For<IServiceProvider>(), Substitute.For<ILogger<UserManager<RtUser>>>());
         _userManager.CreateAsync(Arg.Do<RtUser>(u => _created = u)).Returns(IdentityResult.Success);
         _userManager.AddLoginAsync(Arg.Any<RtUser>(), Arg.Any<UserLoginInfo>()).Returns(IdentityResult.Success);
-        var signInManager = Substitute.For<SignInManager<RtUser>>(_userManager, Substitute.For<IHttpContextAccessor>(),
+        _signInManager = Substitute.For<SignInManager<RtUser>>(_userManager, Substitute.For<IHttpContextAccessor>(),
             Substitute.For<IUserClaimsPrincipalFactory<RtUser>>(), Substitute.For<IOptions<IdentityOptions>>(),
             Substitute.For<ILogger<SignInManager<RtUser>>>(), Substitute.For<IAuthenticationSchemeProvider>(),
             Substitute.For<IUserConfirmation<RtUser>>());
@@ -64,7 +65,7 @@ public class ExternalLoginEmailVerificationTests
         _ldap.IsLdapSchemeAsync(Arg.Any<string>()).Returns(true);
 
         _sut = new AuthApiController(_interaction, Substitute.For<IAuthenticationSchemeProvider>(),
-            Substitute.For<IOctoClientStore>(), signInManager, _userManager, Substitute.For<IIdentityAuditService>(),
+            Substitute.For<IOctoClientStore>(), _signInManager, _userManager, Substitute.For<IIdentityAuditService>(),
             Substitute.For<IOpenIddictTokenStore<RtOAuthToken>>(), _ldap, Substitute.For<ICrossTenantAuthenticationService>(),
             Substitute.For<IExternalTenantUserMappingStore>(), _providers, _groups,
             Substitute.For<IEntraIdVerifiedIdentifierEnrollmentService>(), new EphemeralDataProtectionProvider(),
@@ -79,6 +80,7 @@ public class ExternalLoginEmailVerificationTests
             new Meshmakers.Octo.Backend.IdentityServices.Services.SignInRateLimiter(
                 Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions())),
             Substitute.For<IOctoTenantLoginProviders>(), Substitute.For<ICrossTenantAncestryGuard>(),
+            Substitute.For<ICrossTenantBindingVerifier>(),
             Substitute.For<ILogger<AuthApiController>>());
 
         var services = new ServiceCollection().AddSingleton(_authentication).BuildServiceProvider();
@@ -159,6 +161,28 @@ public class ExternalLoginEmailVerificationTests
 
         result.Value!.Success.Should().BeTrue(result.Value.ErrorMessage);
         _created!.EmailConfirmed.Should().BeTrue();
+    }
+
+    /// <summary>
+    ///     Pin: the claims of an external identity provider never reach the session. The sign-in method and the
+    ///     cross-tenant binding are stamped by identity itself, so a provider sending them stamps nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("amr", "cross_tenant")]
+    [InlineData(ClaimTypes.AuthenticationMethod, "token_exchange")]
+    [InlineData("xt_src_tid", "attacker-chosen-tenant")]
+    [InlineData("xt_src_uid", "attacker-chosen-user")]
+    [InlineData("xt_home_tid", "attacker-chosen-tenant")]
+    [InlineData("xt_home_uid", "attacker-chosen-user")]
+    public async Task AnExternalLogin_NeverCarriesTheProvidersSignInClaimsIntoTheSession(string claimType,
+        string claimValue)
+    {
+        await ExternalCallbackAsync("google", Claims(Email, (claimType, claimValue)));
+
+        await _signInManager.Received(1).SignInAsync(_created!, false, null);
+        await _signInManager.DidNotReceiveWithAnyArgs().SignInWithClaimsAsync(default!, default(bool), default!);
+        await _userManager.DidNotReceiveWithAnyArgs().AddClaimAsync(default!, default!);
+        await _userManager.DidNotReceiveWithAnyArgs().AddClaimsAsync(default!, default!);
     }
 
     private async Task ExternalCallbackAsync(string kind, List<Claim> claims)

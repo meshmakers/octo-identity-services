@@ -22,6 +22,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using OpenIddict.Server;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Shared.TestUtilities.Builders;
 using Xunit;
 
 namespace IdentityServices.IntegrationTests.Persistence;
@@ -416,7 +417,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
         var result = await (await CreateExchangeProcessorAsync(systemContext, targetTenantId))
             .ResolveExchangeSourceAsync(targetTenantId, siblingTenantId, shadowUserId.ToString(),
-                subjectIsFromVerifiedHome: true);
+                CrossTenantSessionClaims.VerifiedFrom(homeTenantId, homeUserId.ToString()));
 
         result.Should().NotBeNull("the home identity is an ancestor of the target and mapped there");
         result!.SourceTenantId.Should().Be(homeTenantId);
@@ -713,7 +714,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
         var (result, outcome) = await CallProvisionCurrentUserAsync(
             nested.SystemContext, nested.GrandchildTenantId, nested.IntermediateTenantId, nested.ShadowUserId.ToString(),
-            tokenCarriesUserName ? nested.ShadowUserName : null);
+            tokenCarriesUserName ? nested.ShadowUserName : null, VerifiedHomeSessionOf(nested));
 
         outcome.Should().Be(AdminProvisioningController.OutcomeCreated);
         var dto = result.Result.Should().BeAssignableTo<Microsoft.AspNetCore.Mvc.ObjectResult>().Which.Value
@@ -729,7 +730,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
             nested.RootTenantId, nested.UserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false);
         var fromShadow = await processor.ExchangeAsync(
             nested.IntermediateTenantId, nested.ShadowUserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false,
-            subjectIsFromVerifiedHome: true);
+            CrossTenantSessionClaims.VerifiedFrom(nested.RootTenantId, nested.UserId.ToString()));
 
         fromHome.Error.Should().BeNull("the home token of the same person reaches B");
         fromShadow.Error.Should().BeNull("the A-scoped token reaches B through the home mapping");
@@ -770,7 +771,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
             .Error.Should().BeNull("the home mapping repairs the exchange from the home token");
 
         var (_, again) = await CallProvisionCurrentUserAsync(
-            nested.SystemContext, nested.GrandchildTenantId, nested.IntermediateTenantId, nested.ShadowUserId.ToString(), null);
+            nested.SystemContext, nested.GrandchildTenantId, nested.IntermediateTenantId, nested.ShadowUserId.ToString(), null,
+            VerifiedHomeSessionOf(nested));
         again.Should().Be(AdminProvisioningController.OutcomeAlreadyProvisioned,
             "the shadow caller resolves to the same home mapping");
     }
@@ -815,6 +817,43 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         result.Result.Should().BeOfType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>();
         await AssertNoMappingsAsync(nested.GrandchildRepo);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProvisionCurrentUser_ShadowUserWithoutAVerifiedBinding_IsRefusedAndWritesNothing(
+        bool withProvenance)
+    {
+        var nested = await ArrangeNestedAsync();
+        var sessionClaims = withProvenance ? CrossTenantSessionClaims.ProvenanceWithoutBinding() : [];
+
+        var (result, outcome) = await CallProvisionCurrentUserAsync(nested.SystemContext, nested.GrandchildTenantId,
+            nested.IntermediateTenantId, nested.ShadowUserId.ToString(), nested.ShadowUserName, sessionClaims);
+
+        outcome.Should().BeNull();
+        result.Result.Should().BeOfType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(
+            "the name of a shadow user proves nothing without the binding of a verified crossing");
+        await AssertNoMappingsAsync(nested.GrandchildRepo);
+    }
+
+    [Fact]
+    public async Task ProvisionCurrentUser_ShadowUserBoundToAnotherHomeUser_IsRefusedAndWritesNothing()
+    {
+        var nested = await ArrangeNestedAsync();
+        var (otherUserId, _) = await CreateUserAsync(nested.SystemContext, nested.RootTenantId, "op-other");
+        var foreignBinding = CrossTenantSessionClaims.VerifiedFrom(nested.RootTenantId, otherUserId.ToString());
+
+        var (result, outcome) = await CallProvisionCurrentUserAsync(nested.SystemContext, nested.GrandchildTenantId,
+            nested.IntermediateTenantId, nested.ShadowUserId.ToString(), nested.ShadowUserName, foreignBinding);
+
+        outcome.Should().BeNull();
+        result.Result.Should().BeOfType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(
+            "the bound home user is not the one the shadow user's name unwinds to");
+        await AssertNoMappingsAsync(nested.GrandchildRepo);
+    }
+
+    private static IReadOnlyList<System.Security.Claims.Claim> VerifiedHomeSessionOf(NestedArrangement nested)
+        => CrossTenantSessionClaims.VerifiedFrom(nested.RootTenantId, nested.UserId.ToString());
 
     private sealed record NestedArrangement(
         ISystemContext SystemContext, string RootTenantId, string IntermediateTenantId, string GrandchildTenantId,
@@ -919,13 +958,14 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     private static async Task<(Microsoft.AspNetCore.Mvc.ActionResult<Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ExternalTenantUserMappingDto> Result, string? Outcome)>
         CallProvisionCurrentUserAsync(
             ISystemContext systemContext, string targetTenantId, string callerTenantId, string callerUserId,
-            string? callerUserName)
+            string? callerUserName, IEnumerable<System.Security.Claims.Claim>? sessionClaims = null)
     {
         var claims = new List<System.Security.Claims.Claim>
         {
             new("sub", callerUserId),
             new("tenant_id", callerTenantId)
         };
+        claims.AddRange(sessionClaims ?? []);
         if (callerUserName != null)
         {
             claims.Add(new System.Security.Claims.Claim("preferred_username", callerUserName));

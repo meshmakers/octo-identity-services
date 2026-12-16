@@ -32,7 +32,15 @@ public interface IOctoTokenClaimsService
     ///     <paramref name="identity" />. Session claims (<c>amr</c>, <c>idp</c>, <c>auth_time</c>,
     ///     <c>sid</c>) are the caller's responsibility — they originate from the cookie ticket.
     /// </summary>
-    Task PopulateUserClaimsAsync(ClaimsIdentity identity, RtUser user, string loginTenantId);
+    /// <param name="identity">The identity of the token.</param>
+    /// <param name="user">The signed-in user.</param>
+    /// <param name="loginTenantId">The tenant the token is issued for.</param>
+    /// <param name="sessionClaims">
+    ///     The claims of the session or subject token. A shadow user gets <c>home_tenant_id</c> and the tenants of its
+    ///     name chain in <c>allowed_tenants</c> only when they carry a verified cross-tenant binding.
+    /// </param>
+    Task PopulateUserClaimsAsync(ClaimsIdentity identity, RtUser user, string loginTenantId,
+        IEnumerable<Claim>? sessionClaims);
 
     /// <summary>
     ///     Adds the effective role claims of a machine-to-machine client to
@@ -52,9 +60,11 @@ internal class OctoTokenClaimsService(
     IAllowedTenantsResolver allowedTenantsResolver,
     ICrossTenantShadowUserChainResolver shadowUserChainResolver,
     IClientRoleStore clientRoleStore,
-    IOctoResourceStore resourceStore) : IOctoTokenClaimsService
+    IOctoResourceStore resourceStore,
+    ICrossTenantBindingVerifier bindingVerifier) : IOctoTokenClaimsService
 {
-    public async Task PopulateUserClaimsAsync(ClaimsIdentity identity, RtUser user, string loginTenantId)
+    public async Task PopulateUserClaimsAsync(ClaimsIdentity identity, RtUser user, string loginTenantId,
+        IEnumerable<Claim>? sessionClaims)
     {
         identity.SetClaim(Claims.Subject, user.RtId.ToString());
 
@@ -87,13 +97,22 @@ internal class OctoTokenClaimsService(
             identity.AddClaim(new Claim(Claims.Role, roleName));
         }
 
+        var isShadowUser = CrossTenantShadowUserName.IsShadowUserName(user.UserName);
+        var isVerifiedShadowUser = isShadowUser && await bindingVerifier.VerifyAsync(loginTenantId,
+            user.RtId.ToString(), user.UserName, sessionClaims) != null;
+
         if (!string.IsNullOrEmpty(loginTenantId))
         {
             // The SPA detects tenant mismatch via tenant_id; backend middleware authorizes the
             // route tenant against allowed_tenants (octo-common-services).
             identity.SetClaim(OctoClaimTypes.TenantId, loginTenantId);
 
-            foreach (var tenantId in await allowedTenantsResolver.ResolveAsync(loginTenantId, user))
+            // A shadow user signed in without a verified crossing (password, external login, LDAP, delegation of
+            // such a session) is no more than a user of the login tenant: its name proves nothing.
+            var allowedTenants = isShadowUser && !isVerifiedShadowUser
+                ? [loginTenantId]
+                : await allowedTenantsResolver.ResolveAsync(loginTenantId, user);
+            foreach (var tenantId in allowedTenants)
             {
                 identity.AddClaim(new Claim(OctoClaimTypes.AllowedTenants, tenantId));
             }
@@ -104,7 +123,7 @@ internal class OctoTokenClaimsService(
         // tenant registry (AB#5708) — tenant ids may contain '_'. When the prefix is ambiguous or names
         // no registered tenant the claim is omitted (fail closed): consumers then fall back to tenant_id,
         // i.e. treat the user as local to the login tenant, never as somebody else's identity.
-        if (CrossTenantShadowUserName.IsShadowUserName(user.UserName))
+        if (isVerifiedShadowUser)
         {
             var chain = await shadowUserChainResolver.GetSourceChainAsync(user.UserName);
             if (chain.Count > 0)

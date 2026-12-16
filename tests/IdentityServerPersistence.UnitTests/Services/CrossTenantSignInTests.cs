@@ -50,9 +50,12 @@ public class CrossTenantSignInTests
     [InlineData(true)]
     public void SessionClaims_CarryTheProvenance_AndTheSecondFactorOnlyWhenVerified(bool secondFactorVerified)
     {
-        var sessionClaims = CrossTenantSignIn.SessionClaims(secondFactorVerified);
+        var binding = new CrossTenantBinding("middle", "u2", "home", "u1");
+
+        var sessionClaims = CrossTenantSignIn.SessionClaims(secondFactorVerified, binding);
 
         CrossTenantSignIn.IsFromVerifiedHomeIdentity(sessionClaims).Should().BeTrue();
         SecondFactorEvidence.IsPresent(sessionClaims).Should().Be(secondFactorVerified);
+        CrossTenantBinding.Read(sessionClaims).Should().Be(binding);
     }
 }

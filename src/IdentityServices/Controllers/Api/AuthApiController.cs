@@ -57,6 +57,7 @@ public class AuthApiController(
     ISignInRateLimiter signInRateLimiter,
     IOctoTenantLoginProviders octoTenantLoginProviders,
     ICrossTenantAncestryGuard ancestryGuard,
+    ICrossTenantBindingVerifier bindingVerifier,
     ILogger<AuthApiController> logger)
     : ControllerBase
 {
@@ -1476,6 +1477,7 @@ public class AuthApiController(
     #region Cross-Tenant / Tenant Switch
 
     private const string CrossTenantLoginPurpose = "CrossTenantLogin";
+    private const string SessionNotFromHomeIdentityReason = "session not established from a home identity";
     private static readonly TimeSpan CrossTenantTokenExpiry = TimeSpan.FromSeconds(60);
 
     /// <summary>
@@ -1511,12 +1513,15 @@ public class AuthApiController(
             return Forbid();
         }
 
-        if (CrossTenantShadowUserName.IsShadowUserName(crossTenantResult.SourceUserName) &&
-            !CrossTenantSignIn.IsFromVerifiedHomeIdentity(User.Claims))
+        var sourceSessionBinding = await bindingVerifier.VerifyAsync(currentTenantId, userId,
+            crossTenantResult.SourceUserName, User.Claims);
+        if (sourceSessionBinding == null)
         {
             logger.LogWarning(
                 "Cross-tenant token refused: the session of shadow user '{SourceUserId}' in tenant '{TenantId}' was not established from its home identity",
                 userId, currentTenantId);
+            await auditService.StoreFailureAsync("Cross-Tenant Token Failure",
+                $"Caller '{userId}' (tenant '{currentTenantId}'): {SessionNotFromHomeIdentityReason}");
             return Forbid();
         }
 
@@ -1539,7 +1544,8 @@ public class AuthApiController(
             SourceUserId = userId,
             TargetTenantId = request.TargetTenantId,
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            SecondFactorVerified = secondFactorVerified
+            SecondFactorVerified = secondFactorVerified,
+            SourceSessionBinding = sourceSessionBinding
         });
         var token = protector.Protect(payload);
 
@@ -1633,7 +1639,8 @@ public class AuthApiController(
         }
 
         var signIn = await SignInCrossTenantUserAsync(crossTenantResult, currentTenantId, isPersistent: false,
-            secondFactorVerified: payload.SecondFactorVerified, clientId: null);
+            secondFactorVerified: payload.SecondFactorVerified, clientId: null,
+            sourceSessionBinding: payload.SourceSessionBinding);
         if (signIn.Error != null || signIn.User == null)
         {
             return new LoginResultDto
@@ -1694,8 +1701,15 @@ public class AuthApiController(
     /// </summary>
     private async Task<(RtUser? User, string? Error)> SignInCrossTenantUserAsync(
         CrossTenantAuthResult crossTenantResult, string tenantId, bool isPersistent, bool secondFactorVerified,
-        string? clientId)
+        string? clientId, CrossTenantBinding? sourceSessionBinding = null)
     {
+        var sourceBinding = await bindingVerifier.VerifyBindingAsync(crossTenantResult.SourceTenantId,
+            crossTenantResult.SourceUserId, crossTenantResult.SourceUserName, sourceSessionBinding);
+        if (sourceBinding == null)
+        {
+            return (null, "Cross-tenant access denied");
+        }
+
         if (await CheckCrossTenantSelfRegistrationAsync(crossTenantResult) is { } denied)
         {
             return (null, denied);
@@ -1719,7 +1733,9 @@ public class AuthApiController(
                 await FindOctoTenantProviderAsync(crossTenantResult.SourceTenantId));
         }
 
-        await SignInWithEvidenceAsync(localUser, isPersistent, secondFactorVerified);
+        var sessionBinding = CrossTenantBinding.ForCrossing(crossTenantResult.SourceTenantId,
+            crossTenantResult.SourceUserId, sourceBinding);
+        await SignInWithEvidenceAsync(localUser, isPersistent, secondFactorVerified, sessionBinding);
         LogLoginSuccess(localUser.UserName, localUser.RtId.ToString(), localUser.UserName, clientId);
         return (localUser, null);
     }
@@ -1730,8 +1746,10 @@ public class AuthApiController(
     /// evidence; <c>AuthorizeController</c> copies both into tokens, so the next hop (grandchild tenant, token exchange,
     /// tenant switch) sees them.
     /// </summary>
-    private Task SignInWithEvidenceAsync(RtUser user, bool isPersistent, bool secondFactorVerified)
-        => signInManager.SignInWithClaimsAsync(user, isPersistent, CrossTenantSignIn.SessionClaims(secondFactorVerified));
+    private Task SignInWithEvidenceAsync(RtUser user, bool isPersistent, bool secondFactorVerified,
+        CrossTenantBinding sessionBinding)
+        => signInManager.SignInWithClaimsAsync(user, isPersistent,
+            CrossTenantSignIn.SessionClaims(secondFactorVerified, sessionBinding));
 
     private void IssueCrossTenantTwoFactorChallenge(CrossTenantAuthResult crossTenantResult, string targetTenantId,
         bool rememberLogin)
@@ -1961,14 +1979,16 @@ public class AuthApiController(
         // xt_ name chain — never the request body's. The body may only name the tier (tenant) and, optionally,
         // repeat the user id of that tier; any other user id is refused.
         var caller = await userManager.FindByIdAsync(currentUserId);
-        var sessionIsFromVerifiedHome = CrossTenantSignIn.IsFromVerifiedHomeIdentity(User.Claims);
-        if (caller != null && CrossTenantShadowUserName.IsShadowUserName(caller.UserName) && !sessionIsFromVerifiedHome)
+        var callerBinding = caller == null
+            ? null
+            : await bindingVerifier.VerifyAsync(targetTenantId, currentUserId, caller.UserName, User.Claims);
+        if (caller != null && callerBinding == null)
         {
             logger.LogWarning(
                 "Tenant switch denied: the session of user '{CallerUserId}' in tenant '{TargetTenantId}' was not established from a home identity",
                 currentUserId, targetTenantId);
             await auditService.StoreFailureAsync("Tenant Switch Failure",
-                $"Caller '{currentUserId}' (tenant '{targetTenantId}'): session not established from a home identity");
+                $"Caller '{currentUserId}' (tenant '{targetTenantId}'): {SessionNotFromHomeIdentityReason}");
             return new TenantSwitchResultDto
             {
                 Success = false,
@@ -1976,7 +1996,7 @@ public class AuthApiController(
             };
         }
 
-        var source = caller == null || !sessionIsFromVerifiedHome
+        var source = caller == null || callerBinding == null
             ? null
             : await ResolveCallerSourceIdentityAsync(caller, request.SourceTenantId);
         if (source == null ||
@@ -2041,7 +2061,9 @@ public class AuthApiController(
         }
 
         // Sign in as the local user; the second-factor evidence goes with it
-        await SignInWithEvidenceAsync(localUser, isPersistent: false, secondFactorVerified);
+        var switchedBinding = CrossTenantBinding.ForCrossing(source.Value.TenantId, source.Value.UserId,
+            callerBinding!);
+        await SignInWithEvidenceAsync(localUser, isPersistent: false, secondFactorVerified, switchedBinding);
 
         // Get the roles for the response
         var roles = await userManager.GetRolesAsync(localUser);
@@ -2303,6 +2325,9 @@ internal record CrossTenantTokenPayload
 
     /// <summary>The source session carried <c>amr=mfa</c> when the token was minted (AB#7804).</summary>
     public bool SecondFactorVerified { get; init; }
+
+    /// <summary>The verified binding of the source session; the login re-checks it against the source user's name.</summary>
+    public CrossTenantBinding? SourceSessionBinding { get; init; }
 }
 
 /// <summary>

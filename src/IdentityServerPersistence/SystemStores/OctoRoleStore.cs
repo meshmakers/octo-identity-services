@@ -186,8 +186,7 @@ public sealed class OctoRoleStore(
         // Role claims reach every session of the role's users. amr describes a sign-in and is set only by the sign-in
         // itself, as in OctoUserStore.GetClaimsAsync: a stored role must not mint mfa or cross-tenant provenance.
         var roleClaims = role.Claims?
-            .Where(storedClaim => !string.Equals(storedClaim.ClaimType,
-                SecondFactorEvidence.AuthenticationMethodClaimType, StringComparison.OrdinalIgnoreCase))
+            .Where(storedClaim => !CrossTenantSignIn.IsSignInClaimType(storedClaim.ClaimType))
             .Select(storedClaim => new Claim(storedClaim.ClaimType, storedClaim.ClaimValue))
             .ToList();
 

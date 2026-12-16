@@ -22,6 +22,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Shared.TestUtilities.Builders;
 using Shared.TestUtilities.Fakes;
 using Xunit;
 
@@ -42,6 +43,7 @@ public class CrossTenantLoginTests
     private readonly ICrossTenantAncestryGuard _ancestryGuard = Substitute.For<ICrossTenantAncestryGuard>();
     private readonly ICrossTenantSecondFactorVerifier _secondFactorVerifier =
         Substitute.For<ICrossTenantSecondFactorVerifier>();
+    private readonly RegisteredTenantsShadowUserChainResolver _chainResolver = new("OctoSystem", "home");
     private readonly AuthApiController _sut;
 
     public CrossTenantLoginTests()
@@ -102,7 +104,7 @@ public class CrossTenantLoginTests
             _dataProtectionProvider,
             _crossTenantUserProvisioningService,
             _secondFactorVerifier,
-            new RegisteredTenantsShadowUserChainResolver("OctoSystem"),
+            _chainResolver,
             CookieOptionsMonitor(),
             Options.Create(new OctoSystemConfiguration { SystemTenantId = "OctoSystem" }),
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.Services.IUserCredentialChangeService>(),
@@ -114,6 +116,8 @@ public class CrossTenantLoginTests
                 Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions())),
             Substitute.For<IOctoTenantLoginProviders>(),
             _ancestryGuard,
+            new CrossTenantBindingVerifier(_crossTenantAuthService, _chainResolver,
+                Substitute.For<ILogger<CrossTenantBindingVerifier>>()),
             logger);
     }
 
@@ -170,18 +174,27 @@ public class CrossTenantLoginTests
     }
 
     [Theory]
-    [InlineData("pwd", false)]
-    [InlineData("external", false)]
-    [InlineData(null, false)]
-    [InlineData(CrossTenantSignIn.AuthenticationMethod, true)]
+    [InlineData("pwd", false, false)]
+    [InlineData("external", false, false)]
+    [InlineData(null, false, false)]
+    [InlineData(CrossTenantSignIn.AuthenticationMethod, false, false)]
+    [InlineData("pwd", true, false)]
+    [InlineData(CrossTenantSignIn.AuthenticationMethod, true, true)]
     public async Task GetCrossTenantToken_ForAShadowUser_NeedsASessionFromItsHomeIdentity(
-        string? sessionAuthenticationMethod, bool expectToken)
+        string? sessionAuthenticationMethod, bool sessionIsBound, bool expectToken)
     {
         var userId = Guid.NewGuid().ToString("N");
+        const string homeUserId = "home-victim-1";
+        _crossTenantAuthService.FindUserNameByIdInTenantAsync("home", homeUserId).Returns("victim");
         var sessionClaims = CreateAuthenticatedUser(userId, "xt_home_victim").Claims.ToList();
         if (sessionAuthenticationMethod != null)
         {
             sessionClaims.Add(new Claim("amr", sessionAuthenticationMethod));
+        }
+
+        if (sessionIsBound)
+        {
+            sessionClaims.AddRange(CrossTenantBinding.ForLocalIdentity("home", homeUserId).ToClaims());
         }
 
         SetupControllerContext("sibling", new ClaimsPrincipal(new ClaimsIdentity(sessionClaims, "TestAuth")));
@@ -202,7 +215,34 @@ public class CrossTenantLoginTests
         else
         {
             result.Result.Should().BeOfType<ForbidResult>();
+            await _events.Received(1).StoreFailureAsync("Cross-Tenant Token Failure",
+                Arg.Is<string>(message => message.EndsWith("session not established from a home identity",
+                    StringComparison.Ordinal)));
         }
+    }
+
+    [Fact]
+    public async Task GetCrossTenantToken_ForAShadowUserBoundToAnotherHomeUser_IsRefusedAndAudited()
+    {
+        var userId = Guid.NewGuid().ToString("N");
+        _crossTenantAuthService.FindUserNameByIdInTenantAsync("home", "mallory-1").Returns("mallory");
+        var sessionClaims = CreateAuthenticatedUser(userId, "xt_home_victim").Claims.ToList();
+        sessionClaims.AddRange(CrossTenantSessionClaims.VerifiedFrom("home", "mallory-1"));
+        SetupControllerContext("sibling", new ClaimsPrincipal(new ClaimsIdentity(sessionClaims, "TestAuth")));
+        _crossTenantAuthService.ValidateCrossTenantAccessAsync("meshtest", "sibling", userId)
+            .Returns(new CrossTenantAuthResult
+            {
+                SourceTenantId = "sibling",
+                SourceUserId = userId,
+                SourceUserName = "xt_home_victim"
+            });
+
+        var result = await _sut.GetCrossTenantToken(new CrossTenantTokenRequestDto { TargetTenantId = "meshtest" });
+
+        result.Result.Should().BeOfType<ForbidResult>("the session was bound to mallory, the stored name now names the victim");
+        await _events.Received(1).StoreFailureAsync("Cross-Tenant Token Failure",
+            Arg.Is<string>(message => message.EndsWith("session not established from a home identity",
+                StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -680,13 +720,20 @@ public class CrossTenantLoginTests
     ///     in <c>OctoSystem</c> is <paramref name="sourceUserId" />.
     /// </summary>
     private void SetupTenantSwitch(string sourceUserId, RtUser caller,
-        string? sessionAuthenticationMethod = CrossTenantSignIn.AuthenticationMethod)
+        string? sessionAuthenticationMethod = CrossTenantSignIn.AuthenticationMethod, bool sessionIsBound = true)
     {
         var sessionClaims = CreateAuthenticatedUser(caller.RtId.ToString(), caller.UserName!).Claims.ToList();
         if (sessionAuthenticationMethod != null)
         {
             sessionClaims.Add(new Claim("amr", sessionAuthenticationMethod));
         }
+
+        if (sessionIsBound)
+        {
+            sessionClaims.AddRange(CrossTenantBinding.ForLocalIdentity("OctoSystem", sourceUserId).ToClaims());
+        }
+
+        _crossTenantAuthService.FindUserNameByIdInTenantAsync("OctoSystem", sourceUserId).Returns("admin");
 
         SetupControllerContext("meshtest", new ClaimsPrincipal(new ClaimsIdentity(sessionClaims, "TestAuth")));
         _userManager.FindByIdAsync(caller.RtId.ToString()).Returns(caller);
@@ -785,6 +832,23 @@ public class CrossTenantLoginTests
             Arg.Is<string>(message => message.Contains("not established from a home identity")));
         await _events.DidNotReceive().StoreFailureAsync(Arg.Any<string>(),
             Arg.Is<string>(message => message.Contains("not the caller's own identity")));
+    }
+
+    [Theory]
+    [InlineData(CrossTenantSignIn.AuthenticationMethod)]
+    [InlineData(CrossTenantSignIn.ExchangeAuthenticationMethod)]
+    public async Task TenantSwitch_ShadowUserSessionWithoutABinding_IsRefused(string sessionAuthenticationMethod)
+    {
+        var sourceUserId = Guid.NewGuid().ToString("N");
+        var caller = new RtUser { RtId = OctoObjectId.GenerateNewId(), UserName = "xt_OctoSystem_admin" };
+        SetupTenantSwitch(sourceUserId, caller, sessionAuthenticationMethod, sessionIsBound: false);
+
+        var result = await _sut.SwitchTenant(new TenantSwitchRequestDto { SourceTenantId = "OctoSystem" });
+
+        result.Value!.Success.Should().BeFalse("a session from before the binding fails closed and signs in again");
+        await AssertNoSignInAsync();
+        await _events.Received(1).StoreFailureAsync("Tenant Switch Failure",
+            Arg.Is<string>(message => message.Contains("not established from a home identity")));
     }
 
     [Fact]
@@ -903,7 +967,8 @@ public class CrossTenantLoginTests
     }
 
     private static System.Linq.Expressions.Expression<Predicate<IEnumerable<Claim>>> CarriesCrossTenantProvenance() =>
-        claims => claims.Any(claim => claim.Type == "amr" && claim.Value == CrossTenantSignIn.AuthenticationMethod);
+        claims => claims.Any(claim => claim.Type == "amr" && claim.Value == CrossTenantSignIn.AuthenticationMethod) &&
+                  CrossTenantBinding.Read(claims) != null;
 
     #endregion
 }

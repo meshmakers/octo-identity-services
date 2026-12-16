@@ -10,7 +10,7 @@ using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 namespace IdentityServerPersistence.SystemStores;
 
 /// <summary>
-///     Keeps every authentication method of a session when it is signed in again after a change of the user (a removed
+///     Keeps every authentication method and the cross-tenant binding of a session when it is signed in again after a change of the user (a removed
 ///     external login, 2FA turned off). The base implementation keeps only the first <c>amr</c> value, so a session with
 ///     both <c>amr=cross_tenant</c> and <c>amr=mfa</c> lost one of them.
 /// </summary>
@@ -47,5 +47,6 @@ public class OctoSignInManager(
 
     private static bool IsAuthenticationMethod(Claim claim)
         => claim.Type == ClaimTypes.AuthenticationMethod ||
-           claim.Type == SecondFactorEvidence.AuthenticationMethodClaimType;
+           claim.Type == SecondFactorEvidence.AuthenticationMethodClaimType ||
+           CrossTenantBinding.IsBindingClaimType(claim.Type);
 }

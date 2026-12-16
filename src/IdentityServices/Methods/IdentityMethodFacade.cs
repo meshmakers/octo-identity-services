@@ -81,7 +81,8 @@ internal sealed class IdentityMethodFacade(
     public Task<CkMethodResponse> InvokeAsync<TParameters>(string ckTypeId, string methodId, string? targetRtId,
         TParameters parameters, ClaimsPrincipal user, CancellationToken cancellationToken) where TParameters : class =>
         DispatchAsync(ckTypeId, methodId, targetRtId, parameters, CkMethodPrincipal.FromClaimsPrincipal(user),
-            cancellationToken, hasNoActor: !user.HasClaim(c => c.Type == Services.DelegationConstants.ActClaimType));
+            cancellationToken, hasNoActor: !user.HasClaim(c => c.Type == Services.DelegationConstants.ActClaimType),
+            tokenClaims: user.Claims.ToList());
 
     public Task<CkMethodResponse> InvokeForAccountOwnerAsync<TParameters>(string methodId, string userRtId,
         TParameters parameters, ClaimsPrincipal accountUser, CancellationToken cancellationToken) where TParameters : class
@@ -102,7 +103,8 @@ internal sealed class IdentityMethodFacade(
     }
 
     private async Task<CkMethodResponse> DispatchAsync<TParameters>(string ckTypeId, string methodId, string? targetRtId,
-        TParameters parameters, CkMethodPrincipal caller, CancellationToken cancellationToken, bool hasNoActor = false)
+        TParameters parameters, CkMethodPrincipal caller, CancellationToken cancellationToken, bool hasNoActor = false,
+        IReadOnlyList<Claim>? tokenClaims = null)
         where TParameters : class
     {
         var tenantId = tenantResolver.GetTenantId();
@@ -117,7 +119,7 @@ internal sealed class IdentityMethodFacade(
         };
 
         // The in-process transport hands exactly this principal object to the handler; a bus message can never produce it.
-        RestFacadePrincipals.Mark(caller, hasNoActor);
+        RestFacadePrincipals.Mark(caller, hasNoActor, tokenClaims);
         using (CkMethodPrincipalScope.Begin(caller))
         {
             return await dispatcher.InvokeAsync(request, cancellationToken).ConfigureAwait(false);
@@ -138,10 +140,11 @@ internal static class RestFacadePrincipals
     /// <summary>
     ///     Marks <paramref name="principal" /> as built by a REST facade of this process. <paramref name="hasNoActor" />
     ///     means the HTTP principal carried no <c>act</c> claim; the facade forwards no token, so this is the only
-    ///     place the method path can learn it.
+    ///     place the method path can learn it, as it is for <paramref name="tokenClaims" />, the claims of that principal.
     /// </summary>
-    public static void Mark(CkMethodPrincipal principal, bool hasNoActor = false) =>
-        Marked.AddOrUpdate(principal, new FacadeMark(hasNoActor));
+    public static void Mark(CkMethodPrincipal principal, bool hasNoActor = false,
+        IReadOnlyList<Claim>? tokenClaims = null) =>
+        Marked.AddOrUpdate(principal, new FacadeMark(hasNoActor, tokenClaims ?? []));
 
     /// <summary><c>true</c> when <paramref name="principal" /> is the very object a REST facade of this process built.</summary>
     public static bool IsMarked(CkMethodPrincipal? principal) =>
@@ -154,5 +157,12 @@ internal static class RestFacadePrincipals
     public static bool? HasNoActor(CkMethodPrincipal? principal) =>
         principal != null && Marked.TryGetValue(principal, out var mark) ? mark.HasNoActor : null;
 
-    private sealed record FacadeMark(bool HasNoActor);
+    /// <summary>
+    ///     For a principal a REST facade of this process built, the claims of its HTTP principal; <c>null</c> for any
+    ///     other principal.
+    /// </summary>
+    public static IReadOnlyList<Claim>? TokenClaims(CkMethodPrincipal? principal) =>
+        principal != null && Marked.TryGetValue(principal, out var mark) ? mark.TokenClaims : null;
+
+    private sealed record FacadeMark(bool HasNoActor, IReadOnlyList<Claim> TokenClaims);
 }

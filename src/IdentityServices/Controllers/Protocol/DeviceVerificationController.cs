@@ -1,3 +1,4 @@
+using IdentityServerPersistence.Services;
 using System.Collections.Immutable;
 using System.Security.Claims;
 using IdentityServerPersistence.SystemStores;
@@ -145,7 +146,7 @@ public class DeviceVerificationController(
 
         var identity = new ClaimsIdentity(
             TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role);
-        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId);
+        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId, User.Claims);
 
         // Session-style claims for parity with interactive logins; the session id comes from
         // the cookie session (stamped by OctoTicketStore) so logout can address it. The authentication
@@ -155,6 +156,11 @@ public class DeviceVerificationController(
             .Select(c => c.Value).Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).ToImmutableArray();
         identity.SetClaims(Claims.AuthenticationMethodReference, sessionMethods.IsEmpty ? ["pwd"] : sessionMethods);
         identity.SetClaim("idp", "local");
+        foreach (var bindingClaim in User.Claims.Where(claim => CrossTenantBinding.IsBindingClaimType(claim.Type)))
+        {
+            identity.AddClaim(new Claim(bindingClaim.Type, bindingClaim.Value));
+        }
+
         var sessionId = User.FindFirstValue("sid");
         if (!string.IsNullOrEmpty(sessionId))
         {

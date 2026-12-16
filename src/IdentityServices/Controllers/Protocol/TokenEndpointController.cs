@@ -416,7 +416,7 @@ public class TokenEndpointController(
             return TemporarilyUnavailable(outcome.ErrorDescription ?? "token exchange is temporarily unavailable");
         }
 
-        if (outcome.Error != null || outcome.ShadowUser == null)
+        if (outcome.Error != null || outcome.ShadowUser == null || outcome.SessionBinding == null)
         {
             return ForbidWithError(outcome.Error ?? Errors.InvalidGrant,
                 outcome.ErrorDescription ?? "token exchange failed");
@@ -426,11 +426,13 @@ public class TokenEndpointController(
 
         // The linchpin: claims are built for the B-shadow subject against the B tenant repository
         // (wired into the request by OidcTenantResolutionMiddleware) — B roles, tenant_id=B.
-        await tokenClaimsService.PopulateUserClaimsAsync(identity, outcome.ShadowUser, outcome.TargetTenantId!);
         // AB#7804: second-factor evidence of the subject token travels on (chained exchanges, grandchild tenants).
         identity.SetClaims(Claims.AuthenticationMethodReference, outcome.SecondFactorVerified
             ? [TenantExchangeProcessor.AuthenticationMethod, SecondFactorEvidence.MultiFactorMethod]
             : [TenantExchangeProcessor.AuthenticationMethod]);
+        identity.AddClaims(outcome.SessionBinding.ToClaims());
+        await tokenClaimsService.PopulateUserClaimsAsync(identity, outcome.ShadowUser, outcome.TargetTenantId!,
+            identity.Claims.ToList());
 
         // v1 semantics: exchanged tokens are short-lived and re-exchanged from the still-valid A
         // token — never grant offline_access, so no refresh token is issued.
@@ -634,7 +636,7 @@ public class TokenEndpointController(
         }
 
         var identity = CreateIdentity();
-        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId);
+        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId, sessionClaims: null);
         OnBehalfOfProcessor.ApplyDelegationClaims(identity, agentClient.ClientId!, delegation.EffectiveRoleNames);
         if (outcome.ProposalBinding != null)
         {
@@ -714,7 +716,7 @@ public class TokenEndpointController(
         // every role claim and adds none back — the token is issued but authorizes nothing, so
         // role-gated consumers fail closed.
         var identity = CreateIdentity();
-        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, outcome.TenantId!);
+        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, outcome.TenantId!, sessionClaims: null);
 
         // act names the service account so consumers and the audit trail can tell a delegated
         // token apart from one the user obtained themselves (flat client_id string, v1 shape).
@@ -860,7 +862,7 @@ public class TokenEndpointController(
         // re-resolve them), while the session claims (amr/idp/auth_time/sid) survive from the
         // original authentication.
         var identity = CreateIdentity();
-        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, loginTenantId);
+        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, loginTenantId, storedPrincipal.Claims);
         CopySessionClaims(storedPrincipal, identity);
 
         var scopes = storedPrincipal.GetScopes();
@@ -914,7 +916,8 @@ public class TokenEndpointController(
     {
         foreach (var type in (string[])
                  [
-                     Claims.AuthenticationMethodReference, "idp", Claims.AuthenticationTime, "sid"
+                     Claims.AuthenticationMethodReference, "idp", Claims.AuthenticationTime, "sid",
+                     ..CrossTenantBinding.ClaimTypes
                  ])
         {
             foreach (var claim in source.Claims.Where(c => c.Type == type))

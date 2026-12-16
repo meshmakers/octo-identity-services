@@ -27,13 +27,15 @@ public static class CrossTenantSignIn
     public static bool IsFromVerifiedHomeIdentity(IEnumerable<Claim>? claims)
         => claims?.Any(IsHomeVerifiedMethod) == true;
 
-    /// <summary>The session claims of a cross-tenant sign-in.</summary>
-    public static IReadOnlyList<Claim> SessionClaims(bool secondFactorVerified)
+    /// <summary>The session claims of a cross-tenant sign-in verified for <paramref name="binding" />.</summary>
+    public static IReadOnlyList<Claim> SessionClaims(bool secondFactorVerified, CrossTenantBinding binding)
     {
+        ArgumentNullException.ThrowIfNull(binding);
         var sessionClaims = new List<Claim>
         {
             new(SecondFactorEvidence.AuthenticationMethodClaimType, AuthenticationMethod)
         };
+        sessionClaims.AddRange(binding.ToClaims());
         if (secondFactorVerified)
         {
             sessionClaims.Add(SecondFactorEvidence.CreateClaim());
@@ -41,6 +43,16 @@ public static class CrossTenantSignIn
 
         return sessionClaims;
     }
+
+    /// <summary>
+    ///     Whether a claim of <paramref name="claimType" /> describes a sign-in (<c>amr</c>, the framework's
+    ///     authentication-method claim, the <see cref="CrossTenantBinding" />). Only the sign-in itself sets these, so a
+    ///     stored user, role or group claim of such a type never reaches a session.
+    /// </summary>
+    public static bool IsSignInClaimType(string? claimType)
+        => string.Equals(claimType, SecondFactorEvidence.AuthenticationMethodClaimType, StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(claimType, ClaimTypes.AuthenticationMethod, StringComparison.OrdinalIgnoreCase) ||
+           CrossTenantBinding.IsBindingClaimType(claimType);
 
     private static bool IsHomeVerifiedMethod(Claim claim)
     {

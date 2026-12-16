@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Shared.TestUtilities.Builders;
 using Shared.TestUtilities.Fakes;
 using Xunit;
 
@@ -25,6 +26,10 @@ public class ShadowUserHomeTenantClaimTests
 
     private readonly RegisteredTenantsShadowUserChainResolver _registry =
         new(LoginTenantId, "meshmakers", "karlplus", "home_tenant");
+
+    private const string ChainTenantId = "meshmakers";
+
+    private readonly ICrossTenantBindingVerifier _bindingVerifier = Substitute.For<ICrossTenantBindingVerifier>();
 
     private readonly OctoTokenClaimsService _sut;
 
@@ -44,24 +49,66 @@ public class ShadowUserHomeTenantClaimTests
 
         var allowedTenantsResolver = Substitute.For<IAllowedTenantsResolver>();
         allowedTenantsResolver.ResolveAsync(Arg.Any<string>(), Arg.Any<RtUser>())
-            .Returns(new List<string> { LoginTenantId });
+            .Returns(new List<string> { LoginTenantId, ChainTenantId });
+        _bindingVerifier.VerifyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(),
+                Arg.Is<IEnumerable<Claim>?>(claims => CrossTenantBinding.Read(claims) != null))
+            .Returns(CrossTenantBinding.ForLocalIdentity(ChainTenantId, "home-user-1"));
 
         _sut = new OctoTokenClaimsService(
             userManager,
             allowedTenantsResolver,
             _registry,
             Substitute.For<IClientRoleStore>(),
-            Substitute.For<IOctoResourceStore>());
+            Substitute.For<IOctoResourceStore>(),
+            _bindingVerifier);
     }
 
     private async Task<string?> HomeTenantClaimOfAsync(string userName)
+        => (await PopulateAsync(userName, CrossTenantSessionClaims.VerifiedFrom(ChainTenantId, "home-user-1")))
+            .FindFirst(OctoClaimTypes.HomeTenantId)?.Value;
+
+    private async Task<ClaimsIdentity> PopulateAsync(string userName, IEnumerable<Claim>? sessionClaims)
     {
         var identity = new ClaimsIdentity("test");
         var user = new RtUser { RtId = OctoObjectId.GenerateNewId(), UserName = userName };
 
-        await _sut.PopulateUserClaimsAsync(identity, user, LoginTenantId);
+        await _sut.PopulateUserClaimsAsync(identity, user, LoginTenantId, sessionClaims);
 
-        return identity.FindFirst(OctoClaimTypes.HomeTenantId)?.Value;
+        return identity;
+    }
+
+    private static IReadOnlyList<string> AllowedTenantsOf(ClaimsIdentity identity)
+        => identity.FindAll(OctoClaimTypes.AllowedTenants).Select(claim => claim.Value).ToList();
+
+    [Fact]
+    public async Task ShadowUserWithAVerifiedBinding_GetsTheTenantsOfItsChain()
+    {
+        var identity = await PopulateAsync("xt_meshmakers_gerald",
+            CrossTenantSessionClaims.VerifiedFrom(ChainTenantId, "home-user-1"));
+
+        AllowedTenantsOf(identity).Should().BeEquivalentTo([LoginTenantId, ChainTenantId]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShadowUserWithoutAVerifiedBinding_IsOnlyAUserOfTheLoginTenant(bool withProvenance)
+    {
+        var sessionClaims = withProvenance ? CrossTenantSessionClaims.ProvenanceWithoutBinding() : [];
+
+        var identity = await PopulateAsync("xt_meshmakers_gerald", sessionClaims);
+
+        AllowedTenantsOf(identity).Should().Equal(LoginTenantId);
+        identity.FindFirst(OctoClaimTypes.HomeTenantId).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task LocalUser_GetsItsResolvedTenantsWithoutABinding()
+    {
+        var identity = await PopulateAsync("meshmakers_gerald", []);
+
+        AllowedTenantsOf(identity).Should().BeEquivalentTo([LoginTenantId, ChainTenantId]);
+        await _bindingVerifier.DidNotReceiveWithAnyArgs().VerifyAsync(default!, default!, default, default);
     }
 
     [Fact]

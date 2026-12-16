@@ -130,6 +130,67 @@ public class CrossTenantSourceBindingTests : IntegrationTestBase
         userClaims.Should().HaveCount(1);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TokenExchange_NeverTakesTheBindingFromTheRequest(bool withClientAssertion)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var childTenantId = await CreateChildTenantAsync(HomeTenantId);
+        var mallory = await CreateTestUserAsync($"xtbind_mallory_{Guid.NewGuid():N}", password: DefaultPassword);
+        var victim = await CreateTestUserAsync($"xtbind_victim_{Guid.NewGuid():N}", password: DefaultPassword);
+        var mallorySession = CreateCookieClient();
+        var login = await mallorySession.PostAsJsonAsync(AuthApiUrl("login", childTenantId),
+            new LoginRequestDto { Username = mallory.UserName!, Password = DefaultPassword }, ct);
+        (await login.Content.ReadFromJsonAsync<LoginResultDto>(ct))!.Success.Should().BeTrue();
+        var grandchildTenantId = await CreateChildTenantAsync(childTenantId);
+        await GrantRoleToHomeUserAsync(grandchildTenantId, mallory);
+        var subjectToken = await GetAccessTokenAsync(mallorySession, childTenantId, ct);
+        var victimId = victim.RtId.ToString();
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "urn:ietf:params:oauth:grant-type:token-exchange",
+            ["client_id"] = ExchangeClientId,
+            ["subject_token"] = subjectToken,
+            ["subject_token_type"] = "urn:ietf:params:oauth:token-type:access_token",
+            ["acr_values"] = $"tenant:{grandchildTenantId}",
+            ["amr"] = CrossTenantSignIn.AuthenticationMethod,
+            [CrossTenantBinding.SourceTenantClaimType] = HomeTenantId,
+            [CrossTenantBinding.SourceUserClaimType] = victimId,
+            [CrossTenantBinding.HomeTenantClaimType] = HomeTenantId,
+            [CrossTenantBinding.HomeUserClaimType] = victimId
+        };
+        if (withClientAssertion)
+        {
+            form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+            form["client_assertion"] = UnsignedAssertion(victimId);
+        }
+
+        var exchange = await CreateAnonymousClient().PostAsync("/connect/token", new FormUrlEncodedContent(form), ct);
+        var raw = await exchange.Content.ReadAsStringAsync(ct);
+        if (exchange.StatusCode != HttpStatusCode.OK)
+        {
+            withClientAssertion.Should().BeTrue("only the unsigned client assertion may refuse the request ({0})",
+                ErrorOf(raw));
+            return;
+        }
+
+        var issued = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(
+            JsonNode.Parse(raw)!["access_token"]!.GetValue<string>());
+        issued.Claims.Where(claim => CrossTenantBinding.IsBindingClaimType(claim.Type)).Select(claim => claim.Value)
+            .Should().NotContain(victimId, "the binding is identity's own record of the crossing, never a request value");
+        issued.GetClaim(CrossTenantBinding.HomeUserClaimType).Value.Should().Be(mallory.RtId.ToString());
+    }
+
+    private static string UnsignedAssertion(string victimId)
+    {
+        var header = Base64Url(Encoding.UTF8.GetBytes("{\"alg\":\"none\",\"typ\":\"JWT\"}"));
+        var payload = Base64Url(Encoding.UTF8.GetBytes(
+            $"{{\"iss\":\"{ExchangeClientId}\",\"sub\":\"{ExchangeClientId}\",\"amr\":[\"cross_tenant\"]," +
+            $"\"xt_home_uid\":\"{victimId}\",\"xt_src_uid\":\"{victimId}\"}}"));
+        return $"{header}.{payload}.";
+    }
+
     private sealed record RenamedShadowSession(string ChildTenantId, RtUser Victim, HttpClient MallorySession);
 
     private async Task<RenamedShadowSession> ArrangeRenamedShadowSessionAsync(string prefix, CancellationToken ct)

@@ -121,6 +121,7 @@ internal sealed class AdminProvisioningService(
     ICrossTenantAncestryGuard ancestryGuard,
     ICrossTenantGrantAuditRecorder grantAudit,
     IRoleChangeGuard roleChangeGuard,
+    ICrossTenantBindingVerifier bindingVerifier,
     ILogger<AdminProvisioningService> logger)
 {
     /// <summary>Depth limit of the nested group walk, as <c>GroupRoleResolver</c> and the role graph.</summary>
@@ -382,9 +383,13 @@ internal sealed class AdminProvisioningService(
     /// </para>
     /// </summary>
     /// <param name="claimUserName">The user name the caller's token carries, if any; the stored name wins.</param>
+    /// <param name="callerClaims">
+    ///     The claims of the caller's token. A shadow user is provisioned as its home identity only when they carry a
+    ///     verified cross-tenant binding its name still matches.
+    /// </param>
     public async Task<(AdminProvisioningOutcome Outcome, string? CallerUserName)> ProvisionCurrentUserAsync(
         string targetTenantId, string userId, string callerTenantId, string? claimUserName, string callerName,
-        RoleChangeCaller caller, CancellationToken cancellationToken = default)
+        RoleChangeCaller caller, IEnumerable<Claim>? callerClaims, CancellationToken cancellationToken = default)
     {
         var tenantRepository = await systemContext.TryFindTenantRepositoryAsync(targetTenantId);
         if (tenantRepository == null)
@@ -403,8 +408,13 @@ internal sealed class AdminProvisioningService(
         var callerUserName = storedUserName ?? claimUserName;
         if (CrossTenantShadowUserName.IsShadowUserName(callerUserName))
         {
-            var home = await ResolveHomeIdentityAsync(callerUserName!);
-            if (home == null || string.Equals(home.Value.TenantId, targetTenantId, StringComparison.OrdinalIgnoreCase))
+            var callerBinding = await bindingVerifier.VerifyAsync(callerTenantId, userId, callerUserName, callerClaims);
+            var home = callerBinding == null ? null : await ResolveHomeIdentityAsync(callerUserName!);
+            var homeIsBound = home != null &&
+                              string.Equals(home.Value.TenantId, callerBinding!.HomeTenantId,
+                                  StringComparison.OrdinalIgnoreCase) &&
+                              string.Equals(home.Value.UserId, callerBinding.HomeUserId, StringComparison.Ordinal);
+            if (!homeIsBound || string.Equals(home!.Value.TenantId, targetTenantId, StringComparison.OrdinalIgnoreCase))
             {
                 logger.LogWarning(
                     "ProvisionCurrentUser refused: caller '{CallerUserName}' of tenant '{CallerTenantId}' is a cross-tenant shadow user whose home identity could not be resolved (target tenant '{TargetTenantId}')",

@@ -88,17 +88,31 @@ returns `false` for every `xt_` user (prefix in any case), and the parent-tenant
 skips them, so no stored password signs a shadow user in. A tenant switch refused for missing provenance is audited
 as "Tenant Switch Failure" with the reason "session not established from a home identity".
 
-**Residual:** `amr` proves that a verified crossing happened, not whose. The home identity is still read
-from the subject's current `xt_` user name, so a write to the tenant database outside the API that renames a shadow
-user (same RtId and security stamp) would carry its existing session or refresh token to another home user. The API
-refuses renames into or within the `xt_` namespace, and the tenant restore of octo-construction-kit-engine-mongodb
-strips `xt_` users and clients, so that restore change has to ship no later than this change. A follow-up binds the
-verified source user id as a claim and judges the home identity by it.
+**Source binding:** `amr` proves that a verified crossing happened, not whose. So every crossing that stamps it
+(`cross-tenant-login`, the 2FA completion of the password fallback, `tenant-switch`, the token exchange) also stamps the
+ids of the identities it verified: `xt_src_tid`/`xt_src_uid` (the immediate source the shadow user was created from) and
+`xt_home_tid`/`xt_home_uid` (the end of the chain) (`CrossTenantBinding`). They travel like `amr`: in the session cookie,
+through refresh and re-sign-in (`SessionClaimPreservation`, `OctoSignInManager`), into access tokens, and from the
+subject token into the exchanged token. `CrossTenantBindingVerifier` judges a shadow user as its home identity only when
+its session or subject token carries the provenance `amr` and a complete binding, and its current name still unwinds to
+exactly the bound identities: the first tier of the name must be the bound source user and the last tier the bound home
+user, both read by id. A rename of the shadow user or of a tier of its chain at database level (same RtId and security
+stamp) therefore refuses the session instead of carrying it to another person. The exchange, `cross-tenant-token`,
+`tenant-switch`, `ProvisionCurrentUser`, `home_tenant_id` and `allowed_tenants` all go through it: a shadow user without a
+verified binding gets `allowed_tenants` = its login tenant and no `home_tenant_id`, and `ProvisionCurrentUser` answers 409.
+The binding claims are never read from stored user or role claims (any case of the type), from an external identity
+provider, from request parameters or from a client assertion; impersonation carries neither the binding nor
+`cross_tenant`/`token_exchange`. A refusal for a missing or broken binding is audited with the reason "session not
+established from a home identity" by the exchange ("Token Exchange Failure"), `cross-tenant-token` ("Cross-Tenant Token
+Failure") and `tenant-switch` ("Tenant Switch Failure").
 
-Sessions issued
-before this change carry no such `amr` and lose the home fallback until the next sign-in. Tests
-`TenantExchangeShadowUserProvenanceTests`, `OctoUserManagerShadowUserPasswordTests`, `CrossTenantSignInTests`,
-`OctoRoleStoreSignInEvidenceTests`, `OctoSignInManagerRefreshTests`.
+**Known limitation:** delegation and run-delegation tokens of a shadow user carry no session, so they get no
+`home_tenant_id`, and `allowed_tenants` is their login tenant only (fail closed).
+
+Sessions issued before the provenance `amr`, and sessions issued before the binding, lose the home fallback until the
+next sign-in (fail closed). Tests `TenantExchangeShadowUserProvenanceTests`, `OctoUserManagerShadowUserPasswordTests`,
+`CrossTenantSignInTests`, `OctoRoleStoreSignInEvidenceTests`, `OctoRoleStoreSessionClaimTests`,
+`OctoSignInManagerRefreshTests`, `CrossTenantBindingVerifierTests`, `CrossTenantSourceBindingTests`.
 
 **Locked-out or disabled source users:** `ValidateCrossTenantAccessAsync` (every crossing) also refuses a
 locked-out source user and one the `IdentityOptions.SignIn` rules refuse ("disabled"; no separate flag on `RtUser`),

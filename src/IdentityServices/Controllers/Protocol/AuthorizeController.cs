@@ -1,3 +1,4 @@
+using IdentityServerPersistence.Services;
 using Meshmakers.Octo.Runtime.Contracts;
 using System.Collections.Immutable;
 using System.Security.Claims;
@@ -156,7 +157,7 @@ public class AuthorizeController(
         // cookie authentication (amr/idp/auth_time from the login, sid from the ticket store).
         var identity = new ClaimsIdentity(
             TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role);
-        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId);
+        await tokenClaimsService.PopulateUserClaimsAsync(identity, user, tenantId, cookieResult.Principal!.Claims);
         CopySessionClaims(cookieResult, identity);
 
         identity.SetScopes(grantedScopes);
@@ -198,7 +199,7 @@ public class AuthorizeController(
     {
         var principal = cookieResult.Principal!;
 
-        foreach (var type in (string[])[Claims.AuthenticationMethodReference, "idp", "sid"])
+        foreach (var type in (string[])[Claims.AuthenticationMethodReference, "idp", "sid", ..CrossTenantBinding.ClaimTypes])
         {
             foreach (var claim in principal.Claims.Where(c => c.Type == type))
             {

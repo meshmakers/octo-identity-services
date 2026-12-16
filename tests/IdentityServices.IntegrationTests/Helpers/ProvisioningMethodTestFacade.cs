@@ -70,6 +70,7 @@ internal sealed class ProvisioningMethodTestFacade : IIdentityMethodFacade
             .AddSingleton(systemContext)
             .AddSingleton<IDynamicAuthSchemeService>(new NoOpAuthSchemes())
             .AddSingleton<ICrossTenantShadowUserChainResolver>(new CrossTenantShadowUserChainResolver(systemContext))
+            .AddSingleton(CreateBindingVerifier(systemContext))
             .AddSingleton(ancestryGuard ?? TestAncestryGuards.Create(systemContext))
             .AddSingleton(grantAudit ?? Substitute.For<ICrossTenantGrantAuditRecorder>())
             .AddSingleton(mappingStore ?? Substitute.For<IExternalTenantUserMappingStore>())
@@ -138,6 +139,7 @@ internal sealed class ProvisioningMethodTestFacade : IIdentityMethodFacade
                 TokenTenantId = mapped.TokenTenantId ?? _tenantId
             }
         };
+        RestFacadePrincipals.Mark(context.CallerPrincipal, tokenClaims: user.Claims.ToList());
 
         var handler = CreateHandler(methodId);
         try
@@ -175,6 +177,23 @@ internal sealed class ProvisioningMethodTestFacade : IIdentityMethodFacade
     public Task<CkMethodResponse> InvokeForAccountOwnerAsync<TParameters>(string methodId, string userRtId,
         TParameters parameters, ClaimsPrincipal accountUser, CancellationToken cancellationToken) where TParameters : class =>
         throw new NotSupportedException();
+
+    private static ICrossTenantBindingVerifier CreateBindingVerifier(ISystemContext systemContext)
+    {
+        var chainResolver = new CrossTenantShadowUserChainResolver(systemContext);
+        var crossTenantAuthService = new CrossTenantAuthenticationService(
+            new TenantRegistry(systemContext, new Microsoft.Extensions.Caching.Memory.MemoryCache(
+                new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions())),
+            new IdentityProviderStore(new FixedTenantResolver(systemContext.GetSystemTenantRepositoryAsAdmin())),
+            new Microsoft.AspNetCore.Identity.PasswordHasher<RtUser>(),
+            chainResolver,
+            TestAncestryGuards.Create(systemContext),
+            new DenyNonAncestorsSourceTenantGrantPolicy(),
+            Options.Create(new Microsoft.AspNetCore.Identity.IdentityOptions()),
+            NullLogger<CrossTenantAuthenticationService>.Instance);
+        return new CrossTenantBindingVerifier(crossTenantAuthService, chainResolver,
+            NullLogger<CrossTenantBindingVerifier>.Instance);
+    }
 
     private object CreateHandler(string methodId) => methodId switch
     {

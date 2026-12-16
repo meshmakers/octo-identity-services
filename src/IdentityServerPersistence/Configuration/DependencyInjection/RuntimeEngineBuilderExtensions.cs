@@ -80,6 +80,7 @@ public static class RuntimeEngineBuilderExtensions
         builder.Services.AddScoped<IGroupStore, GroupStore>();
         builder.Services.AddScoped<IDataPermissionStore, DataPermissionStore>();
         builder.Services.AddScoped<ICrossTenantShadowUserChainResolver, CrossTenantShadowUserChainResolver>();
+        builder.Services.AddScoped<ICrossTenantBindingVerifier, CrossTenantBindingVerifier>();
         builder.Services.AddScoped<IGroupRoleResolver, GroupRoleResolver>();
         builder.Services.AddScoped<IClientRoleStore, ClientRoleStore>();
         // AB#8339: the tenant registry, not a tenant's own OctoTenant identity providers, decides cross-tenant ancestry.

@@ -1,3 +1,4 @@
+using IdentityServerPersistence.Services;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -107,6 +108,11 @@ public class ImpersonationHttpGoldenTests : IntegrationTestBase
         token.GetClaim(ImpersonationConstants.ActClaimType).Value.Should().Be(ActorClientId,
             "act is the only trace of the caller on the issued token");
         token.GetClaim("amr").Value.Should().Be(ImpersonationConstants.AuthenticationMethod);
+        token.Claims.Where(claim => claim.Type == "amr").Select(claim => claim.Value).Should()
+            .Equal([ImpersonationConstants.AuthenticationMethod],
+                "an impersonated identity never carries the cross-tenant provenance of a session");
+        token.Claims.Should().NotContain(claim => CrossTenantBinding.IsBindingClaimType(claim.Type),
+            "only a verified crossing binds a source identity");
 
         await GoldenFile.MatchAllAsync(ct, NormalizedSystemTenantId,
             ("impersonation-token-response",

@@ -55,7 +55,7 @@ public class TenantExchangeShadowUserProvenanceTests
         httpContextAccessor.HttpContext.Returns(httpContext);
 
         _crossTenantAuth.FindUserNameByIdInTenantAsync(SiblingTenant, ShadowUserId).Returns(ShadowUserName);
-        _crossTenantAuth.FindUserIdByNameInTenantAsync(HomeTenant, "victim").Returns(HomeUserId);
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(HomeTenant, HomeUserId).Returns("victim");
         _crossTenantAuth.ValidateCrossTenantAccessAsync(TargetTenant, SiblingTenant, ShadowUserId)
             .Returns((CrossTenantAuthResult?)null);
         _crossTenantAuth.ValidateCrossTenantAccessAsync(TargetTenant, HomeTenant, HomeUserId)
@@ -109,17 +109,44 @@ public class TenantExchangeShadowUserProvenanceTests
     [InlineData(CrossTenantSignIn.AuthenticationMethod)]
     public async Task ShadowUserSessionFromItsHomeIdentity_IsJudgedAsItsHomeIdentity(string authenticationMethod)
     {
-        await ExchangeAsync(authenticationMethod);
+        await ExchangeAsync(authenticationMethod, CrossTenantBinding.ForLocalIdentity(HomeTenant, HomeUserId));
 
         await _crossTenantAuth.Received(1)
             .ValidateCrossTenantAccessAsync(TargetTenant, HomeTenant, HomeUserId);
     }
 
-    private Task<TenantExchangeProcessor.ExchangeOutcome> ExchangeAsync(string? authenticationMethod) =>
-        _sut.ProcessAsync(CreateSubjectToken(authenticationMethod), "urn:ietf:params:oauth:token-type:access_token",
-            $"tenant:{TargetTenant}", TestContext.Current.CancellationToken);
+    [Theory]
+    [InlineData(TenantExchangeProcessor.AuthenticationMethod)]
+    [InlineData(CrossTenantSignIn.AuthenticationMethod)]
+    public async Task ShadowUserSessionWithProvenanceButNoBinding_CrossesNoTenantBoundary(string authenticationMethod)
+    {
+        var outcome = await ExchangeAsync(authenticationMethod);
 
-    private string CreateSubjectToken(string? authenticationMethod)
+        outcome.Error.Should().NotBeNull("a subject token from before the binding fails closed");
+        await _crossTenantAuth.DidNotReceiveWithAnyArgs()
+            .ValidateCrossTenantAccessAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task ShadowUserSessionBoundToAnotherHomeUser_CrossesNoTenantBoundary()
+    {
+        const string malloryId = "68b0000000000000000000b9";
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(HomeTenant, malloryId).Returns("mallory");
+
+        var outcome = await ExchangeAsync(CrossTenantSignIn.AuthenticationMethod,
+            CrossTenantBinding.ForLocalIdentity(HomeTenant, malloryId));
+
+        outcome.Error.Should().NotBeNull("the token was bound to mallory, the stored name names the victim");
+        await _crossTenantAuth.DidNotReceive().ValidateCrossTenantAccessAsync(TargetTenant, HomeTenant, HomeUserId);
+    }
+
+    private Task<TenantExchangeProcessor.ExchangeOutcome> ExchangeAsync(string? authenticationMethod,
+        CrossTenantBinding? subjectBinding = null) =>
+        _sut.ProcessAsync(CreateSubjectToken(authenticationMethod, subjectBinding),
+            "urn:ietf:params:oauth:token-type:access_token", $"tenant:{TargetTenant}",
+            TestContext.Current.CancellationToken);
+
+    private string CreateSubjectToken(string? authenticationMethod, CrossTenantBinding? subjectBinding)
     {
         var subjectClaims = new Dictionary<string, object>
         {
@@ -129,6 +156,11 @@ public class TenantExchangeShadowUserProvenanceTests
         if (authenticationMethod != null)
         {
             subjectClaims[Claims.AuthenticationMethodReference] = new[] { authenticationMethod };
+        }
+
+        foreach (var bindingClaim in subjectBinding?.ToClaims() ?? [])
+        {
+            subjectClaims[bindingClaim.Type] = bindingClaim.Value;
         }
 
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor

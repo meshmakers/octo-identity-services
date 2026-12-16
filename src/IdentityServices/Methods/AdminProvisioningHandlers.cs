@@ -310,9 +310,10 @@ internal sealed class ExternalTenantUserMappingProvisionCurrentUserHandler(IServ
             return firstLogin;
         }
 
+        var callerClaims = CrossTenantMethodSupport.CallerTokenClaims(call);
         var (outcome, _) = await Provisioning.ProvisionCurrentUserAsync(parameters.TargetTenantId, userId, callerTenantId,
             null, await CrossTenantMethodSupport.CallerNameAsync(call, tenantId).ConfigureAwait(false), call.Caller,
-            cancellationToken).ConfigureAwait(false);
+            callerClaims, cancellationToken).ConfigureAwait(false);
         return FailureOf(call, outcome) is { } failure
             ? failure
             : new ExternalTenantUserMappingProvisionCurrentUserResult

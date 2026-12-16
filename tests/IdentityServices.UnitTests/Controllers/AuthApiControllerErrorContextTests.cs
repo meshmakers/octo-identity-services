@@ -90,6 +90,7 @@ public class AuthApiControllerErrorContextTests
                 Options.Create(new IdentityServerPersistence.Configuration.Options.OctoIdentityServicesOptions())),
             Substitute.For<IdentityServerPersistence.Services.IOctoTenantLoginProviders>(),
             Substitute.For<IdentityServerPersistence.Services.ICrossTenantAncestryGuard>(),
+            Substitute.For<IdentityServerPersistence.Services.ICrossTenantBindingVerifier>(),
             Substitute.For<ILogger<AuthApiController>>());
 
         _sut.ControllerContext = new ControllerContext

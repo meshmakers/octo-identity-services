@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using IdentityServerPersistence.Services;
@@ -12,9 +13,9 @@ using Meshmakers.Octo.Backend.IdentityServices.TenantApi.v1.Controllers;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
-using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
@@ -23,6 +24,7 @@ using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Shared.TestUtilities.Builders;
 using Xunit;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -153,11 +155,12 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         (await CreateAsync(target, source, bob, groupIds: [group.Id.ToString()])).StatusCode.Should()
             .Be(HttpStatusCode.Created);
 
-        (await ExchangeAsync(target, other, shadowInOther.Id.ToString(), subjectIsFromVerifiedHome: true)).Outcome.Error.Should()
+        var bobSession = CrossTenantSessionClaims.VerifiedFrom(source, bob.Id.ToString());
+        (await ExchangeAsync(target, other, shadowInOther.Id.ToString(), bobSession)).Outcome.Error.Should()
             .BeNull("the home identity holds a permitted grant");
 
         await SetAllowListAsync(source, []);
-        var (refused, _) = await ExchangeAsync(target, other, shadowInOther.Id.ToString(), subjectIsFromVerifiedHome: true);
+        var (refused, _) = await ExchangeAsync(target, other, shadowInOther.Id.ToString(), bobSession);
 
         refused.Error.Should().Be(Errors.AccessDenied);
         refused.ErrorDescription.Should().StartWith(TenantExchangeProcessor.GrantNotPermittedMarker);
@@ -529,7 +532,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
 
     /// <summary>The real exchange (after subject-token validation) with T wired into the request; the roles of the result.</summary>
     private async Task<(TenantExchangeProcessor.ExchangeOutcome Outcome, IList<string> Roles)> ExchangeAsync(
-        string target, string source, string sourceUserId, bool subjectIsFromVerifiedHome = false)
+        string target, string source, string sourceUserId, IEnumerable<Claim>? subjectClaims = null)
     {
         var targetRepo = await RepositoryOfAsync(target);
         var accessor = Factory.Services.GetRequiredService<IHttpContextAccessor>();
@@ -541,7 +544,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         try
         {
             var outcome = await scope.ServiceProvider.GetRequiredService<TenantExchangeProcessor>()
-                .ExchangeAsync(source, sourceUserId, target, subjectHasSecondFactor: false, subjectIsFromVerifiedHome);
+                .ExchangeAsync(source, sourceUserId, target, subjectHasSecondFactor: false, subjectClaims);
             IList<string> roles = outcome.ShadowUser == null ? [] : await RolesInAsync(targetRepo, outcome.ShadowUser);
             return (outcome, roles);
         }

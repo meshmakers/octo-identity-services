@@ -70,6 +70,47 @@ public class OctoSignInManagerRefreshTests
         SecondFactorEvidence.IsPresent(_signedInPrincipal.Claims).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task Refresh_KeepsTheCrossTenantBindingOfTheSession()
+    {
+        var binding = new CrossTenantBinding("middle", "68b0000000000000000000d1", "home", "68b0000000000000000000d2");
+        SessionWith([.. CrossTenantSignIn.SessionClaims(secondFactorVerified: false, binding)]);
+
+        await CreateManager().RefreshSignInAsync(new RtUserBuilder().WithUserName("xt_middle_xt_home_alice").Build());
+
+        CrossTenantBinding.Read(_signedInPrincipal!.Claims).Should().Be(binding);
+    }
+
+    [Fact]
+    public async Task Refresh_WithoutAnAuthenticatedSession_FallsBackWithoutProvenanceOrBinding()
+    {
+        _authenticationService.AuthenticateAsync(Arg.Any<HttpContext>(), Arg.Any<string>())
+            .Returns(AuthenticateResult.NoResult());
+
+        await CreateManager().RefreshSignInAsync(new RtUserBuilder().WithUserName("xt_home_alice").Build());
+
+        AssertNoCrossTenantSessionClaims();
+    }
+
+    [Fact]
+    public async Task Refresh_OfAnotherUsersSession_FallsBackWithoutCarryingItsProvenanceOrBinding()
+    {
+        SessionWith([.. CrossTenantSignIn.SessionClaims(secondFactorVerified: true,
+            CrossTenantBinding.ForLocalIdentity("home", "68b0000000000000000000d2"))]);
+        _userManager.GetUserIdAsync(Arg.Any<RtUser>()).Returns("68b0000000000000000000ff");
+
+        await CreateManager().RefreshSignInAsync(new RtUserBuilder().WithUserName("xt_home_mallory").Build());
+
+        AssertNoCrossTenantSessionClaims();
+    }
+
+    private void AssertNoCrossTenantSessionClaims()
+    {
+        var signedInClaims = _signedInPrincipal?.Claims.ToList() ?? [];
+        CrossTenantSignIn.IsFromVerifiedHomeIdentity(signedInClaims).Should().BeFalse();
+        signedInClaims.Should().NotContain(claim => CrossTenantBinding.IsBindingClaimType(claim.Type));
+    }
+
     private void SessionWith(params Claim[] authenticationMethods)
     {
         var sessionIdentity = new ClaimsIdentity(

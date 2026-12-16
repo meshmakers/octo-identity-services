@@ -79,5 +79,6 @@ public class AdminProvisioningDeleteAuditTests
     private AdminProvisioningService Service() => new(_systemContext,
         Substitute.For<IDynamicAuthSchemeService>(), Substitute.For<ICrossTenantShadowUserChainResolver>(),
         Substitute.For<ICrossTenantAncestryGuard>(), _audit, Substitute.For<IRoleChangeGuard>(),
+        Substitute.For<ICrossTenantBindingVerifier>(),
         NullLogger<AdminProvisioningService>.Instance);
 }

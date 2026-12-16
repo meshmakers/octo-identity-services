@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using FluentAssertions;
 using IdentityServerPersistence.Configuration.Options;
 using IdentityServerPersistence.Services;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using OpenIddict.Server;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
+using Shared.TestUtilities.Builders;
 using Shared.TestUtilities.Fakes;
 using Xunit;
 
@@ -44,6 +46,11 @@ public class TenantExchangeSourceSelectionTests
     // The tenant registry the shadow user names are unwound against (AB#5708).
     private readonly RegisteredTenantsShadowUserChainResolver _registry = new(Target, Source, Home);
 
+    private readonly IIdentityAuditService _auditService = Substitute.For<IIdentityAuditService>();
+
+    private readonly Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit.ICrossTenantGrantAuditRecorder _grantAudit =
+        Substitute.For<Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit.ICrossTenantGrantAuditRecorder>();
+
     private readonly TenantExchangeProcessor _sut;
 
     public TenantExchangeSourceSelectionTests()
@@ -71,8 +78,8 @@ public class TenantExchangeSourceSelectionTests
                 Substitute.For<IServiceProvider>(),
                 Substitute.For<ILogger<UserManager<RtUser>>>()),
             Substitute.For<IHttpContextAccessor>(),
-            Substitute.For<IIdentityAuditService>(),
-            Substitute.For<Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit.ICrossTenantGrantAuditRecorder>(),
+            _auditService,
+            _grantAudit,
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.OpenIddict.IGrantTenantGenerationGuard>(),
             Substitute.For<IdentityServerPersistence.Services.ServiceAccountExchange.IServiceAccountExchangeGate>(),
             Substitute.For<ILogger<TenantExchangeProcessor>>());
@@ -101,8 +108,11 @@ public class TenantExchangeSourceSelectionTests
     private void SourceIsShadowUser()
     {
         _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns(ShadowUserName);
-        _crossTenantAuth.FindUserIdByNameInTenantAsync(Home, "admin").Returns(HomeUserId);
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(Home, HomeUserId).Returns("admin");
     }
+
+    private static IReadOnlyList<Claim> VerifiedHomeSession(string homeTenantId = Home, string homeUserId = HomeUserId)
+        => CrossTenantSessionClaims.VerifiedFrom(homeTenantId, homeUserId);
 
     [Fact]
     public async Task NestedShadowUser_WithMappingOnTheImmediateSource_ExchangesFromThatSource()
@@ -116,7 +126,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns((RtExternalTenantUserMapping?)null);
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession());
 
         // Assert
         result.Should().NotBeNull();
@@ -134,7 +144,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession());
 
         // Assert
         result.Should().NotBeNull();
@@ -151,7 +161,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
         _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns(Mapping());
 
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: false);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: []);
 
         result.Should().BeNull();
         await _crossTenantAuth.DidNotReceive().FindUserIdByNameInTenantAsync(Home, Arg.Any<string>());
@@ -173,13 +183,13 @@ public class TenantExchangeSourceSelectionTests
             });
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: false);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: []);
 
         result.Should().BeNull();
     }
 
     [Fact]
-    public async Task ShadowSource_WithAVerifiedHomeSession_PassesTheGatesShadowNameCheck()
+    public async Task ShadowSource_WhoseNameLookupFailed_IsRefusedEvenWithABinding()
     {
         _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns((string?)null);
         _crossTenantAuth.ValidateCrossTenantAccessAsync(Target, Source, SourceUserId)
@@ -191,10 +201,57 @@ public class TenantExchangeSourceSelectionTests
             });
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId,
+            subjectClaims: VerifiedHomeSession());
 
-        result.Should().NotBeNull();
-        result!.SourceUserId.Should().Be(SourceUserId);
+        result.Should().BeNull("a binding cannot be checked against a name that could not be read");
+    }
+
+    [Fact]
+    public async Task ShadowSource_WithAProvenanceButNoBinding_IsRefused()
+    {
+        SourceIsShadowUser();
+        GateAllows(Source, SourceUserId);
+        GateAllows(Home, HomeUserId);
+        _mappingStore.FindBySourceUserAsync(Arg.Any<string>(), Arg.Any<string>()).Returns(Mapping());
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId,
+            subjectClaims: CrossTenantSessionClaims.ProvenanceWithoutBinding());
+
+        result.Should().BeNull("a session from before the binding fails closed and signs in again");
+        await _crossTenantAuth.DidNotReceiveWithAnyArgs().ValidateCrossTenantAccessAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task Exchange_OfAShadowSessionWithoutABinding_IsAuditedAsNotFromAHomeIdentity()
+    {
+        const string reason = "session not established from a home identity";
+        SourceIsShadowUser();
+
+        var outcome = await _sut.ExchangeAsync(Source, SourceUserId, Target, subjectHasSecondFactor: false,
+            subjectClaims: CrossTenantSessionClaims.ProvenanceWithoutBinding());
+
+        outcome.Error.Should().Be(global::OpenIddict.Abstractions.OpenIddictConstants.Errors.AccessDenied);
+        outcome.ShadowUser.Should().BeNull();
+        await _grantAudit.Received(1).RecordExchangeRefusedAsync(Target, Source, SourceUserId, reason);
+        await _auditService.Received(1).StoreFailureAsync("Token Exchange Failure",
+            Arg.Is<string>(message => message.EndsWith(reason, StringComparison.Ordinal)));
+        await _crossTenantAuth.DidNotReceiveWithAnyArgs().ValidateCrossTenantAccessAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task ShadowSource_WithABindingToAnotherHomeUser_IsRefused()
+    {
+        const string victimUserId = "victim-1";
+        SourceIsShadowUser();
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(Home, victimUserId).Returns("victim");
+        GateAllows(Home, victimUserId);
+        _mappingStore.FindBySourceUserAsync(Home, victimUserId).Returns(Mapping());
+
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId,
+            subjectClaims: VerifiedHomeSession(homeUserId: victimUserId));
+
+        result.Should().BeNull("the bound home user is not the one the shadow user's name unwinds to");
+        await _crossTenantAuth.DidNotReceive().ValidateCrossTenantAccessAsync(Target, Home, victimUserId);
     }
 
     [Fact]
@@ -204,7 +261,7 @@ public class TenantExchangeSourceSelectionTests
         GateAllows(Source, SourceUserId);
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: false);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: []);
 
         result.Should().NotBeNull();
         result!.SourceUserId.Should().Be(SourceUserId);
@@ -222,7 +279,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Home, HomeUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession());
 
         // Assert
         result.Should().NotBeNull();
@@ -240,7 +297,7 @@ public class TenantExchangeSourceSelectionTests
             .Returns((RtExternalTenantUserMapping?)null);
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession());
 
         // Assert
         result.Should().NotBeNull();
@@ -256,7 +313,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession());
 
         // Assert
         result.Should().NotBeNull();
@@ -273,28 +330,24 @@ public class TenantExchangeSourceSelectionTests
         GateDenies(Home, HomeUserId);
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession());
 
         // Assert
         result.Should().BeNull();
     }
 
     [Fact]
-    public async Task UnresolvableHomeIdentity_DoesNotBlockAnAuthorizedImmediateSource()
+    public async Task UnresolvableHomeIdentity_RefusesTheShadowSession()
     {
-        // Arrange: the shadow name points at a home user that no longer exists. That used to deny the
-        // exchange outright, even when the immediate source was a perfectly good ancestor.
         _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns(ShadowUserName);
-        _crossTenantAuth.FindUserIdByNameInTenantAsync(Home, "admin").Returns((string?)null);
+        _crossTenantAuth.FindUserNameByIdInTenantAsync(Home, HomeUserId).Returns((string?)null);
         GateAllows(Source, SourceUserId);
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
-        // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId,
+            subjectClaims: VerifiedHomeSession());
 
-        // Assert
-        result.Should().NotBeNull();
-        result!.SourceTenantId.Should().Be(Source);
+        result.Should().BeNull("the bound home user no longer exists, so the binding cannot be confirmed");
     }
 
     // ---------- AB#5708: registry-aware home identity ----------
@@ -306,13 +359,13 @@ public class TenantExchangeSourceSelectionTests
         // xt_home_tenant_admin; the first-separator split read it as user "tenant_admin" of "home".
         _registry.Register("home_tenant");
         _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns("xt_home_tenant_admin");
-        _crossTenantAuth.FindUserIdByNameInTenantAsync("home_tenant", "admin").Returns(HomeUserId);
+        _crossTenantAuth.FindUserNameByIdInTenantAsync("home_tenant", HomeUserId).Returns("admin");
         GateDenies(Source, SourceUserId);
         GateAllows("home_tenant", HomeUserId);
         _mappingStore.FindBySourceUserAsync("home_tenant", HomeUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession("home_tenant"));
 
         // Assert
         result.Should().NotBeNull();
@@ -337,7 +390,7 @@ public class TenantExchangeSourceSelectionTests
         _mappingStore.FindBySourceUserAsync("acme", victimUserId).Returns(Mapping());
 
         // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectClaims: VerifiedHomeSession());
 
         // Assert
         result.Should().BeNull("an ambiguous shadow name must not unwind to anybody's identity");
@@ -346,19 +399,15 @@ public class TenantExchangeSourceSelectionTests
     }
 
     [Fact]
-    public async Task UnregisteredHomeTenant_YieldsNoHomeCandidate()
+    public async Task UnregisteredHomeTenant_RefusesTheShadowSession()
     {
-        // Arrange: the prefix names no registered tenant (deleted tenant / malformed name).
         _crossTenantAuth.FindUserNameByIdInTenantAsync(Source, SourceUserId).Returns("xt_gone_admin");
         GateAllows(Source, SourceUserId);
         _mappingStore.FindBySourceUserAsync(Source, SourceUserId).Returns(Mapping());
 
-        // Act
-        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId, subjectIsFromVerifiedHome: true);
+        var result = await _sut.ResolveExchangeSourceAsync(Target, Source, SourceUserId,
+            subjectClaims: VerifiedHomeSession());
 
-        // Assert
-        result.Should().NotBeNull();
-        result!.SourceTenantId.Should().Be(Source);
-        await _crossTenantAuth.DidNotReceive().FindUserIdByNameInTenantAsync(Arg.Any<string>(), Arg.Any<string>());
+        result.Should().BeNull("a name that unwinds to no registered tenant cannot match its binding");
     }
 }
