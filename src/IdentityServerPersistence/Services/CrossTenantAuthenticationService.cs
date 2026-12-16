@@ -528,7 +528,7 @@ public class CrossTenantAuthenticationService(
     {
         var resolver = new FixedTenantRepositoryResolver(targetRepository);
         var groupRoleResolver = new GroupRoleResolver(new GroupStore(resolver),
-            new ExternalTenantUserMappingStore(resolver), shadowUserChainResolver);
+            new ExternalTenantUserMappingStore(resolver));
 
         var roleIds = new HashSet<string>(await groupRoleResolver.ResolveEffectiveRoleIdsAsync(mapping.RtId.ToString()));
         if (mapping.MappedRoleIds != null)

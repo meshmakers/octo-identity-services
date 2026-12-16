@@ -406,7 +406,6 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
                 NullLogger<CrossTenantUserProvisioningService>.Instance),
             chainResolver,
             mappingStore,
-            userManager,
             Substitute.For<IHttpContextAccessor>(),
             Substitute.For<IIdentityAuditService>(),
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit.ICrossTenantGrantAuditRecorder>(),
@@ -419,7 +418,7 @@ public class CrossTenantAncestryIntegrationTests : IClassFixture<IdentityService
         CrossTenantShadowUserChainResolver chainResolver)
     {
         var groupRoleResolver = new GroupRoleResolver(new GroupStore(resolver),
-            new ExternalTenantUserMappingStore(resolver), chainResolver);
+            new ExternalTenantUserMappingStore(resolver));
         return new UserManager<RtUser>(
             new OctoUserStore(resolver, groupRoleResolver, null),
             Options.Create(new IdentityOptions()),

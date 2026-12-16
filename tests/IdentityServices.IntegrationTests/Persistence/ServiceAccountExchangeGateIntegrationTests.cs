@@ -481,7 +481,6 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
             new TenantRegistry(systemContext, new MemoryCache(new MemoryCacheOptions())),
             policy,
             _mirrors,
-            new CrossTenantShadowUserChainResolver(systemContext),
             NullLogger<ServiceAccountExchangeGate>.Instance);
     }
 
@@ -602,8 +601,7 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
 
         var resolver = new FixedTenantResolver(repo);
         var roleStore = new ClientRoleStore(resolver,
-            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver),
-                new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext())),
+            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver)),
             NullLogger<ClientRoleStore>.Instance);
         await roleStore.AddRoleAsync(clientRtId, roleName);
     }

@@ -134,7 +134,6 @@ public sealed class ServiceAccountExchangeGate(
     ITenantRegistry tenantRegistry,
     ISourceTenantGrantPolicy grantPolicy,
     IClientMirrorProvisioningService clientMirrorProvisioningService,
-    ICrossTenantShadowUserChainResolver shadowUserChainResolver,
     ILogger<ServiceAccountExchangeGate> logger) : IServiceAccountExchangeGate
 {
     /// <summary>The API scope of an agent's service-account client (System.Identity.Bootstrap).</summary>
@@ -375,8 +374,7 @@ public sealed class ServiceAccountExchangeGate(
     {
         var resolver = new FixedTenantRepositoryResolver(repository);
         var roleStore = new ClientRoleStore(resolver,
-            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver),
-                shadowUserChainResolver),
+            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver)),
             NullLogger<ClientRoleStore>.Instance);
         return await roleStore.GetEffectiveRoleNamesAsync(client.RtId);
     }

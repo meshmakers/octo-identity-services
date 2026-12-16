@@ -138,8 +138,7 @@ public class AssociationDuplicateRevokeIntegrationTests : IClassFixture<Identity
         var repo = _fixture.GetSystemContext().GetSystemTenantRepositoryAsAdmin();
         var resolver = new FixedTenantResolver(repo);
         var groupStore = new GroupStore(resolver);
-        var groupRoleResolver = new GroupRoleResolver(groupStore, new ExternalTenantUserMappingStore(resolver),
-            new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext()));
+        var groupRoleResolver = new GroupRoleResolver(groupStore, new ExternalTenantUserMappingStore(resolver));
         var clientRoleStore = new ClientRoleStore(resolver, groupRoleResolver, NullLogger<ClientRoleStore>.Instance);
         return (clientRoleStore, groupStore, repo);
     }

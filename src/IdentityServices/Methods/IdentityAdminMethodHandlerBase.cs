@@ -42,8 +42,42 @@ internal static class IdentityMethodCallerRules
     public static RoleChangeCaller ToRoleChangeCaller(CkMethodPrincipal? principal, string? callerAccessToken = null) =>
         new(principal?.SubjectId, principal?.ClientId, principal?.Roles ?? [])
         {
-            HasNoActor = HasNoActor(principal, callerAccessToken)
+            HasNoActor = HasNoActor(principal, callerAccessToken),
+            BoundIdentities = RoleChangeCaller.BoundIdentitiesOf(TokenClaims(principal, callerAccessToken))
         };
+
+    /// <summary>
+    ///     The claims of the caller's token: from the REST facade's record of the HTTP principal, else from the forwarded
+    ///     access token when it is readable; none otherwise.
+    /// </summary>
+    private static IReadOnlyList<System.Security.Claims.Claim> TokenClaims(CkMethodPrincipal? principal,
+        string? callerAccessToken)
+    {
+        if (principal == null)
+        {
+            return [];
+        }
+
+        if (RestFacadePrincipals.TokenClaims(principal) is { } facadeClaims)
+        {
+            return facadeClaims;
+        }
+
+        if (string.IsNullOrWhiteSpace(callerAccessToken))
+        {
+            return [];
+        }
+
+        try
+        {
+            var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(callerAccessToken);
+            return token.IsEncrypted ? [] : token.Claims.ToList();
+        }
+        catch (ArgumentException)
+        {
+            return [];
+        }
+    }
 
     /// <summary>
     ///     <c>true</c> only when the caller's token is known to carry no <c>act</c> claim. A REST facade principal of

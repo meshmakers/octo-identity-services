@@ -305,8 +305,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     [Theory]
     [InlineData("group")]
     [InlineData("nested-group")]
-    [InlineData("mapping")]
-    public async Task LastAdministrator_DeleteAndMergeSource_OfAHolderOnlyThroughAGroupNestedGroupOrMapping_AreRefused(
+    public async Task LastAdministrator_DeleteAndMergeSource_OfAHolderOnlyThroughAGroupOrNestedGroup_AreRefused(
         string path)
     {
         await ClearAdministratorsAsync();
@@ -324,8 +323,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 await AddGroupMemberAsync(parent, admin);
                 break;
             default:
-                admin = await NewShadowUserWithMappedUserManagementAsync();
-                break;
+                throw new ArgumentOutOfRangeException(nameof(path), path, null);
         }
 
         var keeper = await NewUserAsync();
@@ -340,6 +338,21 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         await AssertProblemAsync(delete, HttpStatusCode.Conflict, "last-administrator");
         await AssertProblemAsync(merge, HttpStatusCode.Conflict, "last-administrator");
         (await FindUserAsync(admin.UserName!)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task LastAdministrator_DeletingAShadowUserAdministeringThroughItsMapping_Succeeds_TheMappingStays()
+    {
+        await ClearAdministratorsAsync();
+        var shadow = await NewShadowUserWithMappedUserManagementAsync();
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"users/{shadow.UserName}"),
+            TestContext.Current.CancellationToken);
+
+        delete.StatusCode.Should().Be(HttpStatusCode.OK,
+            "the mapping, not the shadow user, carries the administration; the next session of its identity gets it again");
     }
 
     [Fact]
@@ -362,7 +375,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
 
     [Theory]
     [MemberData(nameof(Transports))]
-    public async Task LastAdministrator_ASecondHolder_ThroughAGroup_NestedGroup_OrMapping_AllowsTheRemoval(
+    public async Task LastAdministrator_ASecondHolder_ThroughAGroupOrNestedGroup_AllowsTheRemoval_AShadowUsersMappingDoesNot(
         string transport)
     {
         var t = Transport(transport);
@@ -385,11 +398,12 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         await AddGroupMemberAsync(parent, await NewUserAsync());
         (await t.RemoveAsync(caller, admin, UserManagement)).Should().Be(Accepted, "a nested group grants it");
 
-        // through an external tenant user mapping of a cross-tenant (xt_) shadow user
+        // a mapping of a cross-tenant (xt_) shadow user is no other holder: its roles follow the identity bound to a session
         await ClearAdministratorsAsync();
         admin = await NewUserAsync(UserManagement);
         await NewShadowUserWithMappedUserManagementAsync();
-        (await t.RemoveAsync(caller, admin, UserManagement)).Should().Be(Accepted, "a shadow user holds it through its mapping");
+        (await t.RemoveAsync(caller, admin, UserManagement)).Should().Be(
+            Refused("last-administrator"), "no session is known for the shadow user");
     }
 
     [Theory]

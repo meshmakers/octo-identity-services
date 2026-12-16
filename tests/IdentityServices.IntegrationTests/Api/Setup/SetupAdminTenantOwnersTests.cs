@@ -103,7 +103,7 @@ public class SetupAdminTenantOwnersTests : IntegrationTestBase
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<RtRole>>();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
         var effective = await scope.ServiceProvider.GetRequiredService<IGroupRoleResolver>()
-            .ResolveEffectiveUserRoleIdsAsync(admin.RtId.ToString(), admin.UserName);
+            .ResolveEffectiveUserRoleIdsAsync(admin.RtId.ToString(), admin.UserName, verifiedBinding: null);
         var secretManagement = await roleManager.FindByNameAsync(CommonConstants.SecretManagementRole);
         effective.Should().Contain(secretManagement!.RtId.ToString());
         (await MembersAsync(owners)).Should().Contain(admin.RtId.ToString());
@@ -166,7 +166,7 @@ public class SetupAdminTenantOwnersTests : IntegrationTestBase
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<RtRole>>();
         var names = new HashSet<string>(await userManager.GetRolesAsync(admin), StringComparer.OrdinalIgnoreCase);
         var groupRoleIds = await scope.ServiceProvider.GetRequiredService<IGroupRoleResolver>()
-            .ResolveEffectiveUserRoleIdsAsync(admin.RtId.ToString(), admin.UserName);
+            .ResolveEffectiveUserRoleIdsAsync(admin.RtId.ToString(), admin.UserName, verifiedBinding: null);
         foreach (var roleId in groupRoleIds)
         {
             var role = await roleManager.FindByIdAsync(roleId);

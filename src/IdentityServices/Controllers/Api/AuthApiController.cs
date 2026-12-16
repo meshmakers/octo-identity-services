@@ -49,7 +49,6 @@ public class AuthApiController(
     IDataProtectionProvider dataProtectionProvider,
     ICrossTenantUserProvisioningService crossTenantUserProvisioningService,
     ICrossTenantSecondFactorVerifier crossTenantSecondFactorVerifier,
-    ICrossTenantShadowUserChainResolver shadowUserChainResolver,
     IOptionsMonitor<CookieAuthenticationOptions> cookieOptions,
     IOptions<OctoSystemConfiguration> systemConfiguration,
     IUserCredentialChangeService userCredentialChangeService,
@@ -442,7 +441,14 @@ public class AuthApiController(
                 // tenant before that user's second factor is verified (login-2fa / login-2fa-email /
                 // login-recovery, against the source tenant). The self-registration gate is judged first, so a
                 // user who may not enter this tenant anyway is not asked for a code.
-                if (await CheckCrossTenantSelfRegistrationAsync(crossTenantResult) is { } denied)
+                var passwordSourceBinding = await bindingVerifier.VerifyBindingAsync(crossTenantResult.SourceTenantId,
+                    crossTenantResult.SourceUserId, crossTenantResult.SourceUserName, binding: null);
+                if (passwordSourceBinding == null)
+                {
+                    return new LoginResultDto { Success = false, ErrorMessage = "Cross-tenant access denied" };
+                }
+
+                if (await CheckCrossTenantSelfRegistrationAsync(crossTenantResult, passwordSourceBinding) is { } denied)
                 {
                     return new LoginResultDto { Success = false, ErrorMessage = denied };
                 }
@@ -1674,12 +1680,15 @@ public class AuthApiController(
     /// Self-registration gate of the cross-tenant providers (AB#5015): <c>null</c> when the person may enter, else
     /// the denial message. Any shadow user of this person counts, whichever login path created it (AB#5708).
     /// </summary>
-    private async Task<string?> CheckCrossTenantSelfRegistrationAsync(CrossTenantAuthResult crossTenantResult)
+    private async Task<string?> CheckCrossTenantSelfRegistrationAsync(CrossTenantAuthResult crossTenantResult,
+        CrossTenantBinding sourceBinding)
     {
+        var sessionBinding = CrossTenantBinding.ForCrossing(crossTenantResult.SourceTenantId,
+            crossTenantResult.SourceUserId, sourceBinding);
         var provider = await FindOctoTenantProviderAsync(crossTenantResult.SourceTenantId);
         var existing = await crossTenantUserProvisioningService.FindCrossTenantUserAsync(crossTenantResult);
         if (existing == null && provider is { AllowSelfRegistration: false } &&
-            !await IsExplicitlyProvisionedAsync(crossTenantResult))
+            !await crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(crossTenantResult, sessionBinding))
         {
             logger.LogWarning("Self-registration denied for cross-tenant user '{UserName}' from tenant '{SourceTenant}'",
                 crossTenantResult.SourceUserName, crossTenantResult.SourceTenantId);
@@ -1710,7 +1719,7 @@ public class AuthApiController(
             return (null, "Cross-tenant access denied");
         }
 
-        if (await CheckCrossTenantSelfRegistrationAsync(crossTenantResult) is { } denied)
+        if (await CheckCrossTenantSelfRegistrationAsync(crossTenantResult, sourceBinding) is { } denied)
         {
             return (null, denied);
         }
@@ -1887,27 +1896,26 @@ public class AuthApiController(
     }
 
     /// <summary>
-    /// AB#7815: the caller's own identity in <paramref name="sourceTenantId" /> — the tier of the signed-in user's
-    /// <c>xt_</c> name chain that lives there, resolved to its user id. <c>null</c> when the caller has no identity
-    /// there (a local user, or a chain that does not pass through that tenant).
+    /// The caller's own identity in <paramref name="sourceTenantId" />, read from the binding verified for the session:
+    /// the bound source or the bound home identity, by id. <c>null</c> for a local user and for any other tenant, an
+    /// intermediate tier of a longer chain included: its user is known only by name.
     /// </summary>
-    private async Task<(string TenantId, string UserId)?> ResolveCallerSourceIdentityAsync(RtUser caller,
-        string sourceTenantId)
+    private static (string TenantId, string UserId)? ResolveCallerSourceIdentity(RtUser caller,
+        CrossTenantBinding callerBinding, string sourceTenantId)
     {
-        if (string.IsNullOrEmpty(sourceTenantId))
+        if (string.IsNullOrEmpty(sourceTenantId) || !CrossTenantShadowUserName.IsShadowUserName(caller.UserName))
         {
             return null;
         }
 
-        foreach (var (tenantId, userName) in await shadowUserChainResolver.GetSourceChainAsync(caller.UserName))
+        if (string.Equals(callerBinding.SourceTenantId, sourceTenantId, StringComparison.OrdinalIgnoreCase))
         {
-            if (!string.Equals(tenantId, sourceTenantId, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
+            return (callerBinding.SourceTenantId, callerBinding.SourceUserId);
+        }
 
-            var userId = await crossTenantAuthService.FindUserIdByNameInTenantAsync(tenantId, userName);
-            return userId == null ? null : (tenantId, userId);
+        if (string.Equals(callerBinding.HomeTenantId, sourceTenantId, StringComparison.OrdinalIgnoreCase))
+        {
+            return (callerBinding.HomeTenantId, callerBinding.HomeUserId);
         }
 
         return null;
@@ -1920,8 +1928,6 @@ public class AuthApiController(
     /// provisioning, not self-registration: the first login must be allowed to create the local
     /// shadow user even when the provider disallows self-registration (AB#5015).
     /// </summary>
-    private Task<bool> IsExplicitlyProvisionedAsync(CrossTenantAuthResult crossTenantResult)
-        => crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(crossTenantResult);
 
     /// <summary>
     /// Returns child tenants where the current user has role mappings.
@@ -1975,9 +1981,9 @@ public class AuthApiController(
             return Unauthorized();
         }
 
-        // AB#7815: the source identity is the caller's OWN, proven by the session — a tier of the signed-in user's
-        // xt_ name chain — never the request body's. The body may only name the tier (tenant) and, optionally,
-        // repeat the user id of that tier; any other user id is refused.
+        // AB#7815: the source identity is the caller's OWN, proven by the session's verified binding (its bound source
+        // or home identity) — never the request body's. The body may only name the tenant and, optionally, repeat the
+        // user id bound there; any other user id is refused.
         var caller = await userManager.FindByIdAsync(currentUserId);
         var callerBinding = caller == null
             ? null
@@ -1998,7 +2004,7 @@ public class AuthApiController(
 
         var source = caller == null || callerBinding == null
             ? null
-            : await ResolveCallerSourceIdentityAsync(caller, request.SourceTenantId);
+            : ResolveCallerSourceIdentity(caller, callerBinding, request.SourceTenantId);
         if (source == null ||
             (!string.IsNullOrEmpty(request.SourceUserId) &&
              !string.Equals(request.SourceUserId, source.Value.UserId, StringComparison.Ordinal)))
@@ -2040,7 +2046,7 @@ public class AuthApiController(
 
         // AB#8439: the switch creates a shadow user only under the same self-registration gate as the login, and
         // never writes an ExternalTenantUserMapping (see SignInCrossTenantUserAsync).
-        if (await CheckCrossTenantSelfRegistrationAsync(crossTenantResult) is { } denied)
+        if (await CheckCrossTenantSelfRegistrationAsync(crossTenantResult, callerBinding!) is { } denied)
         {
             return new TenantSwitchResultDto
             {
@@ -2066,7 +2072,7 @@ public class AuthApiController(
         await SignInWithEvidenceAsync(localUser, isPersistent: false, secondFactorVerified, switchedBinding);
 
         // Get the roles for the response
-        var roles = await userManager.GetRolesAsync(localUser);
+        var roles = await crossTenantUserProvisioningService.GetRolesOfSessionUserAsync(localUser, switchedBinding);
 
         return new TenantSwitchResultDto
         {

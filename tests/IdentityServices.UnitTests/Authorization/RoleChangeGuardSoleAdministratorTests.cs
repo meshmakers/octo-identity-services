@@ -453,7 +453,7 @@ public class RoleChangeGuardSoleAdministratorTests
     public async Task T3_DirectRemovalOfAnotherAdministrator_RecordsTheReduction()
     {
         _directHolders.Add(_bob);
-        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(default!, default).ReturnsForAnyArgs(new HashSet<string>());
+        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(default!, default, default).ReturnsForAnyArgs(new HashSet<string>());
 
         var decision = await _sut.EvaluateAsync(new RoleChangeRequest(Alice(), _bob, [UserManagement], []),
             TestContext.Current.CancellationToken);
@@ -466,7 +466,7 @@ public class RoleChangeGuardSoleAdministratorTests
     public async Task T3_DeletingOrMergingAwayAnotherAdministrator_RecordsTheReduction()
     {
         _directHolders.Add(_bob);
-        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(default!, default).ReturnsForAnyArgs(new HashSet<string>());
+        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(default!, default, default).ReturnsForAnyArgs(new HashSet<string>());
 
         // A user delete and the merge source both reach the guard as a deletion (DirectRolesAfter null).
         var decision = await _sut.EvaluateAsync(new RoleChangeRequest(Alice(), _bob, [UserManagement], null),
@@ -524,20 +524,57 @@ public class RoleChangeGuardSoleAdministratorTests
     }
 
     [Fact]
-    public async Task T3_MappingUpdate_RecordsTheReduction()
+    public async Task T3_MappingUpdate_RecordsTheReductionOfTheMapping()
     {
-        var shadow = AddShadowUser(_userManagement);
+        AddShadowUser(_userManagement);
+        var mappingId = _mappings[0].RtId.ToString();
 
-        await ShouldRecordGraphReduction(
-            new RoleGraphChange.MappingRoles(_mappings[0].RtId.ToString(), null, null, []), shadow);
+        var decision = await _sut.EvaluateAsync(Alice(),
+            new RoleGraphChange.MappingRoles(mappingId, null, null, []), TestContext.Current.CancellationToken);
+
+        decision.IsAllowed.Should().BeTrue();
+        await ShouldHaveRecordedPath(mappingId);
     }
 
     [Fact]
-    public async Task T3_MappingDelete_RecordsTheReduction()
+    public async Task T3_MappingDelete_RecordsTheReductionOfTheMapping()
     {
-        var shadow = AddShadowUser(_userManagement);
+        AddShadowUser(_userManagement);
+        var mappingId = _mappings[0].RtId.ToString();
 
-        await ShouldRecordGraphReduction(new RoleGraphChange.MappingDeleted(_mappings[0].RtId.ToString()), shadow);
+        var decision = await _sut.EvaluateAsync(Alice(), new RoleGraphChange.MappingDeleted(mappingId),
+            TestContext.Current.CancellationToken);
+
+        decision.IsAllowed.Should().BeTrue();
+        await ShouldHaveRecordedPath(mappingId);
+    }
+
+    [Fact]
+    public async Task MappingOnlyAdministration_DeletingTheLastAdministratorMapping_IsRefused()
+    {
+        _groupStore.GetMemberUserIdsAsync(_owners.RtId).Returns([]);
+        AddShadowUser(_userManagement);
+        var client = new RoleChangeCaller(null, "svc", [UserManagement]);
+
+        var decision = await _sut.EvaluateAsync(client,
+            new RoleGraphChange.MappingDeleted(_mappings[0].RtId.ToString()), TestContext.Current.CancellationToken);
+
+        decision.Reason.Should().Be(RoleChangeReasons.LastAdministrator);
+        await _records.DidNotReceiveWithAnyArgs().RecordReductionAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task MappingOnlyAdministration_AChangeThatKeepsTheMapping_IsAllowed()
+    {
+        _groupStore.GetMemberUserIdsAsync(_owners.RtId).Returns([]);
+        AddShadowUser(_userManagement);
+        var client = new RoleChangeCaller(null, "svc", [UserManagement]);
+
+        var decision = await _sut.EvaluateAsync(client,
+            new RoleGraphChange.MemberAdded(Id(_accountingGroup), GroupMemberKind.User, Id(_bob)),
+            TestContext.Current.CancellationToken);
+
+        decision.IsAllowed.Should().BeTrue();
     }
 
     [Theory]
@@ -592,6 +629,10 @@ public class RoleChangeGuardSoleAdministratorTests
         decision.IsAllowed.Should().BeTrue();
         await ShouldHaveRecorded(removed ?? _bob);
     }
+
+    private Task ShouldHaveRecordedPath(string removedPathId) =>
+        _records.Received(1).RecordReductionAsync(Arg.Any<RoleChangeCaller>(),
+            Arg.Is<IReadOnlyCollection<string>>(h => h.SequenceEqual(new[] { removedPathId })), Arg.Any<string>());
 
     private Task ShouldHaveRecorded(RtUser removed) =>
         _records.Received(1).RecordReductionAsync(Arg.Any<RoleChangeCaller>(),
@@ -743,7 +784,7 @@ public class RoleChangeGuardSoleAdministratorTests
     [Fact]
     public async Task T6_SoleAdministratorRemovingTheirOwnUserManagement_IsStillRefused_BeforeAndAfterTheException()
     {
-        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(default!, default).ReturnsForAnyArgs(new HashSet<string>());
+        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(default!, default, default).ReturnsForAnyArgs(new HashSet<string>());
         _directHolders.Add(_alice);
         _groupStore.GetMemberUserIdsAsync(_owners.RtId).Returns([]);
 
@@ -779,7 +820,7 @@ public class RoleChangeGuardSoleAdministratorTests
     [Fact]
     public async Task T6_DeletingTheirOwnUser_IsRefused()
     {
-        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(Arg.Is(Id(_alice)), Arg.Any<string>())
+        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(Arg.Is(Id(_alice)), Arg.Any<string>(), Arg.Any<CrossTenantBinding?>())
             .Returns(new HashSet<string> { _userManagement.RtId.ToString() });
 
         var decision = await _sut.EvaluateAsync(new RoleChangeRequest(Alice(), _alice, [], null),
@@ -816,7 +857,7 @@ public class RoleChangeGuardSoleAdministratorTests
             AddGroup([], users: [_bob], children: [AddGroup([_userManagement])]);
         }
 
-        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(Arg.Any<string>(), Arg.Any<string?>())
+        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CrossTenantBinding?>())
             .Returns(ci => ci.ArgAt<string>(0) == Id(target)
                 ? new HashSet<string> { _userManagement.RtId.ToString() }
                 : new HashSet<string>());
@@ -834,7 +875,7 @@ public class RoleChangeGuardSoleAdministratorTests
     public async Task T6_DeletingAHolderThroughAGroup_WhileAnotherHolderRemains_IsAllowed()
     {
         AddGroup([_userManagement], users: [_bob]);
-        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(Arg.Any<string>(), Arg.Any<string?>())
+        _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CrossTenantBinding?>())
             .Returns(new HashSet<string> { _userManagement.RtId.ToString() });
 
         var decision = await _sut.EvaluateAsync(new RoleChangeRequest(Alice(), _bob, [], null),

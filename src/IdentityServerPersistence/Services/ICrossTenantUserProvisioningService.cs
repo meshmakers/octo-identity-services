@@ -41,16 +41,30 @@ public interface ICrossTenantUserProvisioningService
     /// Resolves, without writing anything, the role names a NEW shadow user of <paramref name="crossTenantResult"/>
     /// would hold in the current tenant: the roles its <c>ExternalTenantUserMapping</c>s grant directly and through
     /// their groups — the resolution <see cref="IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync"/> applies at
-    /// token time. Ids of deleted roles are skipped. The token exchange creates a shadow user only when this is not
-    /// empty (AB#8304), so a refused exchange leaves no <c>xt_</c> user behind. Callers check
-    /// <see cref="FindCrossTenantUserAsync"/> first: an existing shadow user may hold direct roles and group
-    /// memberships this method does not see.
+    /// token time for <paramref name="sessionBinding"/>. Ids of deleted roles are skipped. The token exchange creates a
+    /// shadow user only when this is not empty (AB#8304), so a refused exchange leaves no <c>xt_</c> user behind.
+    /// Callers check <see cref="FindCrossTenantUserAsync"/> first: an existing shadow user may hold direct roles and
+    /// group memberships this method does not see.
     /// </summary>
-    Task<IReadOnlyList<string>> ResolveRolesOfNewCrossTenantUserAsync(CrossTenantAuthResult crossTenantResult);
+    /// <param name="crossTenantResult">The verified source of the crossing.</param>
+    /// <param name="sessionBinding">The binding the new shadow user's session would carry.</param>
+    Task<IReadOnlyList<string>> ResolveRolesOfNewCrossTenantUserAsync(CrossTenantAuthResult crossTenantResult,
+        CrossTenantBinding sessionBinding);
 
     /// <summary>
-    /// True when an admin created an ExternalTenantUserMapping in the current tenant for the source
-    /// user or for any identity its xt_ chain unwinds to (explicit provisioning, AB#5015/AB#5708).
+    /// The role names <paramref name="user"/> holds in the current tenant in a session verified for
+    /// <paramref name="verifiedBinding"/>: its direct and group roles, and for a shadow user the roles of the
+    /// <c>ExternalTenantUserMapping</c>s of the bound source and home identity. Without a binding a shadow user gets no
+    /// mapping role. Ids of deleted roles are skipped.
     /// </summary>
-    Task<bool> IsExplicitlyProvisionedAsync(CrossTenantAuthResult crossTenantResult);
+    Task<IReadOnlyList<string>> GetRolesOfSessionUserAsync(RtUser user, CrossTenantBinding? verifiedBinding);
+
+    /// <summary>
+    /// True when an admin created an ExternalTenantUserMapping in the current tenant for the source user or for the
+    /// bound source or home identity of <paramref name="sessionBinding"/>, matched by (tenant id, user id). A source
+    /// user's <c>xt_</c> name never selects a mapping.
+    /// </summary>
+    /// <param name="crossTenantResult">The verified source of the crossing.</param>
+    /// <param name="sessionBinding">The binding the session of the crossing would carry.</param>
+    Task<bool> IsExplicitlyProvisionedAsync(CrossTenantAuthResult crossTenantResult, CrossTenantBinding sessionBinding);
 }

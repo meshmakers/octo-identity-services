@@ -410,8 +410,7 @@ public class UserStoreConcurrencyIntegrationTests : IClassFixture<IdentityServic
         var resolver = new FixedTenantResolver(repo);
         return new OctoUserStore(
             resolver,
-            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver),
-                new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext())),
+            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver)),
             null);
     }
 

@@ -980,10 +980,11 @@ public sealed partial class OctoUserStore(
             allRoleIds.Add(assoc.TargetRtId.ToString());
         }
 
-        // Merge role IDs inherited from groups and — for cross-tenant shadow users — from the
-        // external tenant user mappings of their identity, resolved now rather than snapshotted (AB#5708).
+        // Merge role IDs inherited from groups. A store call knows no session, so a cross-tenant shadow user gets no
+        // mapping role here: those need the session's verified binding (ICrossTenantUserProvisioningService
+        // .GetRolesOfCrossTenantUserAsync).
         var inheritedRoleIds = await groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(
-            ConvertIdToString(dbUser.RtId), dbUser.UserName);
+            ConvertIdToString(dbUser.RtId), dbUser.UserName, verifiedBinding: null);
         allRoleIds.UnionWith(inheritedRoleIds);
 
         // Resolve role IDs to role names. A mapping's MappedRoleIds is a plain string list that can
@@ -1041,9 +1042,9 @@ public sealed partial class OctoUserStore(
             return true;
         }
 
-        // Check roles inherited from groups and cross-tenant user mappings (AB#5708)
+        // Check roles inherited from groups; mapping roles need a session's binding (see GetRolesAsync)
         var inheritedRoleIds = await groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(
-            ConvertIdToString(dbUser.RtId), dbUser.UserName);
+            ConvertIdToString(dbUser.RtId), dbUser.UserName, verifiedBinding: null);
         return inheritedRoleIds.Contains(roleIdString);
     }
 

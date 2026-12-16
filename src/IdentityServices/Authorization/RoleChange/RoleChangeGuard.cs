@@ -77,6 +77,13 @@ public sealed record RoleChangeCaller(string? Subject, string? ClientId, IReadOn
     /// </summary>
     public bool HasNoActor { get; init; }
 
+    /// <summary>
+    ///     The source and home identities (tenant id, user id) the token binds a cross-tenant shadow session to (the
+    ///     <c>xt_src_*</c> / <c>xt_home_*</c> claims); empty when the token carries no complete binding or is not known.
+    ///     Used only to recognise a self-grant, so a value here can refuse a change but never allow one.
+    /// </summary>
+    public IReadOnlyCollection<(string TenantId, string UserId)> BoundIdentities { get; init; } = [];
+
     /// <summary>The caller of a REST request: the <c>sub</c>, <c>client_id</c> and role claims of the bearer token.</summary>
     public static RoleChangeCaller FromPrincipal(ClaimsPrincipal principal) => new(
         principal.FindFirst("sub")?.Value,
@@ -84,8 +91,22 @@ public sealed record RoleChangeCaller(string? Subject, string? ClientId, IReadOn
         principal.Claims.Where(c => c.Type == "role" || c.Type == ClaimTypes.Role).Select(c => c.Value)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList())
     {
-        HasNoActor = !principal.HasClaim(c => c.Type == Services.DelegationConstants.ActClaimType)
+        HasNoActor = !principal.HasClaim(c => c.Type == Services.DelegationConstants.ActClaimType),
+        BoundIdentities = BoundIdentitiesOf(principal.Claims)
     };
+
+    /// <summary>The source and home identities of the complete binding <paramref name="claims" /> carry, else none.</summary>
+    public static IReadOnlyCollection<(string TenantId, string UserId)> BoundIdentitiesOf(IEnumerable<Claim>? claims)
+    {
+        var binding = CrossTenantBinding.Read(claims);
+        if (binding == null)
+        {
+            return [];
+        }
+
+        return new[] { (binding.SourceTenantId, binding.SourceUserId), (binding.HomeTenantId, binding.HomeUserId) }
+            .Distinct().ToList();
+    }
 }
 
 /// <summary>The direct roles of a user before and after a change, together with the caller.</summary>
@@ -134,10 +155,11 @@ public abstract record RoleGraphChange
     ///     The mapped roles of an external tenant user mapping are set: <paramref name="MappingId" /> of an existing mapping, or
     ///     for a new one the source identity (<paramref name="SourceTenantId" />, <paramref name="SourceUserName" />).
     ///     <paramref name="GroupIds" /> are the groups a new mapping joins (AB#8343): their effective roles count as granted
-    ///     like the direct roles.
+    ///     like the direct roles. <paramref name="SourceUserId" /> is the source user's id of a new mapping.
     /// </summary>
     public sealed record MappingRoles(string? MappingId, string? SourceTenantId, string? SourceUserName,
-        IReadOnlyCollection<string> NewRoleIds, IReadOnlyCollection<string>? GroupIds = null) : RoleGraphChange;
+        IReadOnlyCollection<string> NewRoleIds, IReadOnlyCollection<string>? GroupIds = null,
+        string? SourceUserId = null) : RoleGraphChange;
 
     /// <summary>An external tenant user mapping is deleted.</summary>
     public sealed record MappingDeleted(string MappingId) : RoleGraphChange;
@@ -242,7 +264,8 @@ public interface IRoleChangeGuard
     /// <summary>
     ///     Checks a change of a group or of an external tenant user mapping (AB#7927), in this order: self-grant (the change
     ///     gives the caller a role), built-in roles the caller does not hold, last user administrator (nobody effectively holds
-    ///     <c>UserManagement</c> afterwards, judged over direct roles, groups, nested groups, mappings and shadow users).
+    ///     <c>UserManagement</c> afterwards: the change takes the last user holding it directly or through a group, or the
+    ///     last route at all, mappings included; a shadow user's mapping roles do not count as a holder).
     /// </summary>
     Task<RoleChangeDecision> EvaluateAsync(RoleChangeCaller caller, RoleGraphChange change,
         CancellationToken cancellationToken = default);
@@ -338,7 +361,7 @@ internal sealed class RoleChangeGuard(
     private async Task RecordDirectReductionAsync(RoleChangeRequest request, bool deleted, string target)
     {
         var graph = await LoadGraphAsync().ConfigureAwait(false);
-        var before = graph.Holders();
+        var before = graph.AdministrationPaths();
         if (before.Count == 0)
         {
             return;
@@ -352,7 +375,7 @@ internal sealed class RoleChangeGuard(
             after.UserIds.Remove(targetId);
         }
 
-        await RecordReductionAsync(request.Caller, before, after.Holders(),
+        await RecordReductionAsync(request.Caller, before, after.AdministrationPaths(),
             deleted ? $"{target} deleted" : $"{target}, direct {CommonConstants.UserManagementRole} removed")
             .ConfigureAwait(false);
     }
@@ -382,8 +405,8 @@ internal sealed class RoleChangeGuard(
     ///     The sole-administrator exception of a self-grant: <c>null</c> when it applies (every other rule of the
     ///     guard still runs afterwards), else the self-grant refusal with the <see cref="RoleChangeDecision.Detail" />.
     ///     Applies only when the caller is a local interactive user, the only effective holder of <c>UserManagement</c>
-    ///     (counted like last-administrator: direct, groups, nested groups, mappings, shadow users; disabled and locked users
-    ///     count), no role of the change is or is named like a platform role, and the newest reduction of the holder set is
+    ///     (direct, groups, nested groups; disabled and locked users count), no mapping grants <c>UserManagement</c>, no role
+    ///     of the change is or is named like a platform role, and the newest reduction of the administration paths is
     ///     older than <see cref="SoleAdministratorWindow" />.
     /// </summary>
     /// <remarks>
@@ -413,7 +436,7 @@ internal sealed class RoleChangeGuard(
         }
 
         var holders = graph.Holders();
-        if (holders.Count != 1 || !holders.Contains(subject))
+        if (holders.Count != 1 || !holders.Contains(subject) || graph.AdministratorMappings().Count > 0)
         {
             return SoleAdministratorDetails.OtherAdministrator;
         }
@@ -750,19 +773,20 @@ internal sealed class RoleChangeGuard(
             allowed = grant;
         }
 
-        var holdersBefore = graph.Holders();
-        if (holdersBefore.Count > 0)
+        var pathsBefore = graph.AdministrationPaths();
+        if (pathsBefore.Count > 0)
         {
             var after = graph.Clone();
             Apply(after, change);
-            var holdersAfter = after.Holders();
-            if (holdersAfter.Count == 0)
+            var pathsAfter = after.AdministrationPaths();
+            var removesLastHolder = graph.Holders().Count > 0 && after.Holders().Count == 0;
+            if (removesLastHolder || pathsAfter.Count == 0)
             {
                 return new RoleChangeDecision(RoleChangeReasons.LastAdministrator, [CommonConstants.UserManagementRole]);
             }
 
-            // Every allowed change that shrinks the holder set is recorded before it is written, whatever path.
-            await RecordReductionAsync(caller, holdersBefore, holdersAfter, Describe(change), DescribeForLog(change))
+            // Every allowed change that shrinks the administration paths is recorded before it is written, whatever path.
+            await RecordReductionAsync(caller, pathsBefore, pathsAfter, Describe(change), DescribeForLog(change))
                 .ConfigureAwait(false);
         }
 
@@ -896,7 +920,7 @@ internal sealed class RoleChangeGuard(
     {
         if (caller.Subject != null)
         {
-            return graph.GroupsReachingSubject(caller.Subject, graph.MappingsServing(caller.Subject)).Contains(groupId);
+            return graph.GroupsReachingSubject(caller.Subject, MappingsServingCaller(caller, graph)).Contains(groupId);
         }
 
         return selfClientRtId != null && graph.GroupsReachingClient(selfClientRtId).Contains(groupId);
@@ -936,7 +960,13 @@ internal sealed class RoleChangeGuard(
 
         if (mapping.MappingId != null)
         {
-            return graph.MappingsServing(caller.Subject).Contains(mapping.MappingId);
+            return MappingsServingCaller(caller, graph).Contains(mapping.MappingId);
+        }
+
+        if (mapping.SourceTenantId != null && mapping.SourceUserId != null &&
+            caller.BoundIdentities.Any(bound => IsSameIdentity(bound, mapping.SourceTenantId, mapping.SourceUserId)))
+        {
+            return true;
         }
 
         // a new mapping: does its source identity belong to the caller's xt_ chain?
@@ -950,6 +980,21 @@ internal sealed class RoleChangeGuard(
         return chain.Any(c => string.Equals(c.TenantId, mapping.SourceTenantId, StringComparison.OrdinalIgnoreCase) &&
                               string.Equals(c.UserName, mapping.SourceUserName, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>
+    ///     The mappings that serve the caller: those its current <c>xt_</c> name selects and those of the identities its
+    ///     token binds. The union only widens a self-grant refusal; a renamed shadow user is still judged as its bound person.
+    /// </summary>
+    private static HashSet<string> MappingsServingCaller(RoleChangeCaller caller, RoleGraph graph)
+    {
+        var servingMappings = new HashSet<string>(graph.MappingsServing(caller.Subject), StringComparer.Ordinal);
+        servingMappings.UnionWith(graph.MappingsBoundTo(caller.BoundIdentities));
+        return servingMappings;
+    }
+
+    private static bool IsSameIdentity((string TenantId, string UserId) bound, string tenantId, string userId) =>
+        string.Equals(bound.TenantId, tenantId, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(bound.UserId, userId, StringComparison.Ordinal);
 
     private static void Apply(RoleGraph graph, RoleGraphChange change)
     {
@@ -1004,7 +1049,7 @@ internal sealed class RoleChangeGuard(
 
         var roleId = role.RtId.ToString();
         var targetId = target.RtId.ToString();
-        var inherited = (await groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(targetId, target.UserName)
+        var inherited = (await groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(targetId, target.UserName, verifiedBinding: null)
             .ConfigureAwait(false)).Contains(roleId);
         var holdsBefore = directBefore || inherited;
         var holdsAfter = !deleted && (directAfter || inherited);
@@ -1043,20 +1088,6 @@ internal sealed class RoleChangeGuard(
                 {
                     return true;
                 }
-            }
-        }
-
-        // 3. cross-tenant shadow users (xt_...): their roles come from external tenant user mappings and the groups of those
-        foreach (var shadow in userManager.Users.AsEnumerable()
-                     .Where(u => CrossTenantShadowUserName.IsShadowUserName(u.UserName))
-                     .ToList())
-        {
-            var id = shadow.RtId.ToString();
-            if (id != excludedUserId &&
-                (await groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(id, shadow.UserName).ConfigureAwait(false))
-                .Contains(roleId))
-            {
-                return true;
             }
         }
 

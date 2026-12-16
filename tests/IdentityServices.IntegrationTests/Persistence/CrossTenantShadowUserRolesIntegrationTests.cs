@@ -24,8 +24,9 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     away while manually assigned roles stay. Also pins one shadow user per person across login paths.
 /// </summary>
 /// <remarks>
-///     Roles are read through <see cref="OctoUserStore.GetRolesAsync" /> — the store that stamps the
-///     token's <c>role</c> claims (<c>OctoTokenClaimsService</c>) on every issuance and refresh.
+///     Roles are read through <see cref="CrossTenantUserProvisioningService.GetRolesOfSessionUserAsync" /> with the
+///     binding of the session — what <c>OctoTokenClaimsService</c> stamps as the token's <c>role</c> claims on every
+///     issuance and refresh. A mapping applies to the bound source or home identity, by id.
 /// </remarks>
 public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
@@ -45,14 +46,14 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
         var shadow = await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(ctx.HomeLogin, ctx.ChildTenantId);
         shadow.Should().NotBeNull();
 
-        (await GetRolesAsync(ctx.ChildRepo, shadow!)).Should().BeEquivalentTo([ctx.OwnerRoleName]);
+        (await GetRolesAsync(ctx, shadow!, HomeBinding(ctx))).Should().BeEquivalentTo([ctx.OwnerRoleName]);
 
         // A blueprint installed later (e.g. MeshmakersAccounting) adds its role to TenantOwners —
         // what IdentityAssociationMigration.EnsureTenantOwnersGroupAsync does for new roles.
         var (accountingRoleId, accountingRoleName) = await CreateRoleAsync(ctx.ChildRepo, "AccountingManagement");
         await ctx.GroupStore.SetRoleIdsAsync(ctx.OwnersGroupId, [ctx.OwnerRoleId.ToString(), accountingRoleId.ToString()]);
 
-        (await GetRolesAsync(ctx.ChildRepo, shadow!)).Should().BeEquivalentTo(
+        (await GetRolesAsync(ctx, shadow!, HomeBinding(ctx))).Should().BeEquivalentTo(
             [ctx.OwnerRoleName, accountingRoleName],
             "group roles of the mapping are resolved on every token, never snapshotted");
 
@@ -71,17 +72,17 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
         await CreateUserStore(ctx.ChildRepo).AddToRoleAsync(
             shadow, manualRoleName.ToUpperInvariant(), TestContext.Current.CancellationToken);
 
-        (await GetRolesAsync(ctx.ChildRepo, shadow)).Should().BeEquivalentTo([ctx.OwnerRoleName, manualRoleName]);
+        (await GetRolesAsync(ctx, shadow, HomeBinding(ctx))).Should().BeEquivalentTo([ctx.OwnerRoleName, manualRoleName]);
 
         await ctx.GroupStore.RemoveMemberExternalUserAsync(ctx.OwnersGroupId, ctx.MappingId.ToString());
 
-        (await GetRolesAsync(ctx.ChildRepo, shadow)).Should().BeEquivalentTo(
+        (await GetRolesAsync(ctx, shadow, HomeBinding(ctx))).Should().BeEquivalentTo(
             [manualRoleName],
             "the group role goes with the membership; the manual direct role stays");
 
         // The shadow user's next login must not bring the group role back.
         await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(ctx.HomeLogin, ctx.ChildTenantId);
-        (await GetRolesAsync(ctx.ChildRepo, shadow)).Should().BeEquivalentTo([manualRoleName]);
+        (await GetRolesAsync(ctx, shadow, HomeBinding(ctx))).Should().BeEquivalentTo([manualRoleName]);
     }
 
     [Fact]
@@ -95,12 +96,12 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
         await mappingStore.StoreAsync(mapping);
 
         var shadow = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(ctx.HomeLogin, ctx.ChildTenantId))!;
-        (await GetRolesAsync(ctx.ChildRepo, shadow)).Should().BeEquivalentTo([mappedRoleName]);
+        (await GetRolesAsync(ctx, shadow, HomeBinding(ctx))).Should().BeEquivalentTo([mappedRoleName]);
 
         mapping.MappedRoleIds = new AttributeStringValueList();
         await mappingStore.StoreAsync(mapping);
 
-        (await GetRolesAsync(ctx.ChildRepo, shadow)).Should().BeEmpty(
+        (await GetRolesAsync(ctx, shadow, HomeBinding(ctx))).Should().BeEmpty(
             "a role removed from the mapping is not left behind on the user");
     }
 
@@ -122,16 +123,18 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
 
         var viaParent = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(parentShadowLogin, ctx.ChildTenantId))!;
         viaParent.UserName.Should().Be($"xt_{intermediateTenantId}_xt_{ctx.HomeLogin.SourceTenantId}_{ctx.HomeLogin.SourceUserName}");
-        (await GetRolesAsync(ctx.ChildRepo, viaParent)).Should().BeEquivalentTo(
+        var viaParentBinding = new CrossTenantBinding(intermediateTenantId, parentShadowLogin.SourceUserId,
+            ctx.HomeLogin.SourceTenantId, ctx.HomeLogin.SourceUserId);
+        (await GetRolesAsync(ctx, viaParent, viaParentBinding)).Should().BeEquivalentTo(
             [ctx.OwnerRoleName],
-            "the home identity's mapping applies to every tier of the shadow user's chain");
+            "the mapping of the bound home identity applies whatever tier the session came through");
 
         // The password login unwinds to the home tenant — it must land on the same shadow user.
         var viaPassword = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(ctx.HomeLogin, ctx.ChildTenantId))!;
         viaPassword.RtId.Should().Be(viaParent.RtId);
 
         (await CountShadowUsersAsync(ctx.ChildRepo, ctx.HomeLogin.SourceUserName)).Should().Be(1);
-        (await ctx.Provisioning.IsExplicitlyProvisionedAsync(parentShadowLogin)).Should().BeTrue();
+        (await ctx.Provisioning.IsExplicitlyProvisionedAsync(parentShadowLogin, viaParentBinding)).Should().BeTrue();
     }
 
     [Fact]
@@ -153,7 +156,7 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
 
         var shadow = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(ctx.HomeLogin, ctx.ChildTenantId))!;
 
-        (await GetRolesAsync(ctx.ChildRepo, shadow)).Should().BeEmpty();
+        (await GetRolesAsync(ctx, shadow, HomeBinding(ctx))).Should().BeEmpty();
     }
 
     [Fact]
@@ -172,19 +175,23 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
         };
 
         // Not explicitly provisioned (self-registration gate), before JIT creates the attacker's own mapping.
-        (await ctx.Provisioning.IsExplicitlyProvisionedAsync(attackerLogin)).Should().BeFalse();
+        (await ctx.Provisioning.IsExplicitlyProvisionedAsync(attackerLogin,
+            CrossTenantBinding.ForLocalIdentity(attackerLogin.SourceTenantId, attackerLogin.SourceUserId)))
+            .Should().BeFalse();
 
         var attackerShadow = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(attackerLogin, ctx.ChildTenantId))!;
 
         attackerShadow.UserName.Should().Be(
             $"xt_{evilTenantId}_{ctx.HomeLogin.SourceTenantId}_{ctx.HomeLogin.SourceUserName}",
             "the attacker's shadow name ends exactly like the victim's nested chain");
-        (await GetRolesAsync(ctx.ChildRepo, attackerShadow)).Should().BeEmpty();
+        (await GetRolesAsync(ctx, attackerShadow,
+                CrossTenantBinding.ForLocalIdentity(attackerLogin.SourceTenantId, attackerLogin.SourceUserId)))
+            .Should().BeEmpty();
 
         // ...and the victim's first login neither lands on the attacker's shadow user.
         var victimShadow = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(ctx.HomeLogin, ctx.ChildTenantId))!;
         victimShadow.RtId.Should().NotBe(attackerShadow.RtId);
-        (await GetRolesAsync(ctx.ChildRepo, victimShadow)).Should().BeEquivalentTo([ctx.OwnerRoleName]);
+        (await GetRolesAsync(ctx, victimShadow, HomeBinding(ctx))).Should().BeEquivalentTo([ctx.OwnerRoleName]);
     }
 
     [Fact]
@@ -210,7 +217,19 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
 
         var shadow = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(login, ctx.ChildTenantId))!;
 
-        (await GetRolesAsync(ctx.ChildRepo, shadow)).Should().BeEquivalentTo([ctx.OwnerRoleName]);
+        (await GetRolesAsync(ctx, shadow, CrossTenantBinding.ForLocalIdentity(login.SourceTenantId, login.SourceUserId)))
+            .Should().BeEquivalentTo([ctx.OwnerRoleName]);
+    }
+
+    [Fact]
+    public async Task WithoutASessionBinding_TheStoreGrantsNoMappingRole()
+    {
+        var ctx = await ArrangeChildWithOwnersGroupAsync();
+        var shadow = (await ctx.Provisioning.FindOrCreateCrossTenantUserAsync(ctx.HomeLogin, ctx.ChildTenantId))!;
+
+        (await CreateUserStore(ctx.ChildRepo).GetRolesAsync(shadow, TestContext.Current.CancellationToken))
+            .Should().BeEmpty("a store call knows no session, so the shadow user's name selects no mapping");
+        (await GetRolesAsync(ctx, shadow, HomeBinding(ctx))).Should().BeEquivalentTo([ctx.OwnerRoleName]);
     }
 
     // ---------- arrangement ----------
@@ -336,12 +355,16 @@ public class CrossTenantShadowUserRolesIntegrationTests : IClassFixture<Identity
         var resolver = new FixedTenantResolver(repo);
         return new OctoUserStore(
             resolver,
-            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver), new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext())),
+            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver)),
             null);
     }
 
-    private async Task<IList<string>> GetRolesAsync(ITenantRepository repo, RtUser user)
-        => await CreateUserStore(repo).GetRolesAsync(user, TestContext.Current.CancellationToken);
+    private static Task<IReadOnlyList<string>> GetRolesAsync(ChildContext ctx, RtUser user,
+        CrossTenantBinding verifiedBinding)
+        => ctx.Provisioning.GetRolesOfSessionUserAsync(user, verifiedBinding);
+
+    private static CrossTenantBinding HomeBinding(ChildContext ctx)
+        => CrossTenantBinding.ForLocalIdentity(ctx.HomeLogin.SourceTenantId, ctx.HomeLogin.SourceUserId);
 
     private CrossTenantUserProvisioningService CreateProvisioningService(ITenantRepository childRepo)
     {

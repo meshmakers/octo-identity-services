@@ -56,12 +56,12 @@ public interface IOctoTokenClaimsService
 }
 
 internal class OctoTokenClaimsService(
-    UserManager<RtUser> userManager,
     IAllowedTenantsResolver allowedTenantsResolver,
     ICrossTenantShadowUserChainResolver shadowUserChainResolver,
     IClientRoleStore clientRoleStore,
     IOctoResourceStore resourceStore,
-    ICrossTenantBindingVerifier bindingVerifier) : IOctoTokenClaimsService
+    ICrossTenantBindingVerifier bindingVerifier,
+    ICrossTenantUserProvisioningService crossTenantUserProvisioningService) : IOctoTokenClaimsService
 {
     public async Task PopulateUserClaimsAsync(ClaimsIdentity identity, RtUser user, string loginTenantId,
         IEnumerable<Claim>? sessionClaims)
@@ -92,14 +92,17 @@ internal class OctoTokenClaimsService(
             identity.SetClaim(Claims.GivenName, user.FirstName);
         }
 
-        foreach (var roleName in await userManager.GetRolesAsync(user))
+        var isShadowUser = CrossTenantShadowUserName.IsShadowUserName(user.UserName);
+        var verifiedBinding = isShadowUser
+            ? await bindingVerifier.VerifyAsync(loginTenantId, user.RtId.ToString(), user.UserName, sessionClaims)
+            : null;
+        var isVerifiedShadowUser = verifiedBinding != null;
+
+        foreach (var roleName in await crossTenantUserProvisioningService.GetRolesOfSessionUserAsync(user,
+                     verifiedBinding))
         {
             identity.AddClaim(new Claim(Claims.Role, roleName));
         }
-
-        var isShadowUser = CrossTenantShadowUserName.IsShadowUserName(user.UserName);
-        var isVerifiedShadowUser = isShadowUser && await bindingVerifier.VerifyAsync(loginTenantId,
-            user.RtId.ToString(), user.UserName, sessionClaims) != null;
 
         if (!string.IsNullOrEmpty(loginTenantId))
         {

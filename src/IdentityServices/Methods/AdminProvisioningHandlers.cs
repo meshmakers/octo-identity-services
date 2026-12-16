@@ -482,7 +482,7 @@ internal sealed class ExternalTenantUserMappingCreateMappingHandler(IServiceProv
 
         var decision = await Services.GetRequiredService<IRoleChangeGuard>().EvaluateAsync(call.Caller,
             new RoleGraphChange.MappingRoles(null, source.SourceTenantId, source.SourceUserName, roleIds ?? [],
-                groups.Select(g => g.RtId.ToString()).ToList()), cancellationToken).ConfigureAwait(false);
+                groups.Select(g => g.RtId.ToString()).ToList(), source.SourceUserId), cancellationToken).ConfigureAwait(false);
         if (!decision.IsAllowed)
         {
             return call.Refuse(decision).Failure!;

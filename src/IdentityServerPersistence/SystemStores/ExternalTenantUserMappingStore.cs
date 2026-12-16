@@ -89,6 +89,36 @@ public class ExternalTenantUserMappingStore(
         return matches;
     }
 
+    public async Task<IReadOnlyList<RtExternalTenantUserMapping>> FindBySourceUserIdsAsync(
+        IReadOnlyCollection<(string SourceTenantId, string SourceUserId)> sourceIdentities)
+    {
+        if (sourceIdentities.Count == 0)
+        {
+            return [];
+        }
+
+        var session = await GetRepository().GetSessionAsync();
+        session.StartTransaction();
+
+        var matches = new List<RtExternalTenantUserMapping>();
+        foreach (var tenantGroup in sourceIdentities.GroupBy(
+                     identity => identity.SourceTenantId, StringComparer.OrdinalIgnoreCase))
+        {
+            var userIds = tenantGroup.Select(identity => identity.SourceUserId).ToHashSet(StringComparer.Ordinal);
+
+            var queryOptions = RtEntityQueryOptions.Create()
+                .FieldEquals(nameof(RtExternalTenantUserMapping.SourceTenantId), tenantGroup.Key);
+            var result = await GetRepository()
+                .GetRtEntitiesByTypeAsync<RtExternalTenantUserMapping>(session, queryOptions);
+
+            matches.AddRange(result.Items.Where(mapping =>
+                mapping.SourceUserId != null && userIds.Contains(mapping.SourceUserId)));
+        }
+
+        await session.CommitTransactionAsync();
+        return matches;
+    }
+
     public async Task StoreAsync(RtExternalTenantUserMapping mapping)
     {
         var session = await GetRepository().GetSessionAsync();

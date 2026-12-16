@@ -12,7 +12,7 @@ The service supports hierarchical cross-tenant authentication where parent-tenan
 - **`RtOctoTenantIdentityProvider`**: CK type linking a child tenant to a parent tenant for auth delegation
 - **`RtExternalTenantUserMapping`**: CK type mapping a parent-tenant user to roles in the child tenant
 - **`CrossTenantAuthenticationService`**: Walks the tenant hierarchy to validate credentials against parent tenant databases
-- **`ExternalTenantUserMappingStore`**: Persistence for cross-tenant user role mappings. A mapping is unique per (`SourceTenantId`, `SourceUserId`) in a tenant, but the database does not enforce it (no unique index on runtime entities). `FindBySourceUserAsync` (login, `IsExplicitlyProvisionedAsync`, token exchange) therefore never throws on duplicates: it returns the oldest mapping (smallest `RtId`) and logs a WARN naming all ids (`ExternalTenantUserMappingLookup`). The store is scoped and holds a `DuplicateWarningGate`: the several lookups of one login or exchange log the WARN once per duplicate set (repeats at Debug). The effective roles (`GroupRoleResolver`, via `FindBySourceUserNamesAsync`) are the union over all matching mappings, not only the oldest. Both create paths (`POST adminProvisioning/{targetTenantId}`, `POST ExternalTenantUserMappings`) answer `409 application/problem+json` with `code: ExternalTenantUserMappingAlreadyExists` and `existingMappingId` when the pair exists; to change roles, update the existing mapping (`PUT ExternalTenantUserMappings/{id}`). `provisionCurrentUser` stays idempotent. Existing duplicates are not migrated; delete the extra rows (`DeleteAdminProvisioningMapping`).
+- **`ExternalTenantUserMappingStore`**: Persistence for cross-tenant user role mappings. A mapping is unique per (`SourceTenantId`, `SourceUserId`) in a tenant, but the database does not enforce it (no unique index on runtime entities). `FindBySourceUserAsync` (login, `IsExplicitlyProvisionedAsync`, token exchange) therefore never throws on duplicates: it returns the oldest mapping (smallest `RtId`) and logs a WARN naming all ids (`ExternalTenantUserMappingLookup`). The store is scoped and holds a `DuplicateWarningGate`: the several lookups of one login or exchange log the WARN once per duplicate set (repeats at Debug). The effective roles (`GroupRoleResolver`, via `FindBySourceUserIdsAsync`) are the union over all matching mappings, not only the oldest. Both create paths (`POST adminProvisioning/{targetTenantId}`, `POST ExternalTenantUserMappings`) answer `409 application/problem+json` with `code: ExternalTenantUserMappingAlreadyExists` and `existingMappingId` when the pair exists; to change roles, update the existing mapping (`PUT ExternalTenantUserMappings/{id}`). `provisionCurrentUser` stays idempotent. Existing duplicates are not migrated; delete the extra rows (`DeleteAdminProvisioningMapping`).
 - **`ExternalTenantUserMappingsController`**: System API CRUD for managing mappings (per-tenant, requires `allowed_tenants`)
 - **Source user lookup**: `POST ExternalTenantUserMappings/sourceUserLookup` finds one user of another tenant by
   exact user name / e-mail for a grant (`docs/CONCEPT-SIBLING-TENANT-GRANTS.md`). Code in
@@ -32,7 +32,7 @@ The service supports hierarchical cross-tenant authentication where parent-tenan
 - `POST /{childTenantId}/api/auth/cross-tenant-login` — Exchanges the token for a session in the child tenant
 - The Angular login component automatically attempts token-based auto-login when clicking "LOGIN VIA {parent}". If no parent session exists, it redirects to the parent tenant's login page (where all auth methods are available); after authentication there, it redirects back with a `crossTenantAutoLogin` query param to auto-complete the token exchange
 
-**Cross-tenant roles**: the effective roles of a cross-tenant (shadow) user are computed at token time and are never copied onto the shadow user. Every token issuance, refresh redemption and role check reads them through `OctoUserStore.GetRolesAsync` → `IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync`, so a changed or removed mapping takes effect with the next token. Do not add a login-time role copy: copied roles would stay after the mapping changes. Details: `docs/authentication.md` § Cross-Tenant Shadow User Roles and Identity.
+**Cross-tenant roles**: the effective roles of a cross-tenant (shadow) user are computed at token time and are never copied onto the shadow user. Every token issuance, refresh redemption, token exchange and tenant switch reads them through `ICrossTenantUserProvisioningService.GetRolesOfSessionUserAsync` with the session's verified binding → `IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync`, so a changed or removed mapping takes effect with the next token. A mapping applies when its (`SourceTenantId`, `SourceUserId`) is the bound source or the bound home identity; a call without a session (`OctoUserStore.GetRolesAsync`, the admin user list, `RoleChangeGuard`, delegation) grants a shadow user no mapping role. Do not add a login-time role copy: copied roles would stay after the mapping changes. Details: `docs/authentication.md` § Cross-Tenant Shadow User Roles and Identity.
 
 **Shadow user e-mail confirmation:** a shadow user's `EmailConfirmed` follows the home user's (carried in
 `CrossTenantAuthResult.EmailConfirmed`; for an `xt_` source the home user at the end of the chain decides, same address
@@ -96,8 +96,10 @@ through refresh and re-sign-in (`SessionClaimPreservation`, `OctoSignInManager`)
 subject token into the exchanged token. `CrossTenantBindingVerifier` judges a shadow user as its home identity only when
 its session or subject token carries the provenance `amr` and a complete binding, and its current name still unwinds to
 exactly the bound identities: the first tier of the name must be the bound source user and the last tier the bound home
-user, both read by id. A rename of the shadow user or of a tier of its chain at database level (same RtId and security
-stamp) therefore refuses the session instead of carrying it to another person. The exchange, `cross-tenant-token`,
+user, both read by id. A rename at database level (same RtId and security stamp) of the shadow user, of its bound
+source user or of its bound home user therefore refuses the session instead of carrying it to another person. An
+intermediate tier of a chain of four or more tenants is bound by no id: the tenant switch accepts only the bound source
+or the bound home tenant as its source (by the bound ids), and the mapping roles follow only those two identities. The exchange, `cross-tenant-token`,
 `tenant-switch`, `ProvisionCurrentUser`, `home_tenant_id` and `allowed_tenants` all go through it: a shadow user without a
 verified binding gets `allowed_tenants` = its login tenant and no `home_tenant_id`, and `ProvisionCurrentUser` answers 409.
 The binding claims are never read from stored user or role claims (any case of the type), from an external identity
@@ -108,6 +110,12 @@ Failure") and `tenant-switch` ("Tenant Switch Failure").
 
 **Known limitation:** delegation and run-delegation tokens of a shadow user carry no session, so they get no
 `home_tenant_id`, and `allowed_tenants` is their login tenant only (fail closed).
+
+**Known limitation:** the sign-in block, the e-mail confirmation and the second-factor rule of
+`CrossTenantAuthenticationService` still walk the `xt_` name chain. Every crossing that runs them also runs the binding
+verifier, which pins the first tier (bound source id) and the last tier (bound home id), so a renamed shadow user is
+refused and cannot borrow another person's chain. Only an intermediate tier of a chain of four or more tenants is read
+by name; a database swap there gains nothing over writing that user's lock flag directly.
 
 Sessions issued before the provenance `amr`, and sessions issued before the binding, lose the home fallback until the
 next sign-in (fail closed). Tests `TenantExchangeShadowUserProvenanceTests`, `OctoUserManagerShadowUserPasswordTests`,

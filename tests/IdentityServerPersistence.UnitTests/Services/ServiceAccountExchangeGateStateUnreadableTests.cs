@@ -27,7 +27,7 @@ public class ServiceAccountExchangeGateStateUnreadableTests
 
     private ServiceAccountExchangeGate CreateGate() => new(_systemContext, _tenantRegistry,
         Substitute.For<ISourceTenantGrantPolicy>(), Substitute.For<IClientMirrorProvisioningService>(),
-        Substitute.For<ICrossTenantShadowUserChainResolver>(), NullLogger<ServiceAccountExchangeGate>.Instance);
+        NullLogger<ServiceAccountExchangeGate>.Instance);
 
     [Fact]
     public async Task RegistryThatThrows_IsStateUnreadable_NotARefusalOfTheTarget()

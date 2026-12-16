@@ -40,7 +40,7 @@ The role change guards on groups, mappings and role definitions (next section) a
 |---|---|---|
 | `self-grant`: caller `sub` == target rtId and a direct role is **added** (removing own roles and an unchanged list are fine); exception for the sole administrator, section "Sole user administrator may self-grant" below | 403 problem+json, `code`, `detail` when the exception was checked | `self-grant` (+ `detail`) |
 | `role-not-held`: an added **built-in** role (stored `RtWellKnownName`) is not in the caller's role claims; custom roles are free; removing is never judged. A caller holding `UserManagement` is refused only for **platform** roles; **app** roles are free for it (section "App roles and platform roles" below) | 403, `code`, `roleNames` | `role-not-held` + `roleNames` (comma separated) |
-| `last-administrator`: the target effectively holds `UserManagement` now, not after the change, and **no other user** holds it (direct, through groups incl. nested, `xt_` shadow users through mappings via `IGroupRoleResolver`; **clients do not count**; a tenant with zero holders is not blocked; a **deleted** target holds nothing afterwards, also not through a group or mapping) | 409, `code` | `last-administrator` |
+| `last-administrator`: the target effectively holds `UserManagement` now, not after the change, and **no other user** holds it (direct, through groups incl. nested; an `xt_` shadow user's mapping roles do not count, they depend on the identity bound to its session; **clients do not count**; a tenant with zero holders is not blocked; a **deleted** target holds nothing afterwards, also not through a group or mapping) | 409, `code` | `last-administrator` |
 
 - **Caller** = `RoleChangeCaller` (`sub`, `client_id`, `role` claims of the validated token; for methods the validated `CkMethodPrincipal`, never the informational `Caller`).
   A client-credentials caller has no `sub`: never self for a **user**, judged with the client's roles; it is self for its **own client**
@@ -53,8 +53,15 @@ The role change guards on groups, mappings and role definitions (next section) a
   tenant's event log, in the system event log when the request has no tenant. Errors (`StoreFailureAsync`) stay for real failures.
 - **REST SetRoles** validates every role id first (404 changes nothing; it used to strip the direct roles first) and writes only the difference.
 - **Residual race:** two administrators removing each other's `UserManagement` in parallel can both pass the check (no cross-request lock); documented.
-- The last-administrator search is only run when the target loses `UserManagement`: direct holders, members of groups whose subtree carries the role, then (rare path) every `xt_` user
-  through `IGroupRoleResolver`.
+- The last-administrator search is only run when the target loses `UserManagement`: direct holders, then members of groups whose subtree carries the role.
+- **Group and mapping changes** (`RoleGraph`): `Holders()` are the users holding `UserManagement` directly or through a group (shadow users too, but
+  never through a mapping); `AdministratorMappings()` are the mappings granting it, directly or through a group. A change is refused as
+  `last-administrator` when it takes the last holder, or the last holder and administrator mapping together; the reduction record compares both.
+- **Self-grant of an `xt_` shadow caller:** a change of a mapping (or of a group such a mapping is in) is the caller's own when its current `xt_` name
+  selects the mapping **or** the mapping's source identity (tenant id, user id) is one the caller's token binds (`xt_src_*` / `xt_home_*`,
+  `RoleChangeCaller.BoundIdentities`, read on REST from the bearer and on the method bus from the facade's principal or the forwarded token); a new mapping
+  is compared by its source user id. The union only refuses more: a shadow user renamed in the database keeps being judged as the person its session is
+  bound to. Tests: `Authorization/RoleChangeGuardBoundShadowCallerTests`, `Authorization/RoleChangeCallerBoundIdentitiesTests`.
 - **Tests:** `Api/TenantApi/RoleChangeGuardTests` (every rule through REST and through the method handlers with the same assertions: self-grant, held/not held/custom, difference,
   client caller, last administrator direct/group/nested group/mapping/client-not-counted/zero holders, delete + merge, audit records), `UserRoleMethod*Tests` (updated parity),
   `RoleChangeCallerTests`. The tests that need "exactly one administrator" first remove every holder of the test database (`ClearAdministratorsAsync`).
@@ -130,7 +137,7 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
 | Rule | Refusal `detail` |
 |---|---|
 | T2: local interactive user: `sub` of a local, non-`xt_` user of the tenant, no shadow-user mapping, no client caller (`SelfClientId`), not via a mapping change, and the token is **known** to carry no `act` (`RoleChangeCaller.HasNoActor`) | `not-local-user` |
-| T1: the effective `UserManagement` holder set (`RoleGraph.Holders()`: direct, groups, nested groups, mappings, `xt_` users; disabled, locked and never-logged-in users count) is exactly the caller | `other-administrator` |
+| T1: the effective `UserManagement` holder set (`RoleGraph.Holders()`: direct, groups, nested groups; disabled, locked and never-logged-in users count) is exactly the caller, and no mapping grants `UserManagement` (`RoleGraph.AdministratorMappings()`) | `other-administrator` |
 | T4/T5: no role the change reaches (added roles, the joined group with its nested children, a group's new roles, an added child group) is a platform role (`IPlatformRoleCatalog`, fail closed) or carries a platform role's name | `platform-role` |
 | T3: the newest entry of the reduction record is older than 24 h (`SoleAdministratorWindow`, time from `TimeProvider`); an unreadable record refuses | `sole-admin-window` |
 
@@ -176,7 +183,7 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
 | `RolesController`: `PUT roles/{name}` with another name, `DELETE roles/{name}` | `EvaluateRoleDefinition(role, newName)`: a role with an `rtWellKnownName` answers 409 `built-in-role` (+ `roleNames`); custom roles and a same-name save are untouched |
 
 - **One graph, one rule.** `RoleGraph` (`Authorization/RoleChange/RoleGraph.cs`, internal) loads groups (roles, child groups, user / client / mapping
-  members), mappings (mapped role ids), all users, the mappings serving each `xt_` shadow user and the direct holders of `UserManagement`. A change is applied to a
+  members), mappings (mapped role ids and source identity), all users, the mappings each `xt_` shadow user's name selects and the direct holders of `UserManagement`. A change is applied to a
   clone and `Holders()` (direct + groups incl. nested (depth 10, cycle safe) + mapping roles + groups of a mapping; existing **users** only, clients excluded)
   is compared before and after: refused (409) when holders existed and none is left. A tenant without holders is not blocked. Cost: one read of all groups,
   mappings and users per change (the 7914 check read the same data).

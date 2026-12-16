@@ -21,7 +21,7 @@ public class CrossTenantUserProvisioningService(
     // the mappings' groups), bound to this service's tenant. Built here rather than injected so the service
     // keeps its constructor; the resolver itself only reads.
     private readonly GroupRoleResolver _groupRoleResolver = new(
-        new GroupStore(multiTenancyResolverService), externalTenantUserMappingStore, shadowUserChainResolver);
+        new GroupStore(multiTenancyResolverService), externalTenantUserMappingStore);
 
     /// <inheritdoc />
     public async Task<RtUser?> FindCrossTenantUserAsync(CrossTenantAuthResult crossTenantResult)
@@ -86,16 +86,39 @@ public class CrossTenantUserProvisioningService(
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<string>> ResolveRolesOfNewCrossTenantUserAsync(CrossTenantAuthResult crossTenantResult)
+    public async Task<IReadOnlyList<string>> ResolveRolesOfNewCrossTenantUserAsync(CrossTenantAuthResult crossTenantResult,
+        CrossTenantBinding sessionBinding)
     {
+        ArgumentNullException.ThrowIfNull(sessionBinding);
         var crossTenantUserName = CrossTenantShadowUserName.Build(
             crossTenantResult.SourceTenantId, crossTenantResult.SourceUserName);
 
-        // A user that does not exist yet has no direct role and is no group member, so only the mappings of its
-        // name chain (their MappedRoleIds and the roles of the groups they belong to) can grant anything. The
+        // A user that does not exist yet has no direct role and is no group member, so only the mappings of the
+        // bound identities (their MappedRoleIds and the roles of the groups they belong to) can grant anything. The
         // fresh id matches no group member; nothing is written.
         var roleIds = await _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(
-            OctoObjectId.GenerateNewId().ToString(), crossTenantUserName);
+            OctoObjectId.GenerateNewId().ToString(), crossTenantUserName, sessionBinding);
+        return await ResolveRoleNamesAsync(roleIds);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> GetRolesOfSessionUserAsync(RtUser user, CrossTenantBinding? verifiedBinding)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        var roleNames = new HashSet<string>(await userManager.GetRolesAsync(user), StringComparer.Ordinal);
+        if (verifiedBinding == null || !CrossTenantShadowUserName.IsShadowUserName(user.UserName))
+        {
+            return roleNames.ToList();
+        }
+
+        var boundRoleIds = await _groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(
+            user.RtId.ToString(), user.UserName, verifiedBinding);
+        roleNames.UnionWith(await ResolveRoleNamesAsync(boundRoleIds));
+        return roleNames.ToList();
+    }
+
+    private async Task<IReadOnlyList<string>> ResolveRoleNamesAsync(IReadOnlySet<string> roleIds)
+    {
         if (roleIds.Count == 0)
         {
             return [];
@@ -125,23 +148,17 @@ public class CrossTenantUserProvisioningService(
     }
 
     /// <inheritdoc />
-    public async Task<bool> IsExplicitlyProvisionedAsync(CrossTenantAuthResult crossTenantResult)
+    public async Task<bool> IsExplicitlyProvisionedAsync(CrossTenantAuthResult crossTenantResult,
+        CrossTenantBinding sessionBinding)
     {
-        if (await externalTenantUserMappingStore.FindBySourceUserAsync(
-                crossTenantResult.SourceTenantId, crossTenantResult.SourceUserId) != null)
+        ArgumentNullException.ThrowIfNull(sessionBinding);
+        var boundIdentities = new[]
         {
-            return true;
-        }
-
-        // A mapping created for any identity of the source's chain (e.g. the home user, while the
-        // login arrives through the parent's shadow user) is the same explicit grant.
-        var identities = new List<(string SourceTenantId, string SourceUserName)>
-        {
-            (crossTenantResult.SourceTenantId, crossTenantResult.SourceUserName)
+            (crossTenantResult.SourceTenantId, crossTenantResult.SourceUserId),
+            (sessionBinding.SourceTenantId, sessionBinding.SourceUserId),
+            (sessionBinding.HomeTenantId, sessionBinding.HomeUserId)
         };
-        identities.AddRange(await shadowUserChainResolver.GetSourceChainAsync(crossTenantResult.SourceUserName));
-
-        var mappings = await externalTenantUserMappingStore.FindBySourceUserNamesAsync(identities);
+        var mappings = await externalTenantUserMappingStore.FindBySourceUserIdsAsync(boundIdentities);
         return mappings.Count > 0;
     }
 
@@ -205,7 +222,7 @@ public class CrossTenantUserProvisioningService(
             }
 
             // Roles are NOT synced onto the user: mapping and group roles are resolved at token time
-            // (IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync, AB#5708).
+            // (GetRolesOfSessionUserAsync).
             return existingUser;
         }
 

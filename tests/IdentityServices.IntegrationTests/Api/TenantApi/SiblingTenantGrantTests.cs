@@ -454,9 +454,8 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     {
         var repo = await RepositoryOfAsync(tenantId);
         var resolver = new FixedTenantResolver(repo);
-        var chainResolver = new CrossTenantShadowUserChainResolver(Factory.Services.GetRequiredService<ISystemContext>());
         var userStore = new OctoUserStore(resolver,
-            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver), chainResolver),
+            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver)),
             null);
         await userStore.AddToRoleAsync(user, roleName.ToUpperInvariant(), TestContext.Current.CancellationToken);
     }
@@ -545,24 +544,16 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         {
             var outcome = await scope.ServiceProvider.GetRequiredService<TenantExchangeProcessor>()
                 .ExchangeAsync(source, sourceUserId, target, subjectHasSecondFactor: false, subjectClaims);
-            IList<string> roles = outcome.ShadowUser == null ? [] : await RolesInAsync(targetRepo, outcome.ShadowUser);
+            IList<string> roles = outcome.ShadowUser == null
+                ? []
+                : [.. await scope.ServiceProvider.GetRequiredService<ICrossTenantUserProvisioningService>()
+                    .GetRolesOfSessionUserAsync(outcome.ShadowUser, outcome.SessionBinding)];
             return (outcome, roles);
         }
         finally
         {
             accessor.HttpContext = null;
         }
-    }
-
-    /// <summary>The roles the token of <paramref name="user" /> carries: the store that stamps the role claims.</summary>
-    private Task<IList<string>> RolesInAsync(ITenantRepository repo, RtUser user)
-    {
-        var resolver = new FixedTenantResolver(repo);
-        var chainResolver = new CrossTenantShadowUserChainResolver(Factory.Services.GetRequiredService<ISystemContext>());
-        var userStore = new OctoUserStore(resolver,
-            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver), chainResolver),
-            null);
-        return userStore.GetRolesAsync(user, TestContext.Current.CancellationToken);
     }
 
     private async Task<(string Source, string Target)> SiblingsAsync(bool permitted)
@@ -643,9 +634,8 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
         var role = await InsertRoleAsync(tenantId, prefix);
         var repo = await RepositoryOfAsync(tenantId);
         var resolver = new FixedTenantResolver(repo);
-        var chainResolver = new CrossTenantShadowUserChainResolver(Factory.Services.GetRequiredService<ISystemContext>());
         var userStore = new OctoUserStore(resolver,
-            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver), chainResolver),
+            new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver)),
             null);
         using var session = await repo.GetSessionAsync();
         session.StartTransaction();

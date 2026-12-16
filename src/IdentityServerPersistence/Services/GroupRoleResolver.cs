@@ -17,43 +17,52 @@ public interface IGroupRoleResolver
 
     /// <summary>
     /// Resolves all role IDs a user receives through groups and cross-tenant user mappings — every
-    /// role except the user's direct <c>AssignedRole</c> edges (AB#5708):
+    /// role except the user's direct <c>AssignedRole</c> edges:
     /// <list type="bullet">
     ///     <item>groups the user is a member of;</item>
-    ///     <item>for a cross-tenant shadow user (<c>xt_…</c>): every <c>ExternalTenantUserMapping</c> of
-    ///         this tenant whose source identity is a tier of the user's name chain contributes its
-    ///         <c>MappedRoleIds</c> and the roles of the groups the mapping is a member of (e.g.
-    ///         <c>TenantOwners</c>).</item>
+    ///     <item>for a cross-tenant shadow user (<c>xt_…</c>) with a verified <see cref="CrossTenantBinding" />: every
+    ///         <c>ExternalTenantUserMapping</c> of this tenant whose (<c>SourceTenantId</c>, <c>SourceUserId</c>) is the
+    ///         bound source or the bound home identity contributes its <c>MappedRoleIds</c> and the roles of the groups
+    ///         the mapping is a member of (e.g. <c>TenantOwners</c>). The shadow user's name never selects a mapping;
+    ///         without a binding a shadow user gets no mapping role (fail closed).</item>
     /// </list>
     /// Evaluated on every call (token issuance, refresh, role checks) — never materialised on the
     /// user — so a role a blueprint adds to a group later is effective on the next token, and a removed
     /// membership or mapping takes its roles away with it.
     /// </summary>
     /// <param name="userRtId">The local user's RtId.</param>
-    /// <param name="userName">The local user's name; only shadow user names unwind to mappings.</param>
-    Task<IReadOnlySet<string>> ResolveEffectiveUserRoleIdsAsync(string userRtId, string? userName);
+    /// <param name="userName">The local user's name; only a shadow user name reaches mappings.</param>
+    /// <param name="verifiedBinding">
+    ///     The binding <see cref="ICrossTenantBindingVerifier" /> verified for the user's session, or <c>null</c> where no
+    ///     session is known.
+    /// </param>
+    Task<IReadOnlySet<string>> ResolveEffectiveUserRoleIdsAsync(string userRtId, string? userName,
+        CrossTenantBinding? verifiedBinding);
 }
 
 internal class GroupRoleResolver(
     IGroupStore groupStore,
-    IExternalTenantUserMappingStore externalTenantUserMappingStore,
-    ICrossTenantShadowUserChainResolver shadowUserChainResolver) : IGroupRoleResolver
+    IExternalTenantUserMappingStore externalTenantUserMappingStore) : IGroupRoleResolver
 {
     private const int MaxDepth = 10;
 
     public Task<IReadOnlySet<string>> ResolveEffectiveRoleIdsAsync(string subjectRtId)
         => ResolveGroupRoleIdsAsync(new HashSet<string> { subjectRtId });
 
-    public async Task<IReadOnlySet<string>> ResolveEffectiveUserRoleIdsAsync(string userRtId, string? userName)
+    public async Task<IReadOnlySet<string>> ResolveEffectiveUserRoleIdsAsync(string userRtId, string? userName,
+        CrossTenantBinding? verifiedBinding)
     {
         var subjectIds = new HashSet<string> { userRtId };
         var mappedRoleIds = new HashSet<string>();
 
-        // Registry-aware unwinding: a tenant id with an underscore must not be misread as a nested chain.
-        var sourceChain = await shadowUserChainResolver.GetSourceChainAsync(userName);
-        if (sourceChain.Count > 0)
+        if (verifiedBinding != null && CrossTenantShadowUserName.IsShadowUserName(userName))
         {
-            var mappings = await externalTenantUserMappingStore.FindBySourceUserNamesAsync(sourceChain);
+            var boundIdentities = new[]
+            {
+                (verifiedBinding.SourceTenantId, verifiedBinding.SourceUserId),
+                (verifiedBinding.HomeTenantId, verifiedBinding.HomeUserId)
+            };
+            var mappings = await externalTenantUserMappingStore.FindBySourceUserIdsAsync(boundIdentities);
             foreach (var mapping in mappings)
             {
                 subjectIds.Add(mapping.RtId.ToString());

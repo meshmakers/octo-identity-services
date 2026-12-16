@@ -270,17 +270,17 @@ public class CrossTenantUserProvisioningServiceTests
     }
 
     [Fact]
-    public async Task IsExplicitlyProvisioned_MappingForHomeIdentity_CountsForParentShadowSource()
+    public async Task IsExplicitlyProvisioned_MappingForTheBoundHomeIdentity_CountsForAParentShadowSource()
     {
-        var crossTenantResult = CreateCrossTenantResult(
-            sourceTenantId: "karlplus", sourceUserName: "xt_meshmakers_gerald");
-        _mappingStore.FindBySourceUserAsync("karlplus", "source-user-id")
-            .Returns((RtExternalTenantUserMapping?)null);
-        _mappingStore.FindBySourceUserNamesAsync(Arg.Is<IReadOnlyCollection<(string, string)>>(c =>
-                HasIdentity(c, "karlplus", "xt_meshmakers_gerald") && HasIdentity(c, "meshmakers", "gerald")))
-            .Returns([new RtExternalTenantUserMapping { SourceTenantId = "meshmakers", SourceUserName = "gerald" }]);
+        var parentShadowLogin = CreateCrossTenantResult(
+            sourceTenantId: "karlplus", sourceUserId: "gerald-shadow-id", sourceUserName: "xt_meshmakers_gerald");
+        var sessionBinding = CrossTenantBinding.ForCrossing("karlplus", "gerald-shadow-id",
+            CrossTenantBinding.ForLocalIdentity("meshmakers", "gerald-id"));
+        _mappingStore.FindBySourceUserIdsAsync(Arg.Is<IReadOnlyCollection<(string, string)>>(c =>
+                HasIdentity(c, "meshmakers", "gerald-id")))
+            .Returns([new RtExternalTenantUserMapping { SourceTenantId = "meshmakers", SourceUserId = "gerald-id" }]);
 
-        var result = await _sut.IsExplicitlyProvisionedAsync(crossTenantResult);
+        var result = await _sut.IsExplicitlyProvisionedAsync(parentShadowLogin, sessionBinding);
 
         result.Should().BeTrue();
     }
@@ -290,31 +290,37 @@ public class CrossTenantUserProvisioningServiceTests
     {
         var renamedLogin = CreateCrossTenantResult(
             sourceTenantId: "karlplus", sourceUserId: "mallory-shadow-id", sourceUserName: "xt_meshmakers_admin");
+        var sessionBinding = CrossTenantBinding.ForCrossing("karlplus", "mallory-shadow-id",
+            CrossTenantBinding.ForLocalIdentity("meshmakers", "mallory-id"));
         var adminsMapping = new RtExternalTenantUserMapping
         {
             SourceTenantId = "meshmakers", SourceUserId = "admin-id", SourceUserName = "admin"
         };
-        _mappingStore.FindBySourceUserAsync(Arg.Any<string>(), Arg.Any<string>())
-            .Returns((RtExternalTenantUserMapping?)null);
         _mappingStore.FindBySourceUserNamesAsync(Arg.Any<IReadOnlyCollection<(string, string)>>())
             .Returns([adminsMapping]);
+        _mappingStore.FindBySourceUserIdsAsync(Arg.Is<IReadOnlyCollection<(string, string)>>(c =>
+                HasIdentity(c, "meshmakers", "admin-id")))
+            .Returns([adminsMapping]);
+        _mappingStore.FindBySourceUserIdsAsync(Arg.Is<IReadOnlyCollection<(string, string)>>(c =>
+                !HasIdentity(c, "meshmakers", "admin-id")))
+            .Returns(Array.Empty<RtExternalTenantUserMapping>());
 
-        var result = await _sut.IsExplicitlyProvisionedAsync(renamedLogin);
+        var result = await _sut.IsExplicitlyProvisionedAsync(renamedLogin, sessionBinding);
 
         result.Should().BeFalse("the mapping was made for the admin's id, the login carries Mallory's");
     }
 
     [Fact]
-    public async Task IsExplicitlyProvisioned_NoMappingOnAnyTier_IsFalse()
+    public async Task IsExplicitlyProvisioned_NoMappingOnAnyBoundIdentity_IsFalse()
     {
-        var crossTenantResult = CreateCrossTenantResult(
-            sourceTenantId: "karlplus", sourceUserName: "xt_meshmakers_gerald");
-        _mappingStore.FindBySourceUserAsync(Arg.Any<string>(), Arg.Any<string>())
-            .Returns((RtExternalTenantUserMapping?)null);
-        _mappingStore.FindBySourceUserNamesAsync(Arg.Any<IReadOnlyCollection<(string, string)>>())
+        var parentShadowLogin = CreateCrossTenantResult(
+            sourceTenantId: "karlplus", sourceUserId: "gerald-shadow-id", sourceUserName: "xt_meshmakers_gerald");
+        var sessionBinding = CrossTenantBinding.ForCrossing("karlplus", "gerald-shadow-id",
+            CrossTenantBinding.ForLocalIdentity("meshmakers", "gerald-id"));
+        _mappingStore.FindBySourceUserIdsAsync(Arg.Any<IReadOnlyCollection<(string, string)>>())
             .Returns(Array.Empty<RtExternalTenantUserMapping>());
 
-        var result = await _sut.IsExplicitlyProvisionedAsync(crossTenantResult);
+        var result = await _sut.IsExplicitlyProvisionedAsync(parentShadowLogin, sessionBinding);
 
         result.Should().BeFalse();
     }

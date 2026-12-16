@@ -51,6 +51,24 @@ public class RoleGraphTests
     }
 
     [Fact]
+    public void AdministratorMappings_AreTheMappingsGrantingTheRoleDirectlyOrThroughAGroup_WithoutAnyShadowUser()
+    {
+        var graph = NewGraph();
+        graph.Mappings["direct"] = new MappingNode { Roles = [Admin] };
+        graph.Mappings["throughGroup"] = new MappingNode();
+        graph.Mappings["plain"] = new MappingNode();
+        graph.Groups["top"] = new GroupNode { Mappings = ["throughGroup"], Children = ["inner"] };
+        graph.Groups["inner"] = new GroupNode { Roles = [Admin] };
+
+        graph.AdministratorMappings().Should().BeEquivalentTo("direct", "throughGroup");
+        graph.AdministrationPaths().Should().BeEquivalentTo("direct", "throughGroup");
+
+        var after = graph.Clone();
+        after.RemoveMapping("direct");
+        after.AdministratorMappings().Should().BeEquivalentTo("throughGroup");
+    }
+
+    [Fact]
     public void Holders_AShadowUserHoldingTheRoleDirectlyOrThroughItsOwnGroupMembership_Counts()
     {
         var graph = NewGraph("shadowDirect", "shadowMember");

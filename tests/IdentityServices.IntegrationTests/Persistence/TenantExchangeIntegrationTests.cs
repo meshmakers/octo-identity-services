@@ -107,7 +107,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         // Resolve the shadow user's roles through the SAME store that stamps the token's role claims,
         // wired to the B tenant repository.
         var rB1Name = await NameOfRoleInTenantAsync(rB1, childRepo);
-        var resolvedRoles = await ResolveRolesInTenantAsync(childRepo, shadowUser);
+        var directCrossingBinding = CrossTenantBinding.ForLocalIdentity(parentTenantId, parentUserId.ToString());
+        var resolvedRoles = await ResolveRolesInTenantAsync(childRepo, shadowUser, directCrossingBinding);
 
         resolvedRoles.Should().Contain(rB1Name, "the mapped B role must be granted");
         // The privilege-escalation guard: A's roles must NOT leak into B.
@@ -276,7 +277,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         outcome.Error.Should().BeNull();
         outcome.ShadowUser.Should().NotBeNull();
         outcome.TargetTenantId.Should().Be(childTenantId);
-        var roles = await ResolveRolesInTenantAsync(childRepo, outcome.ShadowUser!);
+        var roles = await ResolveRolesInTenantAsync(childRepo, outcome.ShadowUser!, outcome.SessionBinding!);
         roles.Should().BeEquivalentTo([await NameOfRoleInTenantAsync(mapped, childRepo)],
             "only the explicit mapping grants authority, never the root role");
     }
@@ -366,7 +367,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         second.ShadowUser!.RtId.Should().Be(first.ShadowUser.RtId, "the shadow user is created exactly once");
         (await SnapshotIdentityStateAsync(childRepo)).ShadowUsers.Should().Be(1);
         (await GetMappingsAsync(childRepo, parentTenantId, userId)).Should().ContainSingle("the exchange stores no mapping");
-        (await ResolveRolesInTenantAsync(childRepo, first.ShadowUser)).Should().BeEquivalentTo(
+        (await ResolveRolesInTenantAsync(childRepo, first.ShadowUser, first.SessionBinding!)).Should().BeEquivalentTo(
             [
                 await NameOfRoleInTenantAsync(readerRole, childRepo),
                 await NameOfRoleInTenantAsync(writerRole, childRepo),
@@ -576,9 +577,9 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     }
 
     /// <summary>
-    ///     Role lookup keys on the source user NAME, the lookup for an existing mapping on the user id. A mapping
-    ///     with the right id and roles but a wrong name grants nothing at the exchange — it is repaired too, and
-    ///     only the name is touched (the roles it has are kept).
+    ///     Role lookup follows the bound source user id, so a mapping with the right id and roles but a stale name
+    ///     still grants its roles at the exchange. ProvisionCurrentUser repairs the name, and only the name is
+    ///     touched (the roles it has are kept).
     /// </summary>
     [Fact]
     public async Task ProvisionCurrentUser_MappingWithWrongSourceUserName_CorrectsTheName()
@@ -587,7 +588,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         await CreateMappingAsync(ctx.SystemContext, ctx.ChildTenantId, ctx.ParentTenantId, ctx.UserId,
             "stale-name", mappedRoleIds: [ctx.ChildRoleIds[0].ToString()]);
         (await ctx.Processor.ExchangeAsync(ctx.ParentTenantId, ctx.UserId.ToString(), ctx.ChildTenantId, subjectHasSecondFactor: false))
-            .Error.Should().Be("access_denied", "the roles are looked up by the real user name");
+            .Error.Should().BeNull("the roles follow the bound source user id, not the stored user name");
 
         (await ProvisionCurrentUserAsync(ctx)).Should().Be(AdminProvisioningController.OutcomeRepaired);
 
@@ -596,6 +597,30 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         mapping.MappedRoleIds.Should().BeEquivalentTo([ctx.ChildRoleIds[0].ToString()], "a mapping that grants a role keeps its roles");
         (await ctx.Processor.ExchangeAsync(ctx.ParentTenantId, ctx.UserId.ToString(), ctx.ChildTenantId, subjectHasSecondFactor: false))
             .Error.Should().BeNull();
+    }
+
+    /// <summary>
+    ///     The mirror of the stale-name case: a mapping that carries the user's NAME but another source user id grants
+    ///     nothing at the exchange, and provisioning neither repairs nor takes it over.
+    /// </summary>
+    [Fact]
+    public async Task ProvisionCurrentUser_MappingWithRightNameButOtherSourceUserId_GrantsNothing_AndStaysUntouched()
+    {
+        var ctx = await ArrangeProvisioningAsync();
+        var otherSourceUserId = OctoObjectId.GenerateNewId();
+        await CreateMappingAsync(ctx.SystemContext, ctx.ChildTenantId, ctx.ParentTenantId, otherSourceUserId,
+            ctx.UserName, mappedRoleIds: [ctx.ChildRoleIds[0].ToString()]);
+
+        (await ctx.Processor.ExchangeAsync(ctx.ParentTenantId, ctx.UserId.ToString(), ctx.ChildTenantId, subjectHasSecondFactor: false))
+            .Error.Should().Be("access_denied", "a mapping is selected by the bound source user id, never by the name");
+
+        (await ProvisionCurrentUserAsync(ctx)).Should().Be(AdminProvisioningController.OutcomeCreated);
+
+        var foreignMapping = (await GetMappingsAsync(ctx.ChildRepo, ctx.ParentTenantId, otherSourceUserId)).Single();
+        foreignMapping.SourceUserName.Should().Be(ctx.UserName);
+        foreignMapping.MappedRoleIds.Should().BeEquivalentTo([ctx.ChildRoleIds[0].ToString()]);
+        (await GetMappingsAsync(ctx.ChildRepo, ctx.ParentTenantId, ctx.UserId)).Should().ContainSingle(
+            "provisioning creates the user's own mapping instead of repairing the foreign one");
     }
 
     /// <summary>A mapping that lists only role ids which no longer exist grants nothing and is repaired.</summary>
@@ -740,9 +765,9 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
             expectedRoles.Add(await NameOfRoleInTenantAsync(roleId, nested.GrandchildRepo));
         }
 
-        (await ResolveRolesInTenantAsync(nested.GrandchildRepo, fromHome.ShadowUser!))
+        (await ResolveRolesInTenantAsync(nested.GrandchildRepo, fromHome.ShadowUser!, fromHome.SessionBinding!))
             .Should().BeEquivalentTo(expectedRoles, "provisionCurrentUser grants all roles of B");
-        (await ResolveRolesInTenantAsync(nested.GrandchildRepo, fromShadow.ShadowUser!))
+        (await ResolveRolesInTenantAsync(nested.GrandchildRepo, fromShadow.ShadowUser!, fromShadow.SessionBinding!))
             .Should().BeEquivalentTo(expectedRoles);
     }
 
@@ -1101,7 +1126,6 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
             CreateProvisioningService(targetRepo),
             new CrossTenantShadowUserChainResolver(systemContext),
             new ExternalTenantUserMappingStore(targetResolver),
-            BuildUserManager(targetResolver),
             Substitute.For<IHttpContextAccessor>(),
             Substitute.For<IIdentityAuditService>(),
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit.ICrossTenantGrantAuditRecorder>(),
@@ -1120,14 +1144,9 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
             NullLogger<CrossTenantUserProvisioningService>.Instance);
     }
 
-    private async Task<IList<string>> ResolveRolesInTenantAsync(ITenantRepository repo, RtUser user)
-    {
-        var resolver = new FixedTenantResolver(repo);
-        var groupStore = new GroupStore(resolver);
-        var groupRoleResolver = new GroupRoleResolver(groupStore, new ExternalTenantUserMappingStore(resolver), new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext()));
-        var userStore = new OctoUserStore(resolver, groupRoleResolver, null);
-        return await userStore.GetRolesAsync(user, TestContext.Current.CancellationToken);
-    }
+    private async Task<IReadOnlyList<string>> ResolveRolesInTenantAsync(ITenantRepository repo, RtUser user,
+        CrossTenantBinding sessionBinding)
+        => await CreateProvisioningService(repo).GetRolesOfSessionUserAsync(user, sessionBinding);
 
     private static async Task<string> NameOfRoleInTenantAsync(OctoObjectId roleRtId, ITenantRepository repo)
     {
@@ -1146,7 +1165,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     private UserManager<RtUser> BuildUserManager(FixedTenantResolver resolver)
     {
         var groupStore = new GroupStore(resolver);
-        var groupRoleResolver = new GroupRoleResolver(groupStore, new ExternalTenantUserMappingStore(resolver), new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext()));
+        var groupRoleResolver = new GroupRoleResolver(groupStore, new ExternalTenantUserMappingStore(resolver));
         var store = new OctoUserStore(resolver, groupRoleResolver, null);
 
         var options = Microsoft.Extensions.Options.Options.Create(new IdentityOptions());
@@ -1272,7 +1291,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
         var resolver = new FixedTenantResolver(repo);
         var userStore = new OctoUserStore(
-            resolver, new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver), new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext())), null);
+            resolver, new GroupRoleResolver(new GroupStore(resolver), new ExternalTenantUserMappingStore(resolver)), null);
 
         using var session = await repo.GetSessionAsync();
         session.StartTransaction();

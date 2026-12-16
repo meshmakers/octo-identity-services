@@ -830,7 +830,7 @@ POST /{childTenantId}/api/auth/cross-tenant-login
 - Expired token (>60s): Returns error; user can click the button again
 - Target tenant mismatch: Returns error (token was issued for a different tenant)
 - No cross-tenant mapping: the login creates the shadow user without a mapping (before, `FindOrCreateCrossTenantUserAsync` wrote an empty one with no roles and no groups)
-- Self-registration gate: when the `OctoTenantIdentityProvider` has `AllowSelfRegistration=false` and the person has no local shadow user yet, the login is denied — **unless** an `ExternalTenantUserMapping` exists in the target tenant for the source user (matched by `SourceTenantId` + `SourceUserId`, or, for any identity of the source's `xt_` chain, by `SourceTenantId` + `SourceUserName` for any identity of the source's `xt_` chain). A mapping created by an admin (e.g. via `provisionCurrentUser`) is explicit provisioning, not self-registration, so the first login is allowed to create the shadow user. The same rule applies to the cross-tenant **password** login path in `AuthApiController.Login` and  to the tenant switch (`tenant-switch`) before it creates a shadow user. No login path and not the tenant switch writes a mapping (the token exchange): the shadow user is created without one, so a mapping always stems from an admin action and only such a mapping lets a person past `AllowSelfRegistration=false`.
+- Self-registration gate: when the `OctoTenantIdentityProvider` has `AllowSelfRegistration=false` and the person has no local shadow user yet, the login is denied — **unless** an `ExternalTenantUserMapping` exists in the target tenant for the source user or for the bound source or home identity of the crossing, matched by `SourceTenantId` + `SourceUserId` (never by a user name, so a renamed `xt_` source does not pass on another user's mapping). A mapping created by an admin (e.g. via `provisionCurrentUser`) is explicit provisioning, not self-registration, so the first login is allowed to create the shadow user. The same rule applies to the cross-tenant **password** login path in `AuthApiController.Login` and  to the tenant switch (`tenant-switch`) before it creates a shadow user. No login path and not the tenant switch writes a mapping (the token exchange): the shadow user is created without one, so a mapping always stems from an admin action and only such a mapping lets a person past `AllowSelfRegistration=false`.
 
 ### Second Factor Across Tenant Boundaries
 
@@ -927,24 +927,46 @@ enrollment, real authorization-code tokens; every entry point above, with and wi
 ### Cross-Tenant Shadow User Roles and Identity
 
 **Effective roles are computed at token time, never copied onto the shadow user.** Every token
-issuance, refresh redemption and role check reads them through `OctoUserStore.GetRolesAsync` →
-`IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync`:
+issuance and refresh redemption, the token exchange and the tenant switch read them through
+`ICrossTenantUserProvisioningService.GetRolesOfSessionUserAsync` with the session's verified
+`CrossTenantBinding` (`CrossTenantBindingVerifier`) → `IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync`:
 
 ```
-effective roles(shadow user U in tenant B) =
+effective roles(shadow user U in tenant B, verified binding S) =
       direct AssignedRole edges of U                       (manual assignments)
     ∪ roles of groups U is a member of
-    ∪ for every ExternalTenantUserMapping M in B whose (SourceTenantId, SourceUserName)
-      is a tier of U's name chain:
+    ∪ for every ExternalTenantUserMapping M in B whose (SourceTenantId, SourceUserId)
+      is S's bound source or S's bound home identity:
           M.MappedRoleIds
         ∪ roles of groups M is a member of                  (e.g. TenantOwners)
 ```
 
-The name chain unwinds the `xt_` prefixes (`CrossTenantShadowUserName.GetSourceChain`):
+A mapping is selected by the ids bound at the verified crossing, never by U's name: a stored rename
+of U or of a user of another tenant cannot hand U the mappings of the identity its name now spells.
+A mapping an admin created for the home identity applies whichever tier the person arrived
+through (the parent's shadow user, the home user). A mapping of an intermediate tier of a longer
+chain (`xt_c_xt_b_xt_a_gerald` in tenant d: tier b) applies to no session: only the source and the
+home identity are bound by id.
+
+**Without a session there is no mapping role.** `OctoUserStore.GetRolesAsync` and `IsInRoleAsync`
+know no session, so for a shadow user they return its direct and group roles only (fail closed). A
+shadow user's identity is its `xt_` name; no stored source id links it to a mapping. Visible
+effects: the user roles of the tenant API (`GET users/{userName}/roles`) and the profile of the
+manage API show no mapping role of a shadow user; the other-holder check of `RoleChangeGuard` (`WouldLeaveNoAdministratorAsync`: delete,
+merge, removed direct role) counts a shadow user as an administrator only through its direct and
+group roles, so it may refuse a change a mapped administrator would have covered. The role-change
+graph (`RoleGraph`) does the same: it counts no mapping role of a shadow user as a holder. A change
+that takes the last user holding `UserManagement` directly or through a group is refused as
+`last-administrator` even while a mapping grants it, a mapping-only tenant keeps its last
+administrator mapping, and the sole-administrator exception stays closed while any mapping grants
+`UserManagement`. The graph still selects the mappings a shadow user's name chain names, only to
+recognise a self-grant of a shadow caller (a refusal). Delegation tokens of a shadow user carry no mapping role. The
+caller's own rights are not affected: `RoleChangeGuard` reads the caller's roles from the token,
+which carries the session's mapping roles.
+
+The name chain still unwinds the `xt_` prefixes (`CrossTenantShadowUserName.GetSourceChain`) for
+`allowed_tenants`, `home_tenant_id`, the shadow user reuse across login paths and the binding check:
 `xt_tenant-c_xt_meshmakers_gerald` → `(tenant-c, xt_meshmakers_gerald)`, `(meshmakers, gerald)`.
-Every tier is the same person — the rule already used by the token exchange and
-`allowed_tenants` — so a mapping an admin created for the home identity also applies when the
-person arrives through the parent's shadow user.
 
 **Tenant ids may contain `_`** (`TenantContext.ValidateTenantIdFormat`), so the name alone is
 ambiguous: `xt_evil_xt_meshmakers_gerald` is also the shadow of the ordinary user
@@ -954,13 +976,13 @@ mappings (and gerald's shadow user). The chain is therefore unwound by
 **registered** tenant id (`ISystemContext.IsTenantRegisteredAsync`) and stops — fail closed — when
 no registered tenant fits (deleted tenant) or more than one does (`a` and `a_b` both exist). This
 also makes the mappings of users from underscore tenants resolve at all. **Every** consumer of the
-convention uses this resolver — `GroupRoleResolver`, `CrossTenantUserProvisioningService`,
+convention uses this resolver — `CrossTenantBindingVerifier`, `CrossTenantUserProvisioningService`,
 `AllowedTenantsResolver`, `TenantExchangeProcessor` and the `home_tenant_id` claim
 (`OctoTokenClaimsService`). On an ambiguous or unregistered prefix each fails closed:
 
 | Consumer | Fail-closed behaviour |
 | --- | --- |
-| Effective roles (`GroupRoleResolver`) | only mappings of the tiers proven so far count |
+| Session binding (`CrossTenantBindingVerifier`) | the session is not verified: no mapping role, `allowed_tenants` = login tenant |
 | `FindCrossTenantUserAsync` | the candidate is not treated as the same person |
 | `allowed_tenants` | the chain ends there: login tenant + tiers proven so far (+ their mapped descendants) |
 | Token exchange | no home-tenant candidate; only the immediate source identity is judged |

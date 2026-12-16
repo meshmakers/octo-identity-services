@@ -70,7 +70,6 @@ public class ExternalLoginEmailVerificationTests
             Substitute.For<IExternalTenantUserMappingStore>(), _providers, _groups,
             Substitute.For<IEntraIdVerifiedIdentifierEnrollmentService>(), new EphemeralDataProtectionProvider(),
             Substitute.For<ICrossTenantUserProvisioningService>(), Substitute.For<ICrossTenantSecondFactorVerifier>(),
-            new RegisteredTenantsShadowUserChainResolver("OctoSystem"),
             Substitute.For<IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>(),
             Options.Create(new OctoSystemConfiguration { SystemTenantId = "OctoSystem" }),
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.Services.IUserCredentialChangeService>(),

@@ -31,21 +31,15 @@ public class ShadowUserHomeTenantClaimTests
 
     private readonly ICrossTenantBindingVerifier _bindingVerifier = Substitute.For<ICrossTenantBindingVerifier>();
 
+    private readonly ICrossTenantUserProvisioningService _provisioningService =
+        Substitute.For<ICrossTenantUserProvisioningService>();
+
     private readonly OctoTokenClaimsService _sut;
 
     public ShadowUserHomeTenantClaimTests()
     {
-        var userManager = Substitute.For<UserManager<RtUser>>(
-            Substitute.For<IUserStore<RtUser>>(),
-            Substitute.For<Microsoft.Extensions.Options.IOptions<IdentityOptions>>(),
-            Substitute.For<IPasswordHasher<RtUser>>(),
-            Array.Empty<IUserValidator<RtUser>>(),
-            Array.Empty<IPasswordValidator<RtUser>>(),
-            Substitute.For<ILookupNormalizer>(),
-            Substitute.For<IdentityErrorDescriber>(),
-            Substitute.For<IServiceProvider>(),
-            Substitute.For<ILogger<UserManager<RtUser>>>());
-        userManager.GetRolesAsync(Arg.Any<RtUser>()).Returns(new List<string>());
+        _provisioningService.GetRolesOfSessionUserAsync(Arg.Any<RtUser>(), Arg.Any<CrossTenantBinding?>())
+            .Returns(Array.Empty<string>());
 
         var allowedTenantsResolver = Substitute.For<IAllowedTenantsResolver>();
         allowedTenantsResolver.ResolveAsync(Arg.Any<string>(), Arg.Any<RtUser>())
@@ -55,12 +49,12 @@ public class ShadowUserHomeTenantClaimTests
             .Returns(CrossTenantBinding.ForLocalIdentity(ChainTenantId, "home-user-1"));
 
         _sut = new OctoTokenClaimsService(
-            userManager,
             allowedTenantsResolver,
             _registry,
             Substitute.For<IClientRoleStore>(),
             Substitute.For<IOctoResourceStore>(),
-            _bindingVerifier);
+            _bindingVerifier,
+            _provisioningService);
     }
 
     private async Task<string?> HomeTenantClaimOfAsync(string userName)
@@ -140,4 +134,28 @@ public class ShadowUserHomeTenantClaimTests
     [Fact]
     public async Task LocalUser_HasNoHomeTenantClaim()
         => (await HomeTenantClaimOfAsync("meshmakers_gerald")).Should().BeNull();
+
+    [Fact]
+    public async Task ShadowUserRoles_AreResolvedForTheVerifiedBinding()
+    {
+        var verifiedBinding = CrossTenantBinding.ForLocalIdentity(ChainTenantId, "home-user-1");
+        _provisioningService.GetRolesOfSessionUserAsync(Arg.Any<RtUser>(), verifiedBinding)
+            .Returns(["TenantOwner"]);
+
+        var identity = await PopulateAsync("xt_meshmakers_gerald",
+            CrossTenantSessionClaims.VerifiedFrom(ChainTenantId, "home-user-1"));
+
+        identity.FindAll(global::OpenIddict.Abstractions.OpenIddictConstants.Claims.Role).Select(claim => claim.Value)
+            .Should().BeEquivalentTo(["TenantOwner"]);
+    }
+
+    [Fact]
+    public async Task ShadowUserWithoutAVerifiedBinding_RolesAreResolvedWithoutOne()
+    {
+        await PopulateAsync("xt_meshmakers_gerald", sessionClaims: null);
+
+        await _provisioningService.Received(1).GetRolesOfSessionUserAsync(Arg.Any<RtUser>(), null);
+        await _provisioningService.DidNotReceive()
+            .GetRolesOfSessionUserAsync(Arg.Any<RtUser>(), Arg.Is<CrossTenantBinding?>(binding => binding != null));
+    }
 }

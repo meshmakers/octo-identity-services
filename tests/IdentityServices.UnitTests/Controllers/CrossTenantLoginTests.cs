@@ -104,7 +104,6 @@ public class CrossTenantLoginTests
             _dataProtectionProvider,
             _crossTenantUserProvisioningService,
             _secondFactorVerifier,
-            _chainResolver,
             CookieOptionsMonitor(),
             Options.Create(new OctoSystemConfiguration { SystemTenantId = "OctoSystem" }),
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.Services.IUserCredentialChangeService>(),
@@ -559,7 +558,7 @@ public class CrossTenantLoginTests
         SetupControllerContext("meshtest");
         SetupSelfRegistrationDisabledProvider();
         _userManager.FindByNameAsync(Arg.Any<string>()).Returns((RtUser?)null);
-        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>())
+        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>(), Arg.Any<CrossTenantBinding>())
             .Returns(false);
 
         // Act
@@ -585,7 +584,8 @@ public class CrossTenantLoginTests
         SetupSelfRegistrationDisabledProvider();
         _userManager.FindByNameAsync(Arg.Any<string>()).Returns((RtUser?)null);
         _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(
-                Arg.Is<CrossTenantAuthResult>(r => r.SourceTenantId == "OctoSystem" && r.SourceUserId == userId))
+                Arg.Is<CrossTenantAuthResult>(r => r.SourceTenantId == "OctoSystem" && r.SourceUserId == userId),
+                Arg.Is<CrossTenantBinding>(b => b.SourceTenantId == "OctoSystem" && b.SourceUserId == userId))
             .Returns(true);
 
         var localUser = new RtUser
@@ -619,7 +619,7 @@ public class CrossTenantLoginTests
 
         SetupControllerContext("meshtest");
         SetupSelfRegistrationDisabledProvider();
-        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>())
+        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>(), Arg.Any<CrossTenantBinding>())
             .Returns(false);
 
         var existingShadow = new RtUser
@@ -737,7 +737,8 @@ public class CrossTenantLoginTests
 
         SetupControllerContext("meshtest", new ClaimsPrincipal(new ClaimsIdentity(sessionClaims, "TestAuth")));
         _userManager.FindByIdAsync(caller.RtId.ToString()).Returns(caller);
-        _userManager.GetRolesAsync(Arg.Any<RtUser>()).Returns(new List<string>());
+        _crossTenantUserProvisioningService.GetRolesOfSessionUserAsync(Arg.Any<RtUser>(), Arg.Any<CrossTenantBinding?>())
+            .Returns(Array.Empty<string>());
         _crossTenantAuthService.FindUserIdByNameInTenantAsync("OctoSystem", "admin").Returns(sourceUserId);
         _crossTenantAuthService.ValidateCrossTenantAccessAsync("meshtest", "OctoSystem", sourceUserId)
             .Returns(new CrossTenantAuthResult
@@ -778,7 +779,7 @@ public class CrossTenantLoginTests
         SetupSelfRegistrationDisabledProvider();
         _crossTenantUserProvisioningService.FindCrossTenantUserAsync(Arg.Any<CrossTenantAuthResult>())
             .Returns((RtUser?)null);
-        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>())
+        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>(), Arg.Any<CrossTenantBinding>())
             .Returns(false);
 
         var result = await _sut.SwitchTenant(new TenantSwitchRequestDto { SourceTenantId = "OctoSystem" });
@@ -799,7 +800,7 @@ public class CrossTenantLoginTests
         SetupSelfRegistrationDisabledProvider();
         _crossTenantUserProvisioningService.FindCrossTenantUserAsync(Arg.Any<CrossTenantAuthResult>())
             .Returns((RtUser?)null);
-        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>())
+        _crossTenantUserProvisioningService.IsExplicitlyProvisionedAsync(Arg.Any<CrossTenantAuthResult>(), Arg.Any<CrossTenantBinding>())
             .Returns(true);
         var shadow = new RtUser { RtId = OctoObjectId.GenerateNewId(), UserName = "xt_OctoSystem_admin" };
         _crossTenantUserProvisioningService.FindOrCreateCrossTenantUserAsync(

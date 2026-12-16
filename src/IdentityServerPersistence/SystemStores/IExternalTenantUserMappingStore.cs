@@ -35,6 +35,14 @@ public interface IExternalTenantUserMappingStore
         IReadOnlyCollection<(string SourceTenantId, string SourceUserName)> sourceIdentities);
 
     /// <summary>
+    /// Finds every mapping whose (SourceTenantId, SourceUserId) is one of <paramref name="sourceIdentities"/>; the
+    /// tenant compares case-insensitively, the user id exactly. All duplicates of a pair are returned, so the effective
+    /// roles of a cross-tenant shadow user are the union over them.
+    /// </summary>
+    Task<IReadOnlyList<RtExternalTenantUserMapping>> FindBySourceUserIdsAsync(
+        IReadOnlyCollection<(string SourceTenantId, string SourceUserId)> sourceIdentities);
+
+    /// <summary>
     /// Stores (creates or updates) a mapping.
     /// </summary>
     Task StoreAsync(RtExternalTenantUserMapping mapping);

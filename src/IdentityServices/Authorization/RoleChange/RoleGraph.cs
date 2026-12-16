@@ -10,9 +10,9 @@ namespace Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 /// <summary>
 ///     An in-memory copy of everything that decides who effectively holds a role (AB#7927): groups with their roles, child
 ///     groups and members, external tenant user mappings with their roles, the direct holders of the administrator role and
-///     the mappings that serve each cross-tenant shadow user. A change is applied to a <see cref="Clone" /> and the holders
-///     are compared before and after, so every route to <c>UserManagement</c> (direct, group, nested group, mapping, shadow
-///     user) is judged by the same code.
+///     the mappings each cross-tenant shadow user's name selects. A change is applied to a <see cref="Clone" /> and the
+///     holders and administrator mappings are compared before and after, so every route to <c>UserManagement</c> (direct,
+///     group, nested group, mapping) is judged by the same code.
 /// </summary>
 internal sealed class RoleGraph
 {
@@ -33,7 +33,11 @@ internal sealed class RoleGraph
     /// </summary>
     public HashSet<string> ShadowUserIds { get; internal init; } = new(StringComparer.Ordinal);
 
-    /// <summary>Cross-tenant shadow user id to the ids of the mappings that serve it.</summary>
+    /// <summary>
+    ///     Cross-tenant shadow user id to the ids of the mappings its <c>xt_</c> name chain selects. A session of a shadow
+    ///     user gets the mappings of the ids bound at its crossing, which the graph cannot see, so these are used only to
+    ///     recognise a self-grant (a refusal), never to count a holder.
+    /// </summary>
     public Dictionary<string, HashSet<string>> ShadowUserMappings { get; internal init; } = new(StringComparer.Ordinal);
 
     /// <summary>Ids of the users that hold the administrator role directly.</summary>
@@ -71,7 +75,9 @@ internal sealed class RoleGraph
         {
             graph.Mappings[mapping.RtId.ToString()] = new MappingNode
             {
-                Roles = mapping.MappedRoleIds == null ? [] : [.. mapping.MappedRoleIds]
+                Roles = mapping.MappedRoleIds == null ? [] : [.. mapping.MappedRoleIds],
+                SourceTenantId = mapping.GetAttributeStringValueOrDefault(nameof(mapping.SourceTenantId)),
+                SourceUserId = mapping.GetAttributeStringValueOrDefault(nameof(mapping.SourceUserId))
             };
         }
 
@@ -116,7 +122,10 @@ internal sealed class RoleGraph
     {
         AdminRoleId = AdminRoleId,
         Groups = Groups.ToDictionary(g => g.Key, g => g.Value.Clone(), StringComparer.Ordinal),
-        Mappings = Mappings.ToDictionary(m => m.Key, m => new MappingNode { Roles = [.. m.Value.Roles] },
+        Mappings = Mappings.ToDictionary(m => m.Key, m => new MappingNode
+        {
+            Roles = [.. m.Value.Roles], SourceTenantId = m.Value.SourceTenantId, SourceUserId = m.Value.SourceUserId
+        },
             StringComparer.Ordinal),
         UserIds = [.. UserIds],
         ShadowUserIds = [.. ShadowUserIds],
@@ -174,7 +183,20 @@ internal sealed class RoleGraph
     public IReadOnlyCollection<string> MappingsServing(string? userId) =>
         userId != null && ShadowUserMappings.TryGetValue(userId, out var mappings) ? mappings : [];
 
-    /// <summary>The ids of the users that effectively hold the administrator role (direct, groups, mappings, shadow users).</summary>
+    /// <summary>The ids of the mappings whose source identity (tenant id, user id) is one of <paramref name="identities" />.</summary>
+    public IReadOnlyCollection<string> MappingsBoundTo(IReadOnlyCollection<(string TenantId, string UserId)> identities) =>
+        Mappings
+            .Where(mapping => identities.Any(identity =>
+                string.Equals(identity.TenantId, mapping.Value.SourceTenantId, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(identity.UserId, mapping.Value.SourceUserId, StringComparison.Ordinal)))
+            .Select(mapping => mapping.Key)
+            .ToList();
+
+    /// <summary>
+    ///     The ids of the users that hold the administrator role directly or through their own group membership
+    ///     (nested groups included), shadow users too. A role a shadow user receives through a mapping is not counted: it
+    ///     depends on the identity bound to its session, see <see cref="AdministratorMappings" />.
+    /// </summary>
     public HashSet<string> Holders()
     {
         var holders = new HashSet<string>(StringComparer.Ordinal);
@@ -191,23 +213,41 @@ internal sealed class RoleGraph
             holders.UnionWith(Groups[id].Users.Where(UserIds.Contains));
         }
 
-        foreach (var (shadowId, mappingIds) in ShadowUserMappings)
-        {
-            if (!UserIds.Contains(shadowId))
-            {
-                continue;
-            }
+        return holders;
+    }
 
-            var viaMapping = mappingIds.Any(m =>
-                Mappings.TryGetValue(m, out var node) && node.Roles.Contains(AdminRoleId));
-            var viaGroup = granting.Any(g => Groups[g].Mappings.Overlaps(mappingIds));
-            if (viaMapping || viaGroup)
+    /// <summary>
+    ///     The ids of the mappings that grant the administrator role, through their mapped roles or a group they are a
+    ///     member of: the administration a session bound to the mapping's source identity receives.
+    /// </summary>
+    public HashSet<string> AdministratorMappings()
+    {
+        var administratorMappings = new HashSet<string>(StringComparer.Ordinal);
+        if (AdminRoleId == null)
+        {
+            return administratorMappings;
+        }
+
+        var grantingGroups = Groups.Keys.Where(g => EffectiveRoles(g).Contains(AdminRoleId)).ToList();
+        foreach (var (mappingId, mapping) in Mappings)
+        {
+            var grantsDirectly = mapping.Roles.Contains(AdminRoleId);
+            var grantsThroughGroup = grantingGroups.Any(g => Groups[g].Mappings.Contains(mappingId));
+            if (grantsDirectly || grantsThroughGroup)
             {
-                holders.Add(shadowId);
+                administratorMappings.Add(mappingId);
             }
         }
 
-        return holders;
+        return administratorMappings;
+    }
+
+    /// <summary>Every route to the administrator role: <see cref="Holders" /> and <see cref="AdministratorMappings" />.</summary>
+    public HashSet<string> AdministrationPaths()
+    {
+        var paths = Holders();
+        paths.UnionWith(AdministratorMappings());
+        return paths;
     }
 
     /// <summary>Removes a group and every reference to it.</summary>
@@ -292,4 +332,10 @@ internal sealed class MappingNode
 {
     /// <summary>The mapped role ids.</summary>
     public HashSet<string> Roles { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>The tenant of the mapped source identity.</summary>
+    public string? SourceTenantId { get; init; }
+
+    /// <summary>The user id of the mapped source identity.</summary>
+    public string? SourceUserId { get; init; }
 }

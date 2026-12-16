@@ -69,7 +69,6 @@ public class TenantExchangeProcessor(
     ICrossTenantUserProvisioningService crossTenantUserProvisioningService,
     ICrossTenantShadowUserChainResolver shadowUserChainResolver,
     IExternalTenantUserMappingStore externalTenantUserMappingStore,
-    UserManager<RtUser> userManager,
     IHttpContextAccessor httpContextAccessor,
     IIdentityAuditService auditService,
     ICrossTenantGrantAuditRecorder grantAudit,
@@ -475,9 +474,12 @@ public class TenantExchangeProcessor(
         //     the roles its ExternalTenantUserMappings in B would grant are resolved first, without writing; no role
         //     means the exchange is refused and B is left untouched — no xt_ user, no mapping, no association. A
         //     refused tenant switch used to leave a role-less xt_ user behind in every tenant it reached.
+        var sessionBinding = CrossTenantBinding.ForCrossing(crossTenantResult.SourceTenantId,
+            crossTenantResult.SourceUserId, sourceCandidates.SubjectBinding);
         var existingShadowUser = await crossTenantUserProvisioningService.FindCrossTenantUserAsync(crossTenantResult);
         if (existingShadowUser == null &&
-            (await crossTenantUserProvisioningService.ResolveRolesOfNewCrossTenantUserAsync(crossTenantResult)).Count == 0)
+            (await crossTenantUserProvisioningService.ResolveRolesOfNewCrossTenantUserAsync(crossTenantResult,
+                sessionBinding)).Count == 0)
         {
             return await RefuseNotProvisionedAsync(sourceUserId, sourceTenantId, targetTenantId);
         }
@@ -500,7 +502,7 @@ public class TenantExchangeProcessor(
         // (e) Ancestry gives no roles. The same store that stamps the token's role claims decides: a
         //     shadow user without a single effective role in B is not provisioned there (an existing,
         //     role-less shadow user from before AB#8304 is refused here and left as it is).
-        var roles = await userManager.GetRolesAsync(shadowUser);
+        var roles = await crossTenantUserProvisioningService.GetRolesOfSessionUserAsync(shadowUser, sessionBinding);
         if (roles.Count == 0)
         {
             return await RefuseNotProvisionedAsync(sourceUserId, sourceTenantId, targetTenantId);
@@ -516,8 +518,6 @@ public class TenantExchangeProcessor(
             "Token exchange succeeded: a user from tenant '{SourceTenantId}' exchanged into tenant '{TargetTenantId}' as shadow user '{ShadowUserName}'",
             sourceTenantId, targetTenantId, shadowUser.UserName);
 
-        var sessionBinding = CrossTenantBinding.ForCrossing(crossTenantResult.SourceTenantId,
-            crossTenantResult.SourceUserId, sourceCandidates.SubjectBinding);
         return ExchangeOutcome.Succeeded(shadowUser, targetTenantId, subjectHasSecondFactor, sessionBinding);
     }
 

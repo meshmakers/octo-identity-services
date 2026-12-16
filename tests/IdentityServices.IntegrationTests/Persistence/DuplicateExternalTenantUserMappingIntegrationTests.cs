@@ -92,7 +92,8 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
     {
         var ctx = await ArrangeWithDuplicateAsync();
 
-        var result = await ctx.Provisioning.IsExplicitlyProvisionedAsync(ctx.Login);
+        var result = await ctx.Provisioning.IsExplicitlyProvisionedAsync(ctx.Login,
+            CrossTenantBinding.ForLocalIdentity(ctx.Login.SourceTenantId, ctx.Login.SourceUserId));
 
         result.Should().BeTrue();
     }
@@ -127,16 +128,6 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
             ctx.Provisioning,
             new CrossTenantShadowUserChainResolver(_fixture.GetSystemContext()),
             ctx.Store,
-            Substitute.For<UserManager<RtUser>>(
-                Substitute.For<IUserStore<RtUser>>(),
-                Substitute.For<IOptions<IdentityOptions>>(),
-                Substitute.For<IPasswordHasher<RtUser>>(),
-                Array.Empty<IUserValidator<RtUser>>(),
-                Array.Empty<IPasswordValidator<RtUser>>(),
-                Substitute.For<ILookupNormalizer>(),
-                Substitute.For<IdentityErrorDescriber>(),
-                Substitute.For<IServiceProvider>(),
-                Substitute.For<ILogger<UserManager<RtUser>>>()),
             Substitute.For<IHttpContextAccessor>(),
             Substitute.For<IIdentityAuditService>(),
             Substitute.For<Meshmakers.Octo.Backend.IdentityServices.CrossTenantAudit.ICrossTenantGrantAuditRecorder>(),
@@ -296,7 +287,7 @@ public class DuplicateExternalTenantUserMappingIntegrationTests : IClassFixture<
         var userManager = new UserManager<RtUser>(
             new OctoUserStore(
                 resolver,
-                new GroupRoleResolver(new GroupStore(resolver), store, new CrossTenantShadowUserChainResolver(systemContext)),
+                new GroupRoleResolver(new GroupStore(resolver), store),
                 null),
             Options.Create(new IdentityOptions()),
             new PasswordHasher<RtUser>(),
