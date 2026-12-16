@@ -65,7 +65,7 @@ internal sealed record FacadeCaller(string? Subject, string? ClientId, string[] 
 ///     Captures the <c>Identity.Method</c> audit events and the REST refusal records (<c>Identity.RoleChangeRefused</c>) of a
 ///     test host through a substitute <see cref="IEventRepository" />.
 /// </summary>
-internal sealed class FacadeAuditCapture
+public sealed class FacadeAuditCapture
 {
     private readonly List<Dictionary<string, string>> _methodEvents = [];
     private readonly List<string> _refusals = [];
@@ -171,7 +171,7 @@ internal sealed class FacadeAuditCapture
 ///     <see cref="RequestMarker" /> for the whole request through <see cref="MarkRequestsStartupFilter" />; detaching makes it
 ///     empty inside the handler. Reporting <c>true</c> fails the call with <c>METHOD_HANDLER_FAILED</c>.
 /// </summary>
-internal sealed class RequestStateProbe : ICkInProcessAmbientStateProbe
+public sealed class RequestStateProbe : ICkInProcessAmbientStateProbe
 {
     /// <summary>Set for every HTTP request of the test host (an ambient value the request flow owns).</summary>
     public static readonly AsyncLocal<string?> RequestMarker = new();
