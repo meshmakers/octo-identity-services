@@ -82,7 +82,7 @@ resources:
       type: github
       name: meshmakers/octo-pipeline-templates
       endpoint: meshmakers-access-token
-      ref: refs/tags/tpl-v1.19.0
+      ref: refs/tags/tpl-v1.21.0
 
 trigger:
   batch: true
@@ -130,6 +130,37 @@ variables:
 stages:
   - stage: Build
     jobs:
+      # Changelog fragments (AB#10895): every build checks the files of changelog.d/; a tag build r<x.y.z> also opens the
+      # release pull request that collects them (templates/steps/changelog-release-pr.yml, never a push to main). Own jobs:
+      # the templates checkout moves `self`, so they must not share a job with the build.
+      - job: changelog
+        displayName: 'Changelog fragments (validate)'
+        timeoutInMinutes: 10
+        pool:
+          name: meshmakers-ci-agents
+        steps:
+          - checkout: self
+            path: self
+            fetchDepth: 1
+            clean: true
+          - template: templates/steps/changelog-collect.yml@pipelineTemplates
+            parameters:
+              mode: validate
+              repositoryPath: $(Agent.BuildDirectory)/self
+              templatesRepository: pipelineTemplates
+      - ${{ if startsWith(variables['Build.SourceBranch'], 'refs/tags/r') }}:
+          - job: changelog_release
+            displayName: 'Changelog release pull request'
+            timeoutInMinutes: 10
+            pool:
+              name: meshmakers-ci-agents
+            steps:
+              - template: templates/steps/changelog-release-pr.yml@pipelineTemplates
+                parameters:
+                  githubRepository: meshmakers/octo-identity-services
+                  githubToken: $(GitHubPAT)
+                  templatesRepository: pipelineTemplates
+
       # Layout. Main builds run the integration tests in parallel shards, each job with its own Docker daemon
       # and MongoDB container: `build` (restore, build, shard plan) -> `test_shard_<n>` (n = testShards) -> `publish`
       # (CK validation, image push, artifacts); the image is pushed only when every shard is green. Every other build (pull

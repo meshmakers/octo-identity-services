@@ -3,7 +3,11 @@
 Notable changes of the OctoMesh identity services. The CK model `System.Identity` keeps its own changelog in
 `src/Persistence.IdentityCkModel/ConstructionKit/`.
 
-## Unreleased
+New entries are fragments in `changelog.d/` (see `AGENTS.md`, "Changelog"); a release collects them into a section
+`## r<version> — <date>` above this one. Everything below `## Before r3.5.114` is the history written before the
+switch and stays as it was.
+
+## Before r3.5.114
 
 - New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
   The ClientApp compiles its theme from `@meshmakers/octo-theme` 3.5.1080 (public npm release, AB#8539); the LCARS style and the Kendo Default theme

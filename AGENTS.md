@@ -140,6 +140,16 @@ pre-commit rules (lint etc.) are void as well.
 
 - **This repository is public.** No work item ids, internal hostnames, customer or tenant names, or secrets in docs
   and in new or changed code comments and test names; remove an existing one when you touch its line.
+- **Changelog entries are fragments, never lines in `CHANGELOG.md`.** For every change a consumer or operator can see add
+  one new file `changelog.d/AB<id>-<slug>.md` (id of the work item of the branch, slug lower case with `-`). First line
+  `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or `### Security`, then the entry text (one
+  bullet). Never edit `CHANGELOG.md` in a feature branch: two branches that each add a fragment never conflict, and the
+  release collects the fragments. The train opens one release pull request per release tag that changes only
+  `CHANGELOG.md` (new section `## r<version> — <date>`) and deletes the collected fragments; do not touch it. Check a fragment
+  locally with `python3 -I <octo-pipeline-templates>/scripts/changelog/collect.py validate`; CI runs the same check
+  (`templates/steps/changelog-collect.yml`, mode `validate`). Entries of the CK model changelog under
+  `src/Persistence.IdentityCkModel/ConstructionKit/` are not covered by this rule yet. Format:
+  `docs/changelog-fragments.md` of octo-pipeline-templates.
 - **Credentials never reach a log property, a request URL or a DTO `ToString()`.** Read
   `docs/credential-security.md` before you touch logging, secrets or password endpoints.
 - **Every administration endpoint carries a policy of `IdentityApiAuthorizationPolicies`** (scope and tenant role;
