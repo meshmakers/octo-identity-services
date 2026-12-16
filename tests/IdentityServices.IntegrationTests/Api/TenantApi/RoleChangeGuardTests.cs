@@ -482,6 +482,42 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     [Fact]
+    public async Task LastAdministrator_DeletingAMappingWhoseSourceCannotBeRead_WhileALocalAdministratorExists_Succeeds()
+    {
+        await ClearAdministratorsAsync();
+        await NewUserAsync(UserManagement);
+        var sourceUserWithFailingLookup = await NewUserAsync();
+        var unreadableMapping = await NewMappingWithUserManagementAsync(sourceUserWithFailingLookup);
+        _sourceUserIdsWithFailingLookup.Add(sourceUserWithFailingLookup.RtId.ToString());
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"ExternalTenantUserMappings/{unreadableMapping.RtId}"),
+            TestContext.Current.CancellationToken);
+
+        delete.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task LastAdministrator_AChangeThatTakesNoAdministrationPath_IsAllowed_WhileOnlyAnUnreadableMappingAdministers()
+    {
+        await ClearAdministratorsAsync();
+        var sourceUserWithFailingLookup = await NewUserAsync();
+        await NewMappingWithUserManagementAsync(sourceUserWithFailingLookup);
+        _sourceUserIdsWithFailingLookup.Add(sourceUserWithFailingLookup.RtId.ToString());
+        var groupWithoutAdministration = await NewGroupAsync(await NewRoleAsync());
+        var plainUser = await NewUserAsync();
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var addMember = await client.PutAsync(
+            TenantApiUrl($"groups/{groupWithoutAdministration}/members/users/{plainUser.RtId}"), null,
+            TestContext.Current.CancellationToken);
+
+        addMember.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task LastAdministrator_Rest_DeleteAndMerge_OfAUserWhoIsNotTheLastHolder_Succeed()
     {
         await ClearAdministratorsAsync();
