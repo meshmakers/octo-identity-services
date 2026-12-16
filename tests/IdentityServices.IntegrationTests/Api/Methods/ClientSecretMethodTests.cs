@@ -210,11 +210,11 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
     public async Task Enforce_ACallerHoldingOnlySecretManagement_AddsAndRemovesASecret(string source)
     {
         var ct = TestContext.Current.CancellationToken;
-        var roles = await EffectiveRolesHoldingOnlySecretManagementAsync(source);
+        var (callerUserId, roles) = await SessionHoldingOnlySecretManagementAsync(source);
         roles.Should().Equal([SecretManagement], $"the caller holds SecretManagement only, {source}");
         var client = await CreateConfidentialClientAsync();
         using var mode = SecretManagementMode(IdentityApiRoleEnforcementMode.Enforce);
-        var caller = new CkMethodPrincipal(AdminSubject, roles, ["octo_api"]);
+        var caller = new CkMethodPrincipal(callerUserId, roles, ["octo_api"]);
 
         var added = await AddAsync(caller, client.RtId.ToString(), null, null, ct);
         added.IsSuccess.Should().BeTrue(added.Failure?.Code);
@@ -524,11 +524,12 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
         .Select(m => m.Text).ToList();
 
     /// <summary>
-    ///     The effective roles (what the token's <c>role</c> claims are built from, <c>UserManager.GetRolesAsync</c>) of a new
-    ///     user whose only role is SecretManagement, held directly, through a group, or as a cross-tenant shadow user through
-    ///     the <c>MappedRoleIds</c> of an <c>ExternalTenantUserMapping</c>.
+    ///     A new user whose only role is SecretManagement, held directly, through a group, or as a cross-tenant shadow user
+    ///     through the <c>MappedRoleIds</c> of an <c>ExternalTenantUserMapping</c>, and the roles its session token carries
+    ///     (<c>GetRolesOfSessionUserAsync</c>, what token issuance builds the <c>role</c> claims from): for the shadow user
+    ///     those of a session bound to the mapping's source user.
     /// </summary>
-    private async Task<string[]> EffectiveRolesHoldingOnlySecretManagementAsync(string source)
+    private async Task<(string UserId, string[] Roles)> SessionHoldingOnlySecretManagementAsync(string source)
     {
         using var scope = _enabled.Services.CreateScope();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<RtRole>>();
@@ -542,6 +543,7 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
 
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
         var sourceUserName = $"m8095-{Guid.NewGuid():N}";
+        var sourceUserId = OctoObjectId.GenerateNewId().ToString();
         var userName = source == "external-tenant-user-mapping"
             ? CrossTenantShadowUserName.Build(NormalizedSystemTenantId, sourceUserName)
             : sourceUserName;
@@ -578,7 +580,7 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
                     {
                         RtId = OctoObjectId.GenerateNewId(),
                         SourceTenantId = NormalizedSystemTenantId,
-                        SourceUserId = OctoObjectId.GenerateNewId().ToString(),
+                        SourceUserId = sourceUserId,
                         SourceUserName = sourceUserName,
                         MappedRoleIds = new AttributeStringValueList([role.RtId.ToString()])
                     });
@@ -587,7 +589,19 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
 
         using var readScope = _enabled.Services.CreateScope();
         var reader = readScope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
-        return (await reader.GetRolesAsync((await reader.FindByIdAsync(user.RtId.ToString()))!)).ToArray();
+        var storedUser = (await reader.FindByIdAsync(user.RtId.ToString()))!;
+        if (source != "external-tenant-user-mapping")
+        {
+            return (storedUser.RtId.ToString(), (await reader.GetRolesAsync(storedUser)).ToArray());
+        }
+
+        (await reader.GetRolesAsync(storedUser)).Should().BeEmpty(
+            "without a session binding a shadow user receives no mapping role");
+        var sessionBinding = new CrossTenantBinding(NormalizedSystemTenantId, sourceUserId, NormalizedSystemTenantId,
+            sourceUserId);
+        var sessionRoles = await readScope.ServiceProvider.GetRequiredService<ICrossTenantUserProvisioningService>()
+            .GetRolesOfSessionUserAsync(storedUser, sessionBinding);
+        return (storedUser.RtId.ToString(), sessionRoles.ToArray());
     }
 
     private static CkMethodPrincipal Admin() => new(AdminSubject, TenantAdminRoles, ["octo_api"]);
