@@ -54,7 +54,7 @@ internal sealed class RoleGraph
         IGroupStore groupStore,
         IExternalTenantUserMappingStore mappingStore,
         ICrossTenantShadowUserChainResolver chainResolver,
-        Func<string, string, Task<bool>> sourceUserExists)
+        Func<string, string, Task<MappingSourceUser>> sourceUserState)
     {
         var adminRole = await roleManager.FindByNameAsync(CommonConstants.UserManagementRole).ConfigureAwait(false);
         var graph = new RoleGraph { AdminRoleId = adminRole?.RtId.ToString() };
@@ -72,7 +72,7 @@ internal sealed class RoleGraph
             graph.Groups[group.RtId.ToString()] = node;
         }
 
-        var sourceUserExistence = new Dictionary<(string TenantId, string UserId), bool>();
+        var knownSourceUsers = new Dictionary<(string TenantId, string UserId), MappingSourceUser>();
         foreach (var mapping in await mappingStore.GetAllAsync().ConfigureAwait(false))
         {
             var sourceTenantId = mapping.GetAttributeStringValueOrDefault(nameof(mapping.SourceTenantId));
@@ -82,8 +82,8 @@ internal sealed class RoleGraph
                 Roles = mapping.MappedRoleIds == null ? [] : [.. mapping.MappedRoleIds],
                 SourceTenantId = sourceTenantId,
                 SourceUserId = sourceUserId,
-                SourceUserExists = await SourceUserExistsAsync(sourceTenantId, sourceUserId, sourceUserExistence,
-                    sourceUserExists).ConfigureAwait(false)
+                SourceUser = await SourceUserStateAsync(sourceTenantId, sourceUserId, knownSourceUsers,
+                    sourceUserState).ConfigureAwait(false)
             };
         }
 
@@ -123,23 +123,24 @@ internal sealed class RoleGraph
         return graph;
     }
 
-    private static async Task<bool> SourceUserExistsAsync(string? sourceTenantId, string? sourceUserId,
-        Dictionary<(string TenantId, string UserId), bool> knownExistence, Func<string, string, Task<bool>> sourceUserExists)
+    private static async Task<MappingSourceUser> SourceUserStateAsync(string? sourceTenantId, string? sourceUserId,
+        Dictionary<(string TenantId, string UserId), MappingSourceUser> knownSourceUsers,
+        Func<string, string, Task<MappingSourceUser>> sourceUserState)
     {
         if (string.IsNullOrEmpty(sourceTenantId) || string.IsNullOrEmpty(sourceUserId) ||
             !OctoObjectId.TryParse(sourceUserId, out _))
         {
-            return false;
+            return MappingSourceUser.Missing;
         }
 
         var sourceIdentity = (sourceTenantId.ToLowerInvariant(), sourceUserId);
-        if (!knownExistence.TryGetValue(sourceIdentity, out var exists))
+        if (!knownSourceUsers.TryGetValue(sourceIdentity, out var state))
         {
-            exists = await sourceUserExists(sourceTenantId, sourceUserId).ConfigureAwait(false);
-            knownExistence[sourceIdentity] = exists;
+            state = await sourceUserState(sourceTenantId, sourceUserId).ConfigureAwait(false);
+            knownSourceUsers[sourceIdentity] = state;
         }
 
-        return exists;
+        return state;
     }
 
     /// <summary>A deep copy to apply a change to.</summary>
@@ -150,7 +151,7 @@ internal sealed class RoleGraph
         Mappings = Mappings.ToDictionary(m => m.Key, m => new MappingNode
         {
             Roles = [.. m.Value.Roles], SourceTenantId = m.Value.SourceTenantId, SourceUserId = m.Value.SourceUserId,
-            SourceUserExists = m.Value.SourceUserExists
+            SourceUser = m.Value.SourceUser
         },
             StringComparer.Ordinal),
         UserIds = [.. UserIds],
@@ -269,14 +270,23 @@ internal sealed class RoleGraph
     }
 
     /// <summary>
-    ///     Every route to the administrator role: <see cref="Holders" /> and the <see cref="AdministratorMappings" />
-    ///     whose source user still exists. A mapping of a deleted source user can never be used again, so it keeps no
-    ///     tenant administrable.
+    ///     The routes to the administrator role that are certain to work: <see cref="Holders" /> and the
+    ///     <see cref="AdministratorMappings" /> whose source user was found.
     /// </summary>
-    public HashSet<string> AdministrationPaths()
+    public HashSet<string> ConfirmedAdministrationPaths() => AdministrationPathsWith(MappingSourceUser.Exists);
+
+    /// <summary>
+    ///     The routes to the administrator role that may work: the confirmed ones and the administrator mappings whose
+    ///     source could not be read. A mapping of a source user that is known to be gone is no route.
+    /// </summary>
+    public HashSet<string> PossibleAdministrationPaths() =>
+        AdministrationPathsWith(MappingSourceUser.Exists, MappingSourceUser.Unknown);
+
+    private HashSet<string> AdministrationPathsWith(params MappingSourceUser[] countedSourceUsers)
     {
         var paths = Holders();
-        paths.UnionWith(AdministratorMappings().Where(mappingId => Mappings[mappingId].SourceUserExists));
+        paths.UnionWith(AdministratorMappings()
+            .Where(mappingId => countedSourceUsers.Contains(Mappings[mappingId].SourceUser)));
         return paths;
     }
 
@@ -369,9 +379,19 @@ internal sealed class MappingNode
     /// <summary>The user id of the mapped source identity.</summary>
     public string? SourceUserId { get; init; }
 
-    /// <summary>
-    ///     Whether the source tenant still has the source user. <c>false</c> also when the ids are missing or the source
-    ///     tenant cannot be read, so such a mapping never keeps the tenant administrable.
-    /// </summary>
-    public bool SourceUserExists { get; init; }
+    /// <summary>Whether the source tenant has the source user; <see cref="MappingSourceUser.Missing" /> by default.</summary>
+    public MappingSourceUser SourceUser { get; init; }
+}
+
+/// <summary>What the source tenant says about the source user of a mapping.</summary>
+internal enum MappingSourceUser
+{
+    /// <summary>The user is not there, or the mapping names no usable source.</summary>
+    Missing,
+
+    /// <summary>The user is there.</summary>
+    Exists,
+
+    /// <summary>The source tenant could not be read.</summary>
+    Unknown
 }

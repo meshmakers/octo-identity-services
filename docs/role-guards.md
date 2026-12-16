@@ -188,10 +188,13 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   groups included, depth 10, cycle safe; clients excluded); a role a shadow user receives through a mapping is not counted, because it depends on the
   identity bound to the session, not on the stored `xt_` name. `AdministratorMappings()` are the mappings that grant the role through their mapped roles
   or a group they are a member of, and `AdministrationPaths()` are holders and administrator mappings together. Refused (409) when holders existed and
-  none is left, or when administration paths existed and none is left. A tenant without administration paths is not blocked. A mapping counts as a
-  path only while its source user exists: the guard reads it in the source tenant (`ICrossTenantAuthenticationService.FindUserNameByIdInTenantAsync`),
-  and a deleted source user, a missing or malformed id, an unreadable source tenant or a lookup that fails leaves the mapping out, so the rule can only
-  refuse more. The sole-administrator exception stays closed while any mapping grants `UserManagement`, whether its source user exists or not.
+  none is left, or when a change takes an administration path away and no confirmed path is left. The guard asks the source tenant about the source
+  user of every mapping (`ICrossTenantAuthenticationService.UserExistsInTenantAsync`): a mapping whose source user exists is a confirmed path; a deleted
+  source user or a missing or malformed id is no path at all; a source that cannot be read (unregistered tenant, query error, a lookup that throws)
+  makes the mapping a possible path only. A possible path counts before the change, so taking it away is refused unless a confirmed path stays, but it
+  never keeps another path's removal alive. The rule can only refuse more: a tenant administered only through a mapping whose source cannot be read
+  (for example a source tenant that was removed from the registry) keeps that mapping until a local administrator or a mapping of an existing user is
+  added; then the mapping can be removed. A tenant without administration paths is not blocked. The sole-administrator exception stays closed while any mapping grants `UserManagement`, whether its source user exists or not.
   Cost: one read of all groups, mappings and users per change, plus one source-user lookup per distinct mapping source (the 7914 check read the same data).
 - **Granted roles** = for `GroupRoles` the added role ids, for `MemberAdded` the effective roles (own + nested) of the group (for a child group: of the child), for
   `MappingRoles` the added mapped role ids (`CreateMapping` and `UpdateMapping` refuse an id that names no role of the tenant before the guard:

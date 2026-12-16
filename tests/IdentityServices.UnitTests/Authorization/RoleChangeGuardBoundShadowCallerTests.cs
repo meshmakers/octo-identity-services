@@ -78,7 +78,7 @@ public class RoleChangeGuardBoundShadowCallerTests
         _mappingStore.FindBySourceUserNamesAsync(default!).ReturnsForAnyArgs([_aliceMapping]);
 
         _sut = new RoleChangeGuard(_userManager, _roleManager, _groupStore, Substitute.For<IGroupRoleResolver>(),
-            _userStore, _mappingStore, _chainResolver, Substitute.For<ICrossTenantAuthenticationService>(), _platformRoles, Substitute.For<IOctoClientStore>(),
+            _userStore, _mappingStore, _chainResolver, SourceUserLookups.EverySourceUserExists(), _platformRoles, Substitute.For<IOctoClientStore>(),
             Substitute.For<ISoleAdministratorRecords>(), new CapturingLogger<RoleChangeGuard>());
     }
 

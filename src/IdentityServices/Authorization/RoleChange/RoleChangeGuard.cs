@@ -362,7 +362,7 @@ internal sealed class RoleChangeGuard(
     private async Task RecordDirectReductionAsync(RoleChangeRequest request, bool deleted, string target)
     {
         var graph = await LoadGraphAsync().ConfigureAwait(false);
-        var before = graph.AdministrationPaths();
+        var before = graph.PossibleAdministrationPaths();
         if (before.Count == 0)
         {
             return;
@@ -376,7 +376,7 @@ internal sealed class RoleChangeGuard(
             after.UserIds.Remove(targetId);
         }
 
-        await RecordReductionAsync(request.Caller, before, after.AdministrationPaths(),
+        await RecordReductionAsync(request.Caller, before, after.PossibleAdministrationPaths(),
             deleted ? $"{target} deleted" : $"{target}, direct {CommonConstants.UserManagementRole} removed")
             .ConfigureAwait(false);
     }
@@ -484,25 +484,31 @@ internal sealed class RoleChangeGuard(
 
     private Task<RoleGraph> LoadGraphAsync() =>
         RoleGraph.LoadAsync(userManager, roleManager, userStore, groupStore, mappingStore, chainResolver,
-            SourceUserExistsAsync);
+            SourceUserStateAsync);
 
     /// <summary>
-    ///     Whether the source user of a mapping still exists. A lookup that cannot answer counts as "does not exist", so it
-    ///     can only make the last-administrator rule refuse more.
+    ///     What the source tenant says about the source user of a mapping. A lookup that cannot answer is
+    ///     <see cref="MappingSourceUser.Unknown" />: such a mapping still protects itself, but keeps no other change alive.
     /// </summary>
-    private async Task<bool> SourceUserExistsAsync(string sourceTenantId, string sourceUserId)
+    private async Task<MappingSourceUser> SourceUserStateAsync(string sourceTenantId, string sourceUserId)
     {
         try
         {
-            return await crossTenantAuthService.FindUserNameByIdInTenantAsync(sourceTenantId, sourceUserId)
-                .ConfigureAwait(false) != null;
+            var exists = await crossTenantAuthService.UserExistsInTenantAsync(sourceTenantId, sourceUserId)
+                .ConfigureAwait(false);
+            return exists switch
+            {
+                true => MappingSourceUser.Exists,
+                false => MappingSourceUser.Missing,
+                null => MappingSourceUser.Unknown
+            };
         }
         catch (Exception lookupFailure)
         {
             logger.LogWarning(lookupFailure,
-                "Source user of a mapping in tenant {SourceTenantId} could not be read; the mapping keeps no tenant administrable",
+                "Source user of a mapping in tenant {SourceTenantId} could not be read; the mapping counts as unknown",
                 sourceTenantId);
-            return false;
+            return MappingSourceUser.Unknown;
         }
     }
 
@@ -795,14 +801,15 @@ internal sealed class RoleChangeGuard(
             allowed = grant;
         }
 
-        var pathsBefore = graph.AdministrationPaths();
+        var pathsBefore = graph.PossibleAdministrationPaths();
         if (pathsBefore.Count > 0)
         {
             var after = graph.Clone();
             Apply(after, change);
-            var pathsAfter = after.AdministrationPaths();
+            var pathsAfter = after.PossibleAdministrationPaths();
             var removesLastHolder = graph.Holders().Count > 0 && after.Holders().Count == 0;
-            if (removesLastHolder || pathsAfter.Count == 0)
+            var takesAPath = pathsBefore.Except(pathsAfter).Any();
+            if (removesLastHolder || (takesAPath && after.ConfirmedAdministrationPaths().Count == 0))
             {
                 return new RoleChangeDecision(RoleChangeReasons.LastAdministrator, [CommonConstants.UserManagementRole]);
             }

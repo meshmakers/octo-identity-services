@@ -1430,9 +1430,12 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
             inner.FindUserIdByNameInTenantAsync(tenantId, userName);
 
         public Task<string?> FindUserNameByIdInTenantAsync(string tenantId, string userId) =>
+            inner.FindUserNameByIdInTenantAsync(tenantId, userId);
+
+        public Task<bool?> UserExistsInTenantAsync(string tenantId, string userId) =>
             failingSourceUserIds.Contains(userId)
                 ? throw new TimeoutException($"The source tenant {tenantId} did not answer.")
-                : inner.FindUserNameByIdInTenantAsync(tenantId, userId);
+                : inner.UserExistsInTenantAsync(tenantId, userId);
     }
 
     #endregion

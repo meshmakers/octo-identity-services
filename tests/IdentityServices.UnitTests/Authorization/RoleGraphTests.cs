@@ -54,14 +54,14 @@ public class RoleGraphTests
     public void AdministratorMappings_AreTheMappingsGrantingTheRoleDirectlyOrThroughAGroup_WithoutAnyShadowUser()
     {
         var graph = NewGraph();
-        graph.Mappings["direct"] = new MappingNode { Roles = [Admin], SourceUserExists = true };
-        graph.Mappings["throughGroup"] = new MappingNode { SourceUserExists = true };
-        graph.Mappings["plain"] = new MappingNode { SourceUserExists = true };
+        graph.Mappings["direct"] = new MappingNode { Roles = [Admin], SourceUser = MappingSourceUser.Exists };
+        graph.Mappings["throughGroup"] = new MappingNode { SourceUser = MappingSourceUser.Exists };
+        graph.Mappings["plain"] = new MappingNode { SourceUser = MappingSourceUser.Exists };
         graph.Groups["top"] = new GroupNode { Mappings = ["throughGroup"], Children = ["inner"] };
         graph.Groups["inner"] = new GroupNode { Roles = [Admin] };
 
         graph.AdministratorMappings().Should().BeEquivalentTo("direct", "throughGroup");
-        graph.AdministrationPaths().Should().BeEquivalentTo("direct", "throughGroup");
+        graph.ConfirmedAdministrationPaths().Should().BeEquivalentTo("direct", "throughGroup");
 
         var after = graph.Clone();
         after.RemoveMapping("direct");
@@ -69,15 +69,17 @@ public class RoleGraphTests
     }
 
     [Fact]
-    public void AdministrationPaths_LeaveOutAnAdministratorMappingWhoseSourceUserNoLongerExists()
+    public void AdministrationPaths_CountAnUnreadableSourceOnlyAsPossible_AndAGoneSourceUserNever()
     {
         var graph = NewGraph();
-        graph.Mappings["live"] = new MappingNode { Roles = [Admin], SourceUserExists = true };
-        graph.Mappings["deletedSourceUser"] = new MappingNode { Roles = [Admin], SourceUserExists = false };
+        graph.Mappings["live"] = new MappingNode { Roles = [Admin], SourceUser = MappingSourceUser.Exists };
+        graph.Mappings["deletedSourceUser"] = new MappingNode { Roles = [Admin], SourceUser = MappingSourceUser.Missing };
+        graph.Mappings["unreadableSource"] = new MappingNode { Roles = [Admin], SourceUser = MappingSourceUser.Unknown };
 
-        graph.AdministratorMappings().Should().BeEquivalentTo("live", "deletedSourceUser");
-        graph.AdministrationPaths().Should().BeEquivalentTo("live");
-        graph.Clone().AdministrationPaths().Should().BeEquivalentTo("live");
+        graph.AdministratorMappings().Should().BeEquivalentTo("live", "deletedSourceUser", "unreadableSource");
+        graph.ConfirmedAdministrationPaths().Should().BeEquivalentTo("live");
+        graph.PossibleAdministrationPaths().Should().BeEquivalentTo("live", "unreadableSource");
+        graph.Clone().PossibleAdministrationPaths().Should().BeEquivalentTo("live", "unreadableSource");
     }
 
     [Fact]

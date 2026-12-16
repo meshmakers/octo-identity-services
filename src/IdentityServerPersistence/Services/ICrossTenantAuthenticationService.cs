@@ -62,4 +62,10 @@ public interface ICrossTenantAuthenticationService
     /// <param name="userId">The user's RtId.</param>
     /// <returns>The user name, or null if no such user exists in that tenant.</returns>
     Task<string?> FindUserNameByIdInTenantAsync(string tenantId, string userId);
+
+    /// <summary>
+    ///     Whether <paramref name="tenantId" /> has a user with <paramref name="userId" />: <c>null</c> when the tenant
+    ///     cannot be read (not registered, query error, malformed id), so a caller can tell "no such user" from "unknown".
+    /// </summary>
+    Task<bool?> UserExistsInTenantAsync(string tenantId, string userId);
 }

@@ -680,7 +680,17 @@ public class CrossTenantAuthenticationService(
         }
     }
 
+    /// <inheritdoc />
+    public async Task<bool?> UserExistsInTenantAsync(string tenantId, string userId)
+    {
+        var (user, failed) = await LookupUserByIdInTenantAsync(tenantId, userId);
+        return failed ? null : user != null;
+    }
+
     private async Task<RtUser?> FindUserByIdInTenantAsync(string tenantId, string userId)
+        => (await LookupUserByIdInTenantAsync(tenantId, userId)).User;
+
+    private async Task<(RtUser? User, bool Failed)> LookupUserByIdInTenantAsync(string tenantId, string userId)
     {
         try
         {
@@ -688,7 +698,7 @@ public class CrossTenantAuthenticationService(
             if (tenantRepository == null)
             {
                 LogUnregisteredTenant(tenantId);
-                return null;
+                return (null, true);
             }
 
             using var session = await tenantRepository.GetSessionAsync();
@@ -698,14 +708,14 @@ public class CrossTenantAuthenticationService(
             var result = await tenantRepository.GetRtEntityByRtIdAsync<RtUser>(session, rtId);
             await session.CommitTransactionAsync();
 
-            return result;
+            return (result, false);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
                 "Failed to query a user in tenant '{TenantId}'",
                 tenantId);
-            return null;
+            return (null, true);
         }
     }
 
