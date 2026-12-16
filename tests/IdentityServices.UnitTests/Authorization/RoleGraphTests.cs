@@ -54,9 +54,9 @@ public class RoleGraphTests
     public void AdministratorMappings_AreTheMappingsGrantingTheRoleDirectlyOrThroughAGroup_WithoutAnyShadowUser()
     {
         var graph = NewGraph();
-        graph.Mappings["direct"] = new MappingNode { Roles = [Admin] };
-        graph.Mappings["throughGroup"] = new MappingNode();
-        graph.Mappings["plain"] = new MappingNode();
+        graph.Mappings["direct"] = new MappingNode { Roles = [Admin], SourceUserExists = true };
+        graph.Mappings["throughGroup"] = new MappingNode { SourceUserExists = true };
+        graph.Mappings["plain"] = new MappingNode { SourceUserExists = true };
         graph.Groups["top"] = new GroupNode { Mappings = ["throughGroup"], Children = ["inner"] };
         graph.Groups["inner"] = new GroupNode { Roles = [Admin] };
 
@@ -66,6 +66,18 @@ public class RoleGraphTests
         var after = graph.Clone();
         after.RemoveMapping("direct");
         after.AdministratorMappings().Should().BeEquivalentTo("throughGroup");
+    }
+
+    [Fact]
+    public void AdministrationPaths_LeaveOutAnAdministratorMappingWhoseSourceUserNoLongerExists()
+    {
+        var graph = NewGraph();
+        graph.Mappings["live"] = new MappingNode { Roles = [Admin], SourceUserExists = true };
+        graph.Mappings["deletedSourceUser"] = new MappingNode { Roles = [Admin], SourceUserExists = false };
+
+        graph.AdministratorMappings().Should().BeEquivalentTo("live", "deletedSourceUser");
+        graph.AdministrationPaths().Should().BeEquivalentTo("live");
+        graph.Clone().AdministrationPaths().Should().BeEquivalentTo("live");
     }
 
     [Fact]

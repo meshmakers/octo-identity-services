@@ -702,6 +702,7 @@ public class GroupRoleChangeGuardTests : IntegrationTestBase, IDisposable
         params string[] mappedRoleIds)
     {
         var sourceUser = NewName("home");
+        var existingSourceUser = await CreateTestUserAsync(sourceUser);
         var shadowName = CrossTenantShadowUserName.Build(NormalizedSystemTenantId, sourceUser);
         using var scope = CreateScope();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
@@ -711,7 +712,7 @@ public class GroupRoleChangeGuardTests : IntegrationTestBase, IDisposable
         {
             RtId = OctoObjectId.GenerateNewId(),
             SourceTenantId = NormalizedSystemTenantId,
-            SourceUserId = OctoObjectId.GenerateNewId().ToString(),
+            SourceUserId = existingSourceUser.RtId.ToString(),
             SourceUserName = sourceUser,
             MappedRoleIds = new AttributeStringValueList(mappedRoleIds.ToList())
         };

@@ -42,7 +42,7 @@ public class RoleChangeGuardAppRoleTests
             null, null, null, null, null);
         _sut = new RoleChangeGuard(userManager, _roleManager, Substitute.For<IGroupStore>(),
             Substitute.For<IGroupRoleResolver>(), Substitute.For<IUserStore<RtUser>>(),
-            Substitute.For<IExternalTenantUserMappingStore>(), Substitute.For<ICrossTenantShadowUserChainResolver>(),
+            Substitute.For<IExternalTenantUserMappingStore>(), Substitute.For<ICrossTenantShadowUserChainResolver>(), Substitute.For<ICrossTenantAuthenticationService>(),
             _platformRoles, Substitute.For<IOctoClientStore>(), Substitute.For<ISoleAdministratorRecords>(), _logger);
     }
 

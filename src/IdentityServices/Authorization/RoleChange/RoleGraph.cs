@@ -53,7 +53,8 @@ internal sealed class RoleGraph
         IUserStore<RtUser> userStore,
         IGroupStore groupStore,
         IExternalTenantUserMappingStore mappingStore,
-        ICrossTenantShadowUserChainResolver chainResolver)
+        ICrossTenantShadowUserChainResolver chainResolver,
+        Func<string, string, Task<bool>> sourceUserExists)
     {
         var adminRole = await roleManager.FindByNameAsync(CommonConstants.UserManagementRole).ConfigureAwait(false);
         var graph = new RoleGraph { AdminRoleId = adminRole?.RtId.ToString() };
@@ -71,13 +72,18 @@ internal sealed class RoleGraph
             graph.Groups[group.RtId.ToString()] = node;
         }
 
+        var sourceUserExistence = new Dictionary<(string TenantId, string UserId), bool>();
         foreach (var mapping in await mappingStore.GetAllAsync().ConfigureAwait(false))
         {
+            var sourceTenantId = mapping.GetAttributeStringValueOrDefault(nameof(mapping.SourceTenantId));
+            var sourceUserId = mapping.GetAttributeStringValueOrDefault(nameof(mapping.SourceUserId));
             graph.Mappings[mapping.RtId.ToString()] = new MappingNode
             {
                 Roles = mapping.MappedRoleIds == null ? [] : [.. mapping.MappedRoleIds],
-                SourceTenantId = mapping.GetAttributeStringValueOrDefault(nameof(mapping.SourceTenantId)),
-                SourceUserId = mapping.GetAttributeStringValueOrDefault(nameof(mapping.SourceUserId))
+                SourceTenantId = sourceTenantId,
+                SourceUserId = sourceUserId,
+                SourceUserExists = await SourceUserExistsAsync(sourceTenantId, sourceUserId, sourceUserExistence,
+                    sourceUserExists).ConfigureAwait(false)
             };
         }
 
@@ -117,6 +123,25 @@ internal sealed class RoleGraph
         return graph;
     }
 
+    private static async Task<bool> SourceUserExistsAsync(string? sourceTenantId, string? sourceUserId,
+        Dictionary<(string TenantId, string UserId), bool> knownExistence, Func<string, string, Task<bool>> sourceUserExists)
+    {
+        if (string.IsNullOrEmpty(sourceTenantId) || string.IsNullOrEmpty(sourceUserId) ||
+            !OctoObjectId.TryParse(sourceUserId, out _))
+        {
+            return false;
+        }
+
+        var sourceIdentity = (sourceTenantId.ToLowerInvariant(), sourceUserId);
+        if (!knownExistence.TryGetValue(sourceIdentity, out var exists))
+        {
+            exists = await sourceUserExists(sourceTenantId, sourceUserId).ConfigureAwait(false);
+            knownExistence[sourceIdentity] = exists;
+        }
+
+        return exists;
+    }
+
     /// <summary>A deep copy to apply a change to.</summary>
     public RoleGraph Clone() => new()
     {
@@ -124,7 +149,8 @@ internal sealed class RoleGraph
         Groups = Groups.ToDictionary(g => g.Key, g => g.Value.Clone(), StringComparer.Ordinal),
         Mappings = Mappings.ToDictionary(m => m.Key, m => new MappingNode
         {
-            Roles = [.. m.Value.Roles], SourceTenantId = m.Value.SourceTenantId, SourceUserId = m.Value.SourceUserId
+            Roles = [.. m.Value.Roles], SourceTenantId = m.Value.SourceTenantId, SourceUserId = m.Value.SourceUserId,
+            SourceUserExists = m.Value.SourceUserExists
         },
             StringComparer.Ordinal),
         UserIds = [.. UserIds],
@@ -242,11 +268,15 @@ internal sealed class RoleGraph
         return administratorMappings;
     }
 
-    /// <summary>Every route to the administrator role: <see cref="Holders" /> and <see cref="AdministratorMappings" />.</summary>
+    /// <summary>
+    ///     Every route to the administrator role: <see cref="Holders" /> and the <see cref="AdministratorMappings" />
+    ///     whose source user still exists. A mapping of a deleted source user can never be used again, so it keeps no
+    ///     tenant administrable.
+    /// </summary>
     public HashSet<string> AdministrationPaths()
     {
         var paths = Holders();
-        paths.UnionWith(AdministratorMappings());
+        paths.UnionWith(AdministratorMappings().Where(mappingId => Mappings[mappingId].SourceUserExists));
         return paths;
     }
 
@@ -338,4 +368,10 @@ internal sealed class MappingNode
 
     /// <summary>The user id of the mapped source identity.</summary>
     public string? SourceUserId { get; init; }
+
+    /// <summary>
+    ///     Whether the source tenant still has the source user. <c>false</c> also when the ids are missing or the source
+    ///     tenant cannot be read, so such a mapping never keeps the tenant administrable.
+    /// </summary>
+    public bool SourceUserExists { get; init; }
 }

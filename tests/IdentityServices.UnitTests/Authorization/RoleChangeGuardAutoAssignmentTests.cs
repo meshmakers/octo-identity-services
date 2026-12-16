@@ -57,7 +57,7 @@ public class RoleChangeGuardAutoAssignmentTests
         mappingStore.GetAllAsync().ReturnsForAnyArgs([]);
 
         _sut = new RoleChangeGuard(userManager, _roleManager, _groupStore, Substitute.For<IGroupRoleResolver>(),
-            userStore, mappingStore, Substitute.For<ICrossTenantShadowUserChainResolver>(), _platformRoles,
+            userStore, mappingStore, Substitute.For<ICrossTenantShadowUserChainResolver>(), Substitute.For<ICrossTenantAuthenticationService>(), _platformRoles,
             Substitute.For<IOctoClientStore>(), Substitute.For<ISoleAdministratorRecords>(), NullLogger<RoleChangeGuard>.Instance);
     }
 

@@ -115,7 +115,7 @@ public class RoleChangeGuardSoleAdministratorTests
         });
 
         _sut = new RoleChangeGuard(_userManager, _roleManager, _groupStore, _groupRoleResolver, _userStore, _mappingStore,
-            _chainResolver, _platformRoles, Substitute.For<IOctoClientStore>(), _records, _log);
+            _chainResolver, Substitute.For<ICrossTenantAuthenticationService>(), _platformRoles, Substitute.For<IOctoClientStore>(), _records, _log);
     }
 
     // ---------------------------------------------------------------- fixture
@@ -162,7 +162,9 @@ public class RoleChangeGuardSoleAdministratorTests
         var shadow = AddUser("xt_other_carol");
         var mapping = new RtExternalTenantUserMapping
         {
-            RtId = OctoObjectId.GenerateNewId(), MappedRoleIds = new Meshmakers.Octo.Runtime.Contracts.RepositoryEntities.AttributeStringValueList(
+            RtId = OctoObjectId.GenerateNewId(), SourceTenantId = "other",
+            SourceUserId = OctoObjectId.GenerateNewId().ToString(),
+            MappedRoleIds = new Meshmakers.Octo.Runtime.Contracts.RepositoryEntities.AttributeStringValueList(
                 roles.Select(r => r.RtId.ToString()).ToList())
         };
         _mappings.Add(mapping);
@@ -285,6 +287,8 @@ public class RoleChangeGuardSoleAdministratorTests
         _mappings.Add(new RtExternalTenantUserMapping
         {
             RtId = OctoObjectId.GenerateNewId(),
+            SourceTenantId = "meshmakers",
+            SourceUserId = OctoObjectId.GenerateNewId().ToString(),
             MappedRoleIds = new Meshmakers.Octo.Runtime.Contracts.RepositoryEntities.AttributeStringValueList(
                 [_userManagement.RtId.ToString()])
         });
@@ -395,7 +399,7 @@ public class RoleChangeGuardSoleAdministratorTests
         var clientStore = Substitute.For<IOctoClientStore>();
         clientStore.FindRtClientByIdAsync("ops").Returns(client);
         var sut = new RoleChangeGuard(_userManager, _roleManager, _groupStore, _groupRoleResolver, _userStore,
-            _mappingStore, _chainResolver, _platformRoles, clientStore, _records, NullLogger<RoleChangeGuard>.Instance);
+            _mappingStore, _chainResolver, Substitute.For<ICrossTenantAuthenticationService>(), _platformRoles, clientStore, _records, NullLogger<RoleChangeGuard>.Instance);
         var caller = new RoleChangeCaller(null, "ops", [UserManagement]) { HasNoActor = true };
 
         var decision = await sut.EvaluateAsync(caller,

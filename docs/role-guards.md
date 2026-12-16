@@ -188,8 +188,11 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   groups included, depth 10, cycle safe; clients excluded); a role a shadow user receives through a mapping is not counted, because it depends on the
   identity bound to the session, not on the stored `xt_` name. `AdministratorMappings()` are the mappings that grant the role through their mapped roles
   or a group they are a member of, and `AdministrationPaths()` are holders and administrator mappings together. Refused (409) when holders existed and
-  none is left, or when administration paths existed and none is left. A tenant without administration paths is not blocked. Cost: one read of all groups,
-  mappings and users per change (the 7914 check read the same data).
+  none is left, or when administration paths existed and none is left. A tenant without administration paths is not blocked. A mapping counts as a
+  path only while its source user exists: the guard reads it in the source tenant (`ICrossTenantAuthenticationService.FindUserNameByIdInTenantAsync`),
+  and a deleted source user, a missing or malformed id, an unreadable source tenant or a lookup that fails leaves the mapping out, so the rule can only
+  refuse more. The sole-administrator exception stays closed while any mapping grants `UserManagement`, whether its source user exists or not.
+  Cost: one read of all groups, mappings and users per change, plus one source-user lookup per distinct mapping source (the 7914 check read the same data).
 - **Granted roles** = for `GroupRoles` the added role ids, for `MemberAdded` the effective roles (own + nested) of the group (for a child group: of the child), for
   `MappingRoles` the added mapped role ids (`CreateMapping` and `UpdateMapping` refuse an id that names no role of the tenant before the guard:
   `METHOD_VALIDATION_FAILED` on `roleIds`, positions in `invalidIndexes`); a member that is already there grants nothing. **Self** = the caller is the added user, or the group whose roles

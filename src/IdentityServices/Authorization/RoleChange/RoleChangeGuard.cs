@@ -285,6 +285,7 @@ internal sealed class RoleChangeGuard(
     IUserStore<RtUser> userStore,
     IExternalTenantUserMappingStore mappingStore,
     ICrossTenantShadowUserChainResolver chainResolver,
+    ICrossTenantAuthenticationService crossTenantAuthService,
     IPlatformRoleCatalog platformRoles,
     IOctoClientStore clientStore,
     ISoleAdministratorRecords soleAdministratorRecords,
@@ -482,7 +483,28 @@ internal sealed class RoleChangeGuard(
     }
 
     private Task<RoleGraph> LoadGraphAsync() =>
-        RoleGraph.LoadAsync(userManager, roleManager, userStore, groupStore, mappingStore, chainResolver);
+        RoleGraph.LoadAsync(userManager, roleManager, userStore, groupStore, mappingStore, chainResolver,
+            SourceUserExistsAsync);
+
+    /// <summary>
+    ///     Whether the source user of a mapping still exists. A lookup that cannot answer counts as "does not exist", so it
+    ///     can only make the last-administrator rule refuse more.
+    /// </summary>
+    private async Task<bool> SourceUserExistsAsync(string sourceTenantId, string sourceUserId)
+    {
+        try
+        {
+            return await crossTenantAuthService.FindUserNameByIdInTenantAsync(sourceTenantId, sourceUserId)
+                .ConfigureAwait(false) != null;
+        }
+        catch (Exception lookupFailure)
+        {
+            logger.LogWarning(lookupFailure,
+                "Source user of a mapping in tenant {SourceTenantId} could not be read; the mapping keeps no tenant administrable",
+                sourceTenantId);
+            return false;
+        }
+    }
 
     /// <summary>Every role that carries one of the names (all of a name, so an ambiguous name is judged in full).</summary>
     private async Task<IReadOnlyList<RtRole>> RolesByNameAsync(IEnumerable<string> names)
