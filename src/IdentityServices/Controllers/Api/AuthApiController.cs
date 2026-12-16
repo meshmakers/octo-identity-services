@@ -1981,7 +1981,7 @@ public class AuthApiController(
             return Unauthorized();
         }
 
-        // AB#7815: the source identity is the caller's OWN, proven by the session's verified binding (its bound source
+        // The source identity is the caller's OWN, proven by the session's verified binding (its bound source
         // or home identity) — never the request body's. The body may only name the tenant and, optionally, repeat the
         // user id bound there; any other user id is refused.
         var caller = await userManager.FindByIdAsync(currentUserId);

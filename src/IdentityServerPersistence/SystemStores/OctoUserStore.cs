@@ -982,7 +982,7 @@ public sealed partial class OctoUserStore(
 
         // Merge role IDs inherited from groups. A store call knows no session, so a cross-tenant shadow user gets no
         // mapping role here: those need the session's verified binding (ICrossTenantUserProvisioningService
-        // .GetRolesOfCrossTenantUserAsync).
+        // .GetRolesOfSessionUserAsync).
         var inheritedRoleIds = await groupRoleResolver.ResolveEffectiveUserRoleIdsAsync(
             ConvertIdToString(dbUser.RtId), dbUser.UserName, verifiedBinding: null);
         allRoleIds.UnionWith(inheritedRoleIds);

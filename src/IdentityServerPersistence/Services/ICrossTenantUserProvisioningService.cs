@@ -42,7 +42,7 @@ public interface ICrossTenantUserProvisioningService
     /// would hold in the current tenant: the roles its <c>ExternalTenantUserMapping</c>s grant directly and through
     /// their groups — the resolution <see cref="IGroupRoleResolver.ResolveEffectiveUserRoleIdsAsync"/> applies at
     /// token time for <paramref name="sessionBinding"/>. Ids of deleted roles are skipped. The token exchange creates a
-    /// shadow user only when this is not empty (AB#8304), so a refused exchange leaves no <c>xt_</c> user behind.
+    /// shadow user only when this is not empty, so a refused exchange leaves no <c>xt_</c> user behind.
     /// Callers check <see cref="FindCrossTenantUserAsync"/> first: an existing shadow user may hold direct roles and
     /// group memberships this method does not see.
     /// </summary>

@@ -184,8 +184,11 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
 
 - **One graph, one rule.** `RoleGraph` (`Authorization/RoleChange/RoleGraph.cs`, internal) loads groups (roles, child groups, user / client / mapping
   members), mappings (mapped role ids and source identity), all users, the mappings each `xt_` shadow user's name selects and the direct holders of `UserManagement`. A change is applied to a
-  clone and `Holders()` (direct + groups incl. nested (depth 10, cycle safe) + mapping roles + groups of a mapping; existing **users** only, clients excluded)
-  is compared before and after: refused (409) when holders existed and none is left. A tenant without holders is not blocked. Cost: one read of all groups,
+  clone and compared before and after. `Holders()` are the existing **users** that hold the role directly or through their own group membership (nested
+  groups included, depth 10, cycle safe; clients excluded); a role a shadow user receives through a mapping is not counted, because it depends on the
+  identity bound to the session, not on the stored `xt_` name. `AdministratorMappings()` are the mappings that grant the role through their mapped roles
+  or a group they are a member of, and `AdministrationPaths()` are holders and administrator mappings together. Refused (409) when holders existed and
+  none is left, or when administration paths existed and none is left. A tenant without administration paths is not blocked. Cost: one read of all groups,
   mappings and users per change (the 7914 check read the same data).
 - **Granted roles** = for `GroupRoles` the added role ids, for `MemberAdded` the effective roles (own + nested) of the group (for a child group: of the child), for
   `MappingRoles` the added mapped role ids (`CreateMapping` and `UpdateMapping` refuse an id that names no role of the tenant before the guard:
