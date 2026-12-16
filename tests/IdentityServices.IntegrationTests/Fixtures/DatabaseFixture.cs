@@ -37,6 +37,8 @@ public class DatabaseFixture : ConfigurationFixture
             t.SystemTenantId = SystemTenantId;
             t.SystemDatabaseName = SystemDatabaseName;
             t.DatabaseHost = databaseHost;
+            // AB#9629: a disposed host stays reachable from the driver's heartbeat timer until it fires; the minimum bounds that.
+            t.HeartbeatIntervalMs = OctoSystemConfiguration.MinHeartbeatIntervalMs;
             t.AdminUser = _options.AdminUser;
             t.AdminUserPassword = _options.AdminUserPassword;
             t.DatabaseUserPassword = _options.DatabaseUserPassword;

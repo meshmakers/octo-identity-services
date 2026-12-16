@@ -215,6 +215,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             t.SystemTenantId = _systemTenantId;
             t.SystemDatabaseName = _systemDatabaseName;
             t.DatabaseHost = databaseHost;
+            // AB#9629: a disposed host stays reachable from the driver's heartbeat timer until it fires; the minimum bounds that.
+            t.HeartbeatIntervalMs = OctoSystemConfiguration.MinHeartbeatIntervalMs;
             t.AdminUser = _options.AdminUser;
             t.AdminUserPassword = _options.AdminUserPassword;
             t.DatabaseUserPassword = _options.DatabaseUserPassword;
@@ -593,6 +595,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
                     t.SystemTenantId = _systemTenantId;
                     t.SystemDatabaseName = _systemDatabaseName;
                     t.DatabaseHost = databaseHost;
+                    // AB#9629: a disposed host stays reachable from the driver's heartbeat timer until it fires; the minimum bounds that.
+                    t.HeartbeatIntervalMs = OctoSystemConfiguration.MinHeartbeatIntervalMs;
                     t.AdminUser = _options.AdminUser;
                     t.AdminUserPassword = _options.AdminUserPassword;
                     t.DatabaseUserPassword = _options.DatabaseUserPassword;
