@@ -130,7 +130,7 @@ variables:
 stages:
   - stage: Build
     jobs:
-      # Changelog fragments (AB#10895): every build checks the files of changelog.d/; a tag build r<x.y.z> also opens the
+      # Changelog fragments: every build checks the files of changelog.d/; a tag build r<x.y.z> also opens the
       # release pull request that collects them (templates/steps/changelog-release-pr.yml, never a push to main). Own jobs:
       # the templates checkout moves `self`, so they must not share a job with the build.
       - job: changelog
@@ -151,6 +151,17 @@ stages:
       - ${{ if startsWith(variables['Build.SourceBranch'], 'refs/tags/r') }}:
           - job: changelog_release
             displayName: 'Changelog release pull request'
+            # Only for a green build of the tag (the job that pushes the image of the layout in use): a release pull request
+            # for a failed build would record a release that never shipped.
+            dependsOn:
+              - ${{ if or(eq(parameters.shardIntegrationTests, 'on'), and(eq(parameters.shardIntegrationTests, 'auto'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))) }}:
+                  - publish
+              - ${{ else }}:
+                  - linux
+            condition: succeeded()
+            # A failed job here (lost agent, checkout) must not fail the tag run and abort the train; the missing pull request
+            # shows as a warning and is made by re-running this job.
+            continueOnError: true
             timeoutInMinutes: 10
             pool:
               name: meshmakers-ci-agents

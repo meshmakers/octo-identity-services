@@ -3,7 +3,7 @@
 Notable changes of the OctoMesh identity services. The CK model `System.Identity` keeps its own changelog in
 `src/Persistence.IdentityCkModel/ConstructionKit/`.
 
-New entries are fragments in `changelog.d/` (see `AGENTS.md`, "Changelog"); a release collects them into a section
+New entries are fragments in `changelog.d/` (see `AGENTS.md`, "Rules"); a release collects them into a section
 `## r<version> — <date>` above this one. Everything below `## Before r3.5.114` is the history written before the
 switch and stays as it was.
 
