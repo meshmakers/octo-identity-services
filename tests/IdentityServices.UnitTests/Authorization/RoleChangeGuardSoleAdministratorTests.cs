@@ -278,6 +278,35 @@ public class RoleChangeGuardSoleAdministratorTests
         ShouldBeRefused(await JoinAccounting(), SoleAdministratorDetails.OtherAdministrator);
     }
 
+    [Fact]
+    public async Task T1_AMappingGrantingUserManagement_ThatNoShadowUserNameSelects_IsAnotherAdministrator()
+    {
+        AddUser("xt_meshmakers_mallory");
+        _mappings.Add(new RtExternalTenantUserMapping
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            MappedRoleIds = new Meshmakers.Octo.Runtime.Contracts.RepositoryEntities.AttributeStringValueList(
+                [_userManagement.RtId.ToString()])
+        });
+
+        ShouldBeRefused(await JoinAccounting(), SoleAdministratorDetails.OtherAdministrator);
+    }
+
+    [Fact]
+    public async Task LastLocalAdministrator_RemovedWhileOnlyAShadowUserHoldsItThroughAMapping_IsRefused()
+    {
+        AddShadowUser(_userManagement);
+        var client = new RoleChangeCaller(null, "svc", [UserManagement]);
+
+        var decision = await _sut.EvaluateAsync(client,
+            new RoleGraphChange.MemberRemoved(Id(_owners), GroupMemberKind.User, Id(_alice)),
+            TestContext.Current.CancellationToken);
+
+        decision.Reason.Should().Be(RoleChangeReasons.LastAdministrator,
+            "a shadow user's mapping roles depend on the identity bound to its session, which the guard cannot see");
+        await _records.DidNotReceiveWithAnyArgs().RecordReductionAsync(default!, default!, default!);
+    }
+
     [Theory]
     [InlineData("disabled")]
     [InlineData("locked")]

@@ -286,6 +286,25 @@ public class CrossTenantUserProvisioningServiceTests
     }
 
     [Fact]
+    public async Task IsExplicitlyProvisioned_RenamedShadowSource_DoesNotTakeTheMappingOfTheUserItIsNowNamedAfter()
+    {
+        var renamedLogin = CreateCrossTenantResult(
+            sourceTenantId: "karlplus", sourceUserId: "mallory-shadow-id", sourceUserName: "xt_meshmakers_admin");
+        var adminsMapping = new RtExternalTenantUserMapping
+        {
+            SourceTenantId = "meshmakers", SourceUserId = "admin-id", SourceUserName = "admin"
+        };
+        _mappingStore.FindBySourceUserAsync(Arg.Any<string>(), Arg.Any<string>())
+            .Returns((RtExternalTenantUserMapping?)null);
+        _mappingStore.FindBySourceUserNamesAsync(Arg.Any<IReadOnlyCollection<(string, string)>>())
+            .Returns([adminsMapping]);
+
+        var result = await _sut.IsExplicitlyProvisionedAsync(renamedLogin);
+
+        result.Should().BeFalse("the mapping was made for the admin's id, the login carries Mallory's");
+    }
+
+    [Fact]
     public async Task IsExplicitlyProvisioned_NoMappingOnAnyTier_IsFalse()
     {
         var crossTenantResult = CreateCrossTenantResult(

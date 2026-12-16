@@ -106,6 +106,62 @@ public class CrossTenantSourceBindingTests : IntegrationTestBase
             ErrorOf(await exchange.Content.ReadAsStringAsync(ct)));
     }
 
+    [Fact]
+    public async Task TokenOfARenamedShadowUser_CarriesNoRoleOfTheVictimsMapping()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var arrangement = await ArrangeRenamedShadowSessionAsync("xt_", ct);
+        var victimRoleName = await GrantRoleToHomeUserAsync(arrangement.ChildTenantId, arrangement.Victim);
+
+        var accessToken = await GetAccessTokenAsync(arrangement.MallorySession, arrangement.ChildTenantId, ct);
+
+        RolesOf(accessToken).Should().NotContain(victimRoleName,
+            "a mapping applies to the identity bound at the crossing, never to the one the stored name now names");
+    }
+
+    [Fact]
+    public async Task TokenOfAShadowUser_CarriesTheRoleOfTheMappingOfItsBoundHomeIdentity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var childTenantId = await CreateChildTenantAsync(HomeTenantId);
+        var homeUser = await CreateTestUserAsync($"xtbind_owner_{Guid.NewGuid():N}", password: DefaultPassword);
+        var mappedRoleName = await GrantRoleToHomeUserAsync(childTenantId, homeUser);
+        var session = CreateCookieClient();
+        var login = await session.PostAsJsonAsync(AuthApiUrl("login", childTenantId),
+            new LoginRequestDto { Username = homeUser.UserName!, Password = DefaultPassword }, ct);
+        (await login.Content.ReadFromJsonAsync<LoginResultDto>(ct))!.Success.Should().BeTrue();
+
+        var accessToken = await GetAccessTokenAsync(session, childTenantId, ct);
+
+        RolesOf(accessToken).Should().Contain(mappedRoleName);
+    }
+
+    [Fact]
+    public async Task TenantSwitch_ThroughAnIntermediateTierOfAFourTierChain_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chain = await ArrangeFourTierSessionAsync(ct);
+
+        var throughIntermediate = await SwitchAsync(chain.GreatGrandchildSession, chain.GreatGrandchildTenantId,
+            chain.ChildTenantId, ct);
+
+        throughIntermediate.Success.Should().BeFalse(
+            "the intermediate tier of the chain is bound by no id; only the bound source and home identity may switch");
+    }
+
+    [Fact]
+    public async Task TenantSwitch_ThroughTheBoundSourceTierOfAFourTierChain_Succeeds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chain = await ArrangeFourTierSessionAsync(ct);
+
+        var throughSource = await SwitchAsync(chain.GreatGrandchildSession, chain.GreatGrandchildTenantId,
+            chain.GrandchildTenantId, ct);
+
+        throughSource.Success.Should().BeTrue("the bound source identity is the caller's own: {0}",
+            throughSource.ErrorMessage);
+    }
+
     [Theory]
     [InlineData(ClaimTypes.AuthenticationMethod, CrossTenantSignIn.AuthenticationMethod)]
     [InlineData("xt_src_tid", "attacker-chosen-tenant")]
@@ -130,12 +186,49 @@ public class CrossTenantSourceBindingTests : IntegrationTestBase
         userClaims.Should().HaveCount(1);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TokenExchange_NeverTakesTheBindingFromTheRequest(bool withClientAssertion)
+    [Fact]
+    public async Task TokenExchange_NeverTakesTheBindingFromTheRequest()
     {
         var ct = TestContext.Current.CancellationToken;
+        var arrangement = await ArrangeExchangeWithForgedBindingAsync(ct);
+
+        var exchange = await CreateAnonymousClient().PostAsync("/connect/token",
+            new FormUrlEncodedContent(arrangement.Form), ct);
+        var raw = await exchange.Content.ReadAsStringAsync(ct);
+
+        exchange.StatusCode.Should().Be(HttpStatusCode.OK, "Mallory's own grant admits her: {0}", ErrorOf(raw));
+        var issued = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(
+            JsonNode.Parse(raw)!["access_token"]!.GetValue<string>());
+        issued.Claims.Where(claim => CrossTenantBinding.IsBindingClaimType(claim.Type)).Select(claim => claim.Value)
+            .Should().NotContain(arrangement.VictimId,
+                "the binding is identity's own record of the crossing, never a request value");
+        issued.GetClaim(CrossTenantBinding.HomeUserClaimType).Value.Should().Be(arrangement.MalloryId);
+    }
+
+    [Fact]
+    public async Task TokenExchange_WithAnUnsignedClientAssertionCarryingABinding_IsRefusedAsClientAuthentication()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var arrangement = await ArrangeExchangeWithForgedBindingAsync(ct);
+        var form = new Dictionary<string, string>(arrangement.Form)
+        {
+            ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ["client_assertion"] = UnsignedAssertion(arrangement.VictimId)
+        };
+
+        var exchange = await CreateAnonymousClient().PostAsync("/connect/token", new FormUrlEncodedContent(form), ct);
+        var raw = await exchange.Content.ReadAsStringAsync(ct);
+
+        ((int)exchange.StatusCode).Should().BeOneOf([400, 401], "the request is refused, not served: {0}", ErrorOf(raw));
+        ErrorOf(raw).Should().StartWith("invalid_client:",
+            "the unsigned assertion fails client authentication; no token and no binding come from it");
+        JsonNode.Parse(raw)!["access_token"].Should().BeNull();
+    }
+
+    private sealed record ForgedBindingExchange(Dictionary<string, string> Form, string MalloryId, string VictimId);
+
+    private async Task<ForgedBindingExchange> ArrangeExchangeWithForgedBindingAsync(CancellationToken ct)
+    {
         var childTenantId = await CreateChildTenantAsync(HomeTenantId);
         var mallory = await CreateTestUserAsync($"xtbind_mallory_{Guid.NewGuid():N}", password: DefaultPassword);
         var victim = await CreateTestUserAsync($"xtbind_victim_{Guid.NewGuid():N}", password: DefaultPassword);
@@ -160,26 +253,7 @@ public class CrossTenantSourceBindingTests : IntegrationTestBase
             [CrossTenantBinding.HomeTenantClaimType] = HomeTenantId,
             [CrossTenantBinding.HomeUserClaimType] = victimId
         };
-        if (withClientAssertion)
-        {
-            form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
-            form["client_assertion"] = UnsignedAssertion(victimId);
-        }
-
-        var exchange = await CreateAnonymousClient().PostAsync("/connect/token", new FormUrlEncodedContent(form), ct);
-        var raw = await exchange.Content.ReadAsStringAsync(ct);
-        if (exchange.StatusCode != HttpStatusCode.OK)
-        {
-            withClientAssertion.Should().BeTrue("only the unsigned client assertion may refuse the request ({0})",
-                ErrorOf(raw));
-            return;
-        }
-
-        var issued = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(
-            JsonNode.Parse(raw)!["access_token"]!.GetValue<string>());
-        issued.Claims.Where(claim => CrossTenantBinding.IsBindingClaimType(claim.Type)).Select(claim => claim.Value)
-            .Should().NotContain(victimId, "the binding is identity's own record of the crossing, never a request value");
-        issued.GetClaim(CrossTenantBinding.HomeUserClaimType).Value.Should().Be(mallory.RtId.ToString());
+        return new ForgedBindingExchange(form, mallory.RtId.ToString(), victimId);
     }
 
     private static string UnsignedAssertion(string victimId)
@@ -192,6 +266,56 @@ public class CrossTenantSourceBindingTests : IntegrationTestBase
     }
 
     private sealed record RenamedShadowSession(string ChildTenantId, RtUser Victim, HttpClient MallorySession);
+
+    private sealed record FourTierSession(string ChildTenantId, string GrandchildTenantId,
+        string GreatGrandchildTenantId, HttpClient GreatGrandchildSession);
+
+    private async Task<FourTierSession> ArrangeFourTierSessionAsync(CancellationToken ct)
+    {
+        var childTenantId = await CreateChildTenantAsync(HomeTenantId);
+        var grandchildTenantId = await CreateChildTenantAsync(childTenantId);
+        var greatGrandchildTenantId = await CreateChildTenantAsync(grandchildTenantId);
+        var userName = $"xtbind_tiers_{Guid.NewGuid():N}";
+        await CreateTestUserAsync(userName, password: DefaultPassword);
+
+        var childSession = CreateCookieClient();
+        var login = await childSession.PostAsJsonAsync(AuthApiUrl("login", childTenantId),
+            new LoginRequestDto { Username = userName, Password = DefaultPassword }, ct);
+        (await login.Content.ReadFromJsonAsync<LoginResultDto>(ct))!.Success.Should().BeTrue();
+        var grandchildSession = await HopAsync(childSession, childTenantId, grandchildTenantId, ct);
+        var greatGrandchildSession = await HopAsync(grandchildSession, grandchildTenantId, greatGrandchildTenantId, ct);
+        return new FourTierSession(childTenantId, grandchildTenantId, greatGrandchildTenantId, greatGrandchildSession);
+    }
+
+    private async Task<HttpClient> HopAsync(HttpClient fromSession, string fromTenantId, string toTenantId,
+        CancellationToken ct)
+    {
+        var mint = await fromSession.PostAsJsonAsync(AuthApiUrl("cross-tenant-token", fromTenantId),
+            new CrossTenantTokenRequestDto { TargetTenantId = toTenantId }, ct);
+        mint.StatusCode.Should().Be(HttpStatusCode.OK, "cross-tenant token: {0}", await mint.Content.ReadAsStringAsync(ct));
+        var crossTenantToken = (await mint.Content.ReadFromJsonAsync<CrossTenantTokenResultDto>(ct))!.Token;
+
+        var toSession = CreateCookieClient();
+        var login = await toSession.PostAsJsonAsync(AuthApiUrl("cross-tenant-login", toTenantId),
+            new CrossTenantLoginRequestDto { Token = crossTenantToken }, ct);
+        (await login.Content.ReadFromJsonAsync<LoginResultDto>(ct))!.Success.Should().BeTrue(
+            "cross-tenant login into '{0}'", toTenantId);
+        return toSession;
+    }
+
+    private async Task<TenantSwitchResultDto> SwitchAsync(HttpClient session, string tenantId, string sourceTenantId,
+        CancellationToken ct)
+    {
+        var response = await session.PostAsJsonAsync(AuthApiUrl("tenant-switch", tenantId),
+            new TenantSwitchRequestDto { SourceTenantId = sourceTenantId }, ct);
+        return (await response.Content.ReadFromJsonAsync<TenantSwitchResultDto>(ct))!;
+    }
+
+    private static IReadOnlyList<string> RolesOf(string accessToken)
+        => new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(accessToken).Claims
+            .Where(claim => claim.Type == "role")
+            .Select(claim => claim.Value)
+            .ToList();
 
     private async Task<RenamedShadowSession> ArrangeRenamedShadowSessionAsync(string prefix, CancellationToken ct)
     {
@@ -235,7 +359,7 @@ public class CrossTenantSourceBindingTests : IntegrationTestBase
         (await userManager.UpdateAsync(shadowUser)).Succeeded.Should().BeTrue();
     }
 
-    private async Task GrantRoleToHomeUserAsync(string tenantId, RtUser homeUser)
+    private async Task<string> GrantRoleToHomeUserAsync(string tenantId, RtUser homeUser)
     {
         var repository = (await Factory.Services.GetRequiredService<ISystemContext>()
             .TryFindTenantRepositoryAsync(tenantId))!;
@@ -269,6 +393,8 @@ public class CrossTenantSourceBindingTests : IntegrationTestBase
                 .RequirePkce(false)
                 .Build());
         }
+
+        return roleName;
     }
 
     private async Task<string> GetAccessTokenAsync(HttpClient browser, string tenantId, CancellationToken ct)

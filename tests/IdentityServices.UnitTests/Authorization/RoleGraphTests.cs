@@ -37,7 +37,7 @@ public class RoleGraphTests
     }
 
     [Fact]
-    public void Holders_AShadowUserThroughItsMappingRolesOrAGroupOfTheMapping()
+    public void Holders_NeverCountAShadowUserThroughAMappingItsNameSelects()
     {
         var graph = NewGraph("shadowA", "shadowB");
         graph.Mappings["mapA"] = new MappingNode { Roles = [Admin] };
@@ -46,14 +46,19 @@ public class RoleGraphTests
         graph.ShadowUserMappings["shadowA"] = ["mapA"];
         graph.ShadowUserMappings["shadowB"] = ["mapB"];
 
-        graph.Holders().Should().BeEquivalentTo("shadowA", "shadowB");
+        graph.Holders().Should().BeEmpty(
+            "a shadow user's stored name is no proof of the identity a mapping was made for");
+    }
 
-        var after = graph.Clone();
-        after.RemoveMapping("mapA");
-        after.Holders().Should().BeEquivalentTo("shadowB");
-        after.Groups["g"].Roles.Clear();
-        after.Holders().Should().BeEmpty();
-        graph.Holders().Should().HaveCount(2, "the clone is independent");
+    [Fact]
+    public void Holders_AShadowUserHoldingTheRoleDirectlyOrThroughItsOwnGroupMembership_Counts()
+    {
+        var graph = NewGraph("shadowDirect", "shadowMember");
+        graph.ShadowUserIds.UnionWith(["shadowDirect", "shadowMember"]);
+        graph.DirectHolders.Add("shadowDirect");
+        graph.Groups["g"] = new GroupNode { Roles = [Admin], Users = ["shadowMember"] };
+
+        graph.Holders().Should().BeEquivalentTo("shadowDirect", "shadowMember");
     }
 
     [Fact]
