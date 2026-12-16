@@ -9,6 +9,7 @@ using IdentityServerPersistence.SystemStores;
 using IdentityServices.IntegrationTests.Infrastructure;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.Methods;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Models.System.Generated.System.v2;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -55,6 +56,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private readonly List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)>
         _soleAdministratorEvents = [];
     private readonly ShiftedClock _clock = new();
+    private readonly HashSet<string> _sourceUserIdsWithFailingLookup = [];
 
     public RoleChangeGuardTests(CustomWebApplicationFactory factory) : base(factory)
     {
@@ -104,6 +106,9 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
             services.AddSingleton(events);
             // The clock of the reduction record (no shift unless a test sets one)
             services.AddSingleton<TimeProvider>(_clock);
+            services.AddScoped<CrossTenantAuthenticationService>();
+            services.AddScoped<ICrossTenantAuthenticationService>(provider => new SourceUserLookupFailingFor(
+                provider.GetRequiredService<CrossTenantAuthenticationService>(), _sourceUserIdsWithFailingLookup));
         }));
     }
 
@@ -353,6 +358,94 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
 
         delete.StatusCode.Should().Be(HttpStatusCode.OK,
             "the mapping, not the shadow user, carries the administration; the next session of its identity gets it again");
+    }
+
+    [Fact]
+    public async Task LastAdministrator_DeletingTheLiveMappingAdministrator_WhileOnlyAMappingOfADeletedSourceUserRemains_IsRefused()
+    {
+        await ClearAdministratorsAsync();
+        var liveMapping = await NewMappingWithUserManagementAsync(await NewUserAsync());
+        var deletedSourceUser = await NewUserAsync();
+        await NewMappingWithUserManagementAsync(deletedSourceUser);
+        await DeleteUserBehindTheGuardAsync(deletedSourceUser);
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"ExternalTenantUserMappings/{liveMapping.RtId}"),
+            TestContext.Current.CancellationToken);
+
+        await AssertProblemAsync(delete, HttpStatusCode.Conflict, "last-administrator");
+    }
+
+    [Fact]
+    public async Task LastAdministrator_DeletingTheLastLocalAdministrator_WhileOnlyAMappingOfADeletedSourceUserRemains_IsRefused()
+    {
+        await ClearAdministratorsAsync();
+        var admin = await NewUserAsync(UserManagement);
+        var deletedSourceUser = await NewUserAsync();
+        await NewMappingWithUserManagementAsync(deletedSourceUser);
+        await DeleteUserBehindTheGuardAsync(deletedSourceUser);
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"users/{admin.UserName}"),
+            TestContext.Current.CancellationToken);
+
+        await AssertProblemAsync(delete, HttpStatusCode.Conflict, "last-administrator");
+        (await FindUserAsync(admin.UserName!)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task LastAdministrator_DeletingTheLiveMappingAdministrator_WhileOnlyAMappingOfAnUnreadableSourceTenantRemains_IsRefused()
+    {
+        await ClearAdministratorsAsync();
+        var liveMapping = await NewMappingWithUserManagementAsync(await NewUserAsync());
+        await NewMappingWithUserManagementAsync(await NewUserAsync(), sourceTenantId: NewName("unknowntenant"));
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"ExternalTenantUserMappings/{liveMapping.RtId}"),
+            TestContext.Current.CancellationToken);
+
+        await AssertProblemAsync(delete, HttpStatusCode.Conflict, "last-administrator");
+    }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("reduce")]
+    public async Task LastAdministrator_ChangingTheLiveMappingAdministrator_WhileTheOtherMappingsSourceUserLookupFails_IsRefused(
+        string change)
+    {
+        await ClearAdministratorsAsync();
+        var liveMapping = await NewMappingWithUserManagementAsync(await NewUserAsync());
+        var sourceUserWithFailingLookup = await NewUserAsync();
+        await NewMappingWithUserManagementAsync(sourceUserWithFailingLookup);
+        _sourceUserIdsWithFailingLookup.Add(sourceUserWithFailingLookup.RtId.ToString());
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+        var mappingUrl = TenantApiUrl($"ExternalTenantUserMappings/{liveMapping.RtId}");
+
+        var response = change == "delete"
+            ? await client.DeleteAsync(mappingUrl, TestContext.Current.CancellationToken)
+            : await client.PutAsJsonAsync(mappingUrl, new UpdateExternalTenantUserMappingDto { RoleIds = [] },
+                TestContext.Current.CancellationToken);
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, "last-administrator");
+    }
+
+    [Fact]
+    public async Task LastAdministrator_DeletingAMappingAdministrator_WhileAMappingOfAnExistingSourceUserRemains_Succeeds()
+    {
+        await ClearAdministratorsAsync();
+        var removedMapping = await NewMappingWithUserManagementAsync(await NewUserAsync());
+        await NewMappingWithUserManagementAsync(await NewUserAsync());
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+
+        var delete = await client.DeleteAsync(TenantApiUrl($"ExternalTenantUserMappings/{removedMapping.RtId}"),
+            TestContext.Current.CancellationToken);
+
+        delete.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -1236,6 +1329,32 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         await scope.ServiceProvider.GetRequiredService<IClientRoleStore>().AddRoleAsync(clientRtId, role);
     }
 
+    /// <summary>A mapping in this tenant for <paramref name="sourceUser" /> that carries UserManagement.</summary>
+    private async Task<RtExternalTenantUserMapping> NewMappingWithUserManagementAsync(RtUser sourceUser,
+        string? sourceTenantId = null)
+    {
+        var userManagementRoleId = (await EnsureUserManagementAsync()).RtId.ToString();
+        var mapping = new RtExternalTenantUserMapping
+        {
+            RtId = OctoObjectId.GenerateNewId(),
+            SourceTenantId = sourceTenantId ?? NormalizedSystemTenantId,
+            SourceUserId = sourceUser.RtId.ToString(),
+            SourceUserName = sourceUser.UserName!,
+            MappedRoleIds = new AttributeStringValueList([userManagementRoleId])
+        };
+        using var scope = CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IExternalTenantUserMappingStore>().StoreAsync(mapping);
+        return mapping;
+    }
+
+    private async Task DeleteUserBehindTheGuardAsync(RtUser user)
+    {
+        using var scope = CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<RtUser>>();
+        var storedUser = (await userManager.FindByIdAsync(user.RtId.ToString()))!;
+        (await userManager.DeleteAsync(storedUser)).Succeeded.Should().BeTrue();
+    }
+
     /// <summary>A cross-tenant shadow user (xt_) of this tenant whose mapping carries the UserManagement role id.</summary>
     private async Task<RtUser> NewShadowUserWithMappedUserManagementAsync()
     {
@@ -1256,6 +1375,31 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
                 MappedRoleIds = new AttributeStringValueList([roleId])
             });
         return shadow;
+    }
+
+    /// <summary>The real source user lookup, except that it fails for the ids a test names, as an unreachable source tenant would.</summary>
+    private sealed class SourceUserLookupFailingFor(
+        ICrossTenantAuthenticationService inner,
+        IReadOnlySet<string> failingSourceUserIds) : ICrossTenantAuthenticationService
+    {
+        public Task<CrossTenantAuthResult?> AuthenticateAsync(string childTenantId, string username, string password) =>
+            inner.AuthenticateAsync(childTenantId, username, password);
+
+        public Task<CrossTenantAuthResult?> ValidateCrossTenantAccessAsync(string targetTenantId, string sourceTenantId,
+            string sourceUserId) =>
+            inner.ValidateCrossTenantAccessAsync(targetTenantId, sourceTenantId, sourceUserId);
+
+        public Task<SiblingGrantRefusal> GetSiblingGrantRefusalAsync(string targetTenantId, string sourceTenantId,
+            string sourceUserId) =>
+            inner.GetSiblingGrantRefusalAsync(targetTenantId, sourceTenantId, sourceUserId);
+
+        public Task<string?> FindUserIdByNameInTenantAsync(string tenantId, string userName) =>
+            inner.FindUserIdByNameInTenantAsync(tenantId, userName);
+
+        public Task<string?> FindUserNameByIdInTenantAsync(string tenantId, string userId) =>
+            failingSourceUserIds.Contains(userId)
+                ? throw new TimeoutException($"The source tenant {tenantId} did not answer.")
+                : inner.FindUserNameByIdInTenantAsync(tenantId, userId);
     }
 
     #endregion
