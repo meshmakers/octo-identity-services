@@ -378,7 +378,7 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     }
 
     [Fact]
-    public async Task LastAdministrator_DeletingTheLastLocalAdministrator_WhileOnlyAMappingOfADeletedSourceUserRemains_IsRefused()
+    public async Task LastAdministrator_DeletingTheLastLocalAdministrator_IsRefused_TheDirectPathCountsNoMappingAtAll()
     {
         await ClearAdministratorsAsync();
         var admin = await NewUserAsync(UserManagement);
@@ -424,6 +424,39 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
         var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
         using var client = RestClient(caller);
         var mappingUrl = TenantApiUrl($"ExternalTenantUserMappings/{liveMapping.RtId}");
+
+        var response = change == "delete"
+            ? await client.DeleteAsync(mappingUrl, TestContext.Current.CancellationToken)
+            : await client.PutAsJsonAsync(mappingUrl, new UpdateExternalTenantUserMappingDto { RoleIds = [] },
+                TestContext.Current.CancellationToken);
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, "last-administrator");
+    }
+
+    [Theory]
+    [InlineData("failing-lookup", "delete")]
+    [InlineData("failing-lookup", "reduce")]
+    [InlineData("unregistered-source-tenant", "delete")]
+    [InlineData("unregistered-source-tenant", "reduce")]
+    public async Task LastAdministrator_ChangingTheOnlyMappingAdministrator_WhoseSourceCannotBeRead_IsRefused(
+        string unreadableBecause, string change)
+    {
+        await ClearAdministratorsAsync();
+        var sourceUser = await NewUserAsync();
+        RtExternalTenantUserMapping onlyMapping;
+        if (unreadableBecause == "failing-lookup")
+        {
+            onlyMapping = await NewMappingWithUserManagementAsync(sourceUser);
+            _sourceUserIdsWithFailingLookup.Add(sourceUser.RtId.ToString());
+        }
+        else
+        {
+            onlyMapping = await NewMappingWithUserManagementAsync(sourceUser, sourceTenantId: NewName("unknowntenant"));
+        }
+
+        var caller = new Caller(Guid.NewGuid().ToString("N"), null, [UserManagement]);
+        using var client = RestClient(caller);
+        var mappingUrl = TenantApiUrl($"ExternalTenantUserMappings/{onlyMapping.RtId}");
 
         var response = change == "delete"
             ? await client.DeleteAsync(mappingUrl, TestContext.Current.CancellationToken)
