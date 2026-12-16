@@ -50,43 +50,50 @@ public class ClientMirrorReconciliationTests : IntegrationTestBase, IDisposable
 
     private readonly WebApplicationFactory<Program> _enabled;
     private readonly WebApplicationFactory<Program> _syncFails;
-    private readonly CapturingLoggerProvider _logs = new();
+    private readonly CapturingLoggerProvider _logs;
 
     public ClientMirrorReconciliationTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _enabled = factory.WithWebHostBuilder(b =>
+        // AB#9629 (L3): one host per configuration for the class (the second one also fails the mirror sync); the log
+        // they are built with is shared and reset per test.
+        _logs = factory.GetOrCreateShared("logs", () => new CapturingLoggerProvider());
+        _logs.Messages.Clear();
+        _enabled = factory.SharedWithWebHostBuilder("enabled", ConfigureEnabled);
+        _syncFails = factory.SharedWithWebHostBuilder("syncFails", b =>
         {
-            b.UseSetting("Methods:Identity:EnablePasswordMethods", "true");
+            ConfigureEnabled(b);
             b.ConfigureTestServices(services =>
             {
-                // The test host has no broker: drop the bus side of the method host.
-                foreach (var descriptor in services
-                             .Where(d => d.ImplementationType?.Name is "CkMethodHandlerStartupService"
-                                 or "CkMethodHandlerHeartbeatService").ToList())
-                {
-                    services.Remove(descriptor);
-                }
-
-                services.AddLogging(l => l.AddProvider(_logs));
+                services.RemoveAll<IClientMirrorProvisioningService>();
+                services.AddScoped<IClientMirrorProvisioningService>(sp =>
+                    new FailingSyncMirrorService(ActivatorUtilities.CreateInstance<ClientMirrorProvisioningService>(sp)));
             });
         });
-        _syncFails = _enabled.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+    }
+
+    private void ConfigureEnabled(Microsoft.AspNetCore.Hosting.IWebHostBuilder b)
+    {
+        b.UseSetting("Methods:Identity:EnablePasswordMethods", "true");
+        b.ConfigureTestServices(services =>
         {
-            services.RemoveAll<IClientMirrorProvisioningService>();
-            services.AddScoped<IClientMirrorProvisioningService>(sp =>
-                new FailingSyncMirrorService(ActivatorUtilities.CreateInstance<ClientMirrorProvisioningService>(sp)));
-        }));
+            // The test host has no broker: drop the bus side of the method host.
+            foreach (var descriptor in services
+                         .Where(d => d.ImplementationType?.Name is "CkMethodHandlerStartupService"
+                             or "CkMethodHandlerHeartbeatService").ToList())
+            {
+                services.Remove(descriptor);
+            }
+
+            services.AddLogging(l => l.AddProvider(_logs));
+        });
     }
 
     /// <summary>
-    ///     Disposes the two derived hosts of this test. A derived factory lives until its parent (the class fixture) is
-    ///     disposed otherwise, and every host holds file watchers: on a Linux agent ten tests with two hosts each exhausted
-    ///     the inotify instance limit (128) for the whole suite.
+    ///     The two hosts are shared by the class (AB#9629) and end with its factory: two hosts per class instead of two per
+    ///     test (every host holds file watchers; ten tests with two hosts each once exhausted the inotify limit of 128).
     /// </summary>
     public void Dispose()
     {
-        _syncFails.Dispose();
-        _enabled.Dispose();
         GC.SuppressFinalize(this);
     }
 

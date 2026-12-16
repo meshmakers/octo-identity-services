@@ -50,11 +50,14 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
         [Deploy, "DashboardViewer", "TenantManagement", "UserManagement", WorkloadDeployment];
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly RecordingAudit _audit = new();
+    private readonly RecordingAudit _audit;
 
     public ClientSetMirrorRolesMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _host = factory.WithWebHostBuilder(b =>
+        // AB#9629 (L3): one host for the class; the audit recorder it is built with is shared (each test reads only the
+        // records of its own client).
+        _audit = factory.GetOrCreateShared("audit", () => new RecordingAudit());
+        _host = factory.SharedWithWebHostBuilder("host", b =>
         {
             b.UseSetting("Methods:Identity:EnablePasswordMethods", "true");
             b.ConfigureTestServices(services =>
@@ -72,9 +75,9 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
         });
     }
 
+    /// <summary>The host is shared by the class (AB#9629) and ends with its factory.</summary>
     public void Dispose()
     {
-        _host.Dispose();
         GC.SuppressFinalize(this);
     }
 

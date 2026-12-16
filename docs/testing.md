@@ -225,7 +225,23 @@ suite, run b2696 cancelled after 69 min): peak managed heap 13,373 MiB, peak GC 
    reference reaches the base method again: its derivatives stay reachable until that factory ends (fine for a derivative of a
    per-test host, which ends with the test; never do it on the class fixture).
 3. Build a host only where the test needs one; a class whose tests all use the same extra configuration builds the derivative
-   once in the constructor or a class fixture instead of per test.
+   once per class: `Factory.SharedWithWebHostBuilder(key, configure)` (AB#9629) returns the class's host of that key, built on
+   the first call and disposed with the class fixture (a test never disposes it; `Dispose`/`DisposeAsync` of the shared host
+   is a no-op). The key names **every** configuration difference (settings, which substitutes are registered); the
+   configuration delegate captures only objects that are themselves shared per class: substitutes, capture lists, loggers
+   and probes come from `Factory.GetOrCreateShared(key, factory)` and are reset by each test in its constructor (lists
+   cleared, `ClearReceivedCalls()`, `FacadeAuditCapture.Reset()`, `RequestStateProbe.Reset()`). A data permission evaluator
+   that differs per test is registered once as `SwitchableDataPermissionEvaluator`, and each test sets `Current` before its
+   first request. A test that replaces a service of the host for itself (a failing service, a broker that is down, an armed
+   tenant resolver) keeps a host of its own with a one-line comment and disposes it. A class that caches state per host
+   (`DataPermissionRestMethodFacadeTests`: the data policy tables) drops that cache in every shared host at the start of
+   each test. No test runs a system setup or migration on a system database another running host reads.
+
+**MongoDB heartbeat of the test hosts.** The MongoDB driver's server monitor (default heartbeat 10 s) keeps a timer whose
+callback holds the cluster and with it the host's services until its next tick; a disposed host stayed reachable for up to
+10 s, long enough for `TestHostLeakGuardTests` (collectable after dispose) to fail on a busy machine. The test hosts
+(`CustomWebApplicationFactory`) and `DatabaseFixture` set `OctoSystemConfiguration.HeartbeatIntervalMs` to its minimum, 500 ms (`MinHeartbeatIntervalMs`; the
+setting of octo-construction-kit-engine-mongodb, null = driver default; production keeps the default).
 
 **Counted and guarded.** `Infrastructure/TestHostTracker` registers every web host (its owner and the test class that built it)
 and every fixture service provider, samples working set, managed heap, GC heap size, threads and live hosts every 10 s into

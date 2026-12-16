@@ -13,6 +13,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   production provisioning service or the REST facade and keep one test per class on the original setup path. A shared
   tenant's "nothing written" checks count before and after or look at the test's own data only; no assertion is
   relaxed. Test code and `docs/testing.md` only; no product behaviour change.
+- Test (AB#9629, M2): test classes that built a derived web host per test share one host per configuration and class
+  (`CustomWebApplicationFactory.SharedWithWebHostBuilder`, key = every configuration difference); the substitutes and
+  captures the host is built with are shared per class and reset by each test, a per-test data permission evaluator goes
+  through `SwitchableDataPermissionEvaluator`. Tests that replace a service for themselves keep a host of their own. The
+  test hosts set the MongoDB heartbeat to its minimum (500 ms, `OctoSystemConfiguration.HeartbeatIntervalMs` of
+  octo-construction-kit-engine-mongodb), so a disposed host is no longer kept reachable by the driver's 10 s heartbeat
+  timer. Test code and `docs/testing.md` only; no product behaviour change.
 - Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
   (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
   of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring

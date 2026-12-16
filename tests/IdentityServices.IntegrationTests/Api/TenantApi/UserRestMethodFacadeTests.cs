@@ -37,53 +37,21 @@ public class UserRestMethodFacadeTests : IntegrationTestBase, IDisposable
 {
     private const string UserManagement = "UserManagement";
 
-    private readonly List<string> _restAudit = [];
-    private readonly List<Dictionary<string, string>> _methodAudit = [];
-    private readonly IEventRepository _events;
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
+    private readonly FacadeAuditCapture _audit;
 
     public UserRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _events = Substitute.For<IEventRepository>();
-        _events.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
-                Arg.Any<RtEntityId?>()))
-            .Do(call =>
-            {
-                lock (_restAudit)
-                {
-                    _restAudit.Add(call.ArgAt<string>(2));
-                }
-            });
-        _events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
-                Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
-                Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
-            .Do(call =>
-            {
-                if (call.ArgAt<string?>(4) != IdentityMethodAuditWriter.Category)
-                {
-                    return;
-                }
-
-                lock (_methodAudit)
-                {
-                    _methodAudit.Add((call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
-                        .ToDictionary(d => d.Key, d => d.Value));
-                }
-            });
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); its audit capture is reset per test.
+        _audit = factory.GetOrCreateShared("audit", () => new FacadeAuditCapture());
+        _audit.Reset();
     }
 
     public static TheoryData<string> PasswordMethodSwitch => new() { "false", "true" };
 
     public static TheoryData<string> RoleEndpoints => new() { "add", "remove", "set" };
 
-    /// <summary>Every derived host keeps configuration file watchers; dispose them (CI allows 128 inotify instances).</summary>
-    public void Dispose()
-    {
-        foreach (var host in _hosts)
-        {
-            host.Dispose();
-        }
-    }
+    /// <summary>The hosts are shared by the class (AB#9629) and end with its factory.</summary>
+    public void Dispose() => GC.SuppressFinalize(this);
 
     #region One Identity.Method event per REST call
 
@@ -137,7 +105,7 @@ public class UserRestMethodFacadeTests : IntegrationTestBase, IDisposable
         var target = await NewUserAsync([]);
         var actor = Guid.NewGuid().ToString("N");
         using var client = RestClient(host, actor, [UserManagement]);
-        int RestCount() { lock (_restAudit) { return _restAudit.Count; } }
+        int RestCount() => _audit.RefusalCount;
         var before = RestCount();
 
         var response = await client.PutAsync(TenantApiUrl($"users/{target.UserName}/roles/{secret}"), null,
@@ -327,19 +295,19 @@ public class UserRestMethodFacadeTests : IntegrationTestBase, IDisposable
 
     #region Helpers
 
+    /// <summary>The host of a configuration, shared by the tests of this class (AB#9629, L3).</summary>
     private WebApplicationFactory<Program> Host(string? enablePasswordMethods = null)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        var events = _audit.Events;
+        return Factory.SharedWithWebHostBuilder($"passwordMethods={enablePasswordMethods ?? "default"}", b =>
         {
             if (enablePasswordMethods != null)
             {
                 b.UseSetting("Methods:Identity:EnablePasswordMethods", enablePasswordMethods);
             }
 
-            b.ConfigureTestServices(services => services.AddSingleton(_events));
+            b.ConfigureTestServices(services => services.AddSingleton(events));
         });
-        _hosts.Add(host);
-        return host;
     }
 
     private static HttpClient RestClient(WebApplicationFactory<Program> host, string subject, string[] roles)
@@ -378,10 +346,7 @@ public class UserRestMethodFacadeTests : IntegrationTestBase, IDisposable
 
     private List<Dictionary<string, string>> MethodRecordsFor(RtUser target)
     {
-        lock (_methodAudit)
-        {
-            return _methodAudit.Where(d => d.GetValueOrDefault("targetRtId") == target.RtId.ToString()).ToList();
-        }
+        return _audit.Where("targetRtId", target.RtId.ToString());
     }
 
     private static string NewName(string prefix) => $"{prefix}_{Guid.NewGuid():N}";
