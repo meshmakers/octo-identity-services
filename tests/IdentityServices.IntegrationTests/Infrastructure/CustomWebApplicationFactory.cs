@@ -102,6 +102,51 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         }
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<object>> _sharedValues = new();
+
+    /// <summary>
+    ///     AB#9629 (L3): the synchronous form of <see cref="GetOrCreateSharedAsync{T}" /> for values a test class's
+    ///     constructor needs, e.g. the substitutes and capture objects a shared host (<see cref="SharedWithWebHostBuilder" />)
+    ///     is configured with. One value per <paramref name="key" /> and factory, that is per test class; the tests of a
+    ///     class run one after another, so each test resets the value's per-test state (received calls, captured events)
+    ///     in its constructor.
+    /// </summary>
+    public T GetOrCreateShared<T>(string key, Func<T> factory) where T : class =>
+        (T)_sharedValues.GetOrAdd(key, _ => new Lazy<object>(() => factory())).Value;
+
+    private readonly Dictionary<string, DerivedWebApplicationFactory> _sharedHosts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     AB#9629 (L3): a derived host like <see cref="WithWebHostBuilder" />, built once per <paramref name="key" /> and
+    ///     factory (that is once per test class and configuration) and handed to every later call with the same key. Every
+    ///     host start costs a key ring read, a CK cache load and the whole service graph, and a derived host per test was
+    ///     about 1000 host starts per run. The configuration must not capture per-test state: register objects shared
+    ///     through <see cref="GetOrCreateShared{T}" /> instead and reset them per test. A test does not dispose the result
+    ///     (a dispose is ignored); this factory disposes it when the test class ends. A test that needs a pristine host
+    ///     (one whose state another test may have changed, e.g. a rate limiter or a cache it asserts on) keeps
+    ///     <see cref="WithWebHostBuilder" />.
+    /// </summary>
+    public WebApplicationFactory<Program> SharedWithWebHostBuilder(string key, Action<IWebHostBuilder> configuration)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(configuration);
+        lock (_sharedHosts)
+        {
+            if (!_sharedHosts.TryGetValue(key, out var shared))
+            {
+                shared = new DerivedWebApplicationFactory(this, configuration, isShared: true);
+                lock (_derivedFactories)
+                {
+                    _derivedFactories.Add(shared);
+                }
+
+                _sharedHosts.Add(key, shared);
+            }
+
+            return shared;
+        }
+    }
+
     /// <summary>
     ///     The system database of this host (unique per factory). Every MongoDB application name of the host's repository
     ///     clients for it contains this name (AB#8424, <see cref="TestHostMongoClientReleaseTests" />).
@@ -337,7 +382,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
         foreach (var derived in remaining)
         {
-            await derived.DisposeAsync();
+            await derived.ReleaseAsync();
         }
     }
 
@@ -351,13 +396,16 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     {
         private readonly CustomWebApplicationFactory _parent;
         private readonly Action<IWebHostBuilder> _configuration;
+        private readonly bool _isShared;
         private int _released;
         private TestHostTracker.Registration? _registration;
 
-        internal DerivedWebApplicationFactory(CustomWebApplicationFactory parent, Action<IWebHostBuilder> configuration)
+        internal DerivedWebApplicationFactory(CustomWebApplicationFactory parent, Action<IWebHostBuilder> configuration,
+            bool isShared = false)
         {
             _parent = parent;
             _configuration = configuration;
+            _isShared = isShared;
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -369,13 +417,35 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         protected override IHost CreateHost(IHostBuilder builder)
         {
             var (host, registration) = _parent.CreateTrackedHost(builder);
-            _registration = registration;
+            // The first host is this factory's own; a derivative of it (the base WithWebHostBuilder) builds its host
+            // through here too and must not replace the registration this factory waits for.
+            _registration ??= registration;
             return host;
         }
 
         protected override void ConfigureClient(HttpClient client) => _parent.ConfigureClient(client);
 
-        public override async ValueTask DisposeAsync()
+        /// <summary>
+        ///     A shared host (<see cref="CustomWebApplicationFactory.SharedWithWebHostBuilder" />) belongs to its parent: a
+        ///     test that disposes it changes nothing, the parent releases it when the test class ends.
+        /// </summary>
+        public override ValueTask DisposeAsync() => _isShared ? ValueTask.CompletedTask : ReleaseAsync();
+
+        /// <summary>
+        ///     The synchronous <c>Dispose</c> of a shared host is ignored too: the base class would mark the factory disposed
+        ///     and its later release would then leave the host running.
+        /// </summary>
+        protected override void Dispose(bool disposing)
+        {
+            if (_isShared && disposing)
+            {
+                return;
+            }
+
+            base.Dispose(disposing);
+        }
+
+        internal async ValueTask ReleaseAsync()
         {
             await base.DisposeAsync();
 

@@ -102,6 +102,25 @@ internal sealed class FacadeAuditCapture
 
     public IEventRepository Events { get; }
 
+    /// <summary>
+    ///     Forgets every captured event and received call (AB#9629): a capture shared by the tests of a class through its
+    ///     shared host is reset by each test before it runs.
+    /// </summary>
+    public void Reset()
+    {
+        lock (_refusals)
+        {
+            _refusals.Clear();
+        }
+
+        lock (_methodEvents)
+        {
+            _methodEvents.Clear();
+        }
+
+        Events.ClearReceivedCalls();
+    }
+
     public int RefusalCount
     {
         get
@@ -166,6 +185,13 @@ internal sealed class RequestStateProbe : ICkInProcessAmbientStateProbe
     /// <summary>How often it saw request state at handler entry.</summary>
     public int Violations => Volatile.Read(ref _violations);
 
+    /// <summary>Starts counting again (AB#9629: a probe shared by the tests of a class is reset by each test).</summary>
+    public void Reset()
+    {
+        Interlocked.Exchange(ref _calls, 0);
+        Interlocked.Exchange(ref _violations, 0);
+    }
+
     public bool IsRequestStateVisible(IServiceProvider handlerServices)
     {
         Interlocked.Increment(ref _calls);
@@ -212,4 +238,30 @@ internal static class FacadeDataPolicy
             .Returns(new RtDataPermissionVerdict(RtDataPermissionDecision.NotVisible, RtDataPermissionReason.NoGrant));
         return evaluator;
     }
+}
+
+/// <summary>
+///     A data permission evaluator a shared test host is built with once (AB#9629, one host per class instead of one per
+///     test): each test sets <see cref="Current" /> to the evaluator it needs before its first request.
+/// </summary>
+internal sealed class SwitchableDataPermissionEvaluator : IRtDataPermissionEvaluator
+{
+    private IRtDataPermissionEvaluator? _current;
+
+    /// <summary>The evaluator of the running test.</summary>
+    public IRtDataPermissionEvaluator Current
+    {
+        get => Volatile.Read(ref _current) ??
+               throw new InvalidOperationException("The test did not set the data permission evaluator of its host.");
+        set => Volatile.Write(ref _current, value);
+    }
+
+    public Task<RtDataPermissionVerdict> EvaluateAsync(IRuntimeRepository runtimeRepository, RtSecurityContext caller,
+        RtEntityId target, RtDataAction action, bool publishAudit = false, CancellationToken cancellationToken = default) =>
+        Current.EvaluateAsync(runtimeRepository, caller, target, action, publishAudit, cancellationToken);
+
+    public Task<RtDataPermissionVerdict> EvaluateTypeAsync(IRuntimeRepository runtimeRepository,
+        RtSecurityContext caller, RtCkId<CkTypeId> ckTypeId, RtDataAction action, bool publishAudit = false,
+        CancellationToken cancellationToken = default) =>
+        Current.EvaluateTypeAsync(runtimeRepository, caller, ckTypeId, action, publishAudit, cancellationToken);
 }

@@ -45,14 +45,24 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     private const string TenantManagement = "TenantManagement";
     private const string UserManagement = "UserManagement";
 
-    private readonly FacadeAuditCapture _audit = new();
-    private readonly RequestStateProbe _probe = new();
-    private readonly IDistributionEventHubService _eventHub = Substitute.For<IDistributionEventHubService>();
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
-    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _errors = new();
+    private readonly FacadeAuditCapture _audit;
+    private readonly RequestStateProbe _probe;
+    private readonly IDistributionEventHubService _eventHub;
+    private readonly SwitchableDataPermissionEvaluator _evaluator;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _errors;
 
     public AdminProvisioningRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); what it captures is reset per test.
+        _audit = factory.GetOrCreateShared("audit", () => new FacadeAuditCapture());
+        _probe = factory.GetOrCreateShared("probe", () => new RequestStateProbe());
+        _eventHub = factory.GetOrCreateShared("event-hub", () => Substitute.For<IDistributionEventHubService>());
+        _evaluator = factory.GetOrCreateShared("evaluator", () => new SwitchableDataPermissionEvaluator());
+        _errors = factory.GetOrCreateShared("errors", () => new System.Collections.Concurrent.ConcurrentQueue<string>());
+        _audit.Reset();
+        _probe.Reset();
+        _eventHub.ClearReceivedCalls();
+        _errors.Clear();
     }
 
     /// <summary>
@@ -75,12 +85,7 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
 
     public void Dispose()
     {
-        foreach (var host in _hosts)
-        {
-            host.Dispose();
-        }
-
-        _hosts.Clear();
+        GC.SuppressFinalize(this);
     }
 
     #region REST runs the method
@@ -1644,10 +1649,26 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
     private string ProvisioningUrl(string target, string path) =>
         TenantApiUrl(path.Length == 0 ? $"adminProvisioning/{target}" : $"adminProvisioning/{target}/{path}");
 
+    /// <summary>
+    ///     The host of a configuration, shared by the tests of this class (AB#9629, L3). A data policy
+    ///     (<paramref name="evaluator" />) goes through one host whose switchable evaluator is set to the calling test's.
+    /// </summary>
     private WebApplicationFactory<Program> Host(bool enforceTenantGate = false, bool roleEnforcementWarn = false,
         IRtDataPermissionEvaluator? evaluator = null)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        if (evaluator != null)
+        {
+            _evaluator.Current = evaluator;
+        }
+
+        var audit = _audit;
+        var eventHub = _eventHub;
+        var probe = _probe;
+        var errors = _errors;
+        var switchable = _evaluator;
+        var withPolicy = evaluator != null;
+        return Factory.SharedWithWebHostBuilder(
+            $"gate={enforceTenantGate};warn={roleEnforcementWarn};policy={withPolicy}", b =>
         {
             if (roleEnforcementWarn)
             {
@@ -1669,20 +1690,18 @@ public class AdminProvisioningRestMethodFacadeTests : IntegrationTestBase, IDisp
                     services.Remove(descriptor);
                 }
 
-                services.AddSingleton(_audit.Events);
+                services.AddSingleton(audit.Events);
                 services.RemoveAll<IDistributionEventHubService>();
-                services.AddSingleton(_eventHub);
-                services.AddSingleton<ICkInProcessAmbientStateProbe>(_probe);
+                services.AddSingleton(eventHub);
+                services.AddSingleton<ICkInProcessAmbientStateProbe>(probe);
                 services.AddSingleton<IStartupFilter, MarkRequestsStartupFilter>();
-                services.AddLogging(l => l.AddProvider(new ErrorCapture(_errors)));
-                if (evaluator != null)
+                services.AddLogging(l => l.AddProvider(new ErrorCapture(errors)));
+                if (withPolicy)
                 {
-                    services.AddSingleton(evaluator);
+                    services.AddSingleton<IRtDataPermissionEvaluator>(switchable);
                 }
             });
         });
-        _hosts.Add(host);
-        return host;
     }
 
     /// <summary>
