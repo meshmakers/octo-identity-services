@@ -1,12 +1,22 @@
 $schema: https://schemas.meshmakers.cloud/blueprint-meta.schema.json
-blueprintId: System.Identity.Bootstrap-1.15.0
+blueprintId: System.Identity.Bootstrap-1.16.0
 description: |
   Service-managed Identity tenant seed — system + every child tenant. Provides
-  the default role set (20 roles), the five OIDC identity resources, five API
+  the default role set (21 roles), the five OIDC identity resources, five API
   scopes (full-access / read-only / data-model-management / ai.llm.invoke / octo_agent), the OctoApi resource,
   the MCP resource indicator, the OAuth client baseline (OctoTool / IdentityServices
   Swagger / Refinery Studio SPA / MCP Services Swagger + Device / Platform Services
   Swagger) and the TenantOwners group with every role except AiBudgetAdmin and ClientProvisioning.
+
+  1.16.0: adds the read-only role `TenantReader` (660…66). It is a member of the reader set of the runtime read rule
+  (engine, Feature read gate) and of the communication controller's read endpoints, so a client or person that only
+  reads gets a grant without write rights. It carries no data permission: it grants no write or delete anywhere and no
+  read of a type an enforced data policy reserves for other roles (System.Identity stays with UserManagement). The
+  group TenantOwners holds it (an AssignedRole edge in groups.yaml), so the administrators may grant it (role change
+  guard) and put it on mirror lists; it is a platform role (PlatformRoleCatalog reads this seed) and not on the mirror
+  deny-list. No CK change. The version bump makes every existing tenant re-import the seed, which creates the role and
+  the TenantOwners edge; existing role assignments, SubjectIds and RoleClaims stay (isRuntimeState). Nobody else gets
+  it on upgrade; no manual step.
 
   1.15.0: `IdentityAdministrationPolicy` (660…51) also targets `System.Identity/OAuthToken`,
   `System.Identity/OAuthAuthorization` and `System.Identity/VerifiedExternalIdentifier`. The three types derive from

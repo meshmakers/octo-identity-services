@@ -8,7 +8,7 @@ dependencies:
 # assigned explicitly to the provisioning service client, never through this group). The identity service adds
 # the SecretManagement edge once per tenant after the blueprint apply (TenantOwnersSecretManagementGrant), so the
 # group carries every built-in role but AiBudgetAdmin and ClientProvisioning, WorkloadDeployment (660…65, 1.14.0:
-# the narrow CD role, narrower than CommunicationManagement) included. Every member inherits it, clients
+# the narrow CD role, narrower than CommunicationManagement) and TenantReader (660…66, 1.16.0: read only) included. Every member inherits it, clients
 # and provisioned parent-tenant administrators included, and through the parent-administration endpoints
 # (mirror secret rotation, bot jobs) it reaches the tenant's descendants.
 # Part of the System.Identity.Bootstrap blueprint — see blueprint.yaml for the full file list.
@@ -82,4 +82,8 @@ entities:
       # 1.14.0: the narrow CD role, so the administrators may hand it to a CD client's mirrors.
       - roleId: System.Identity/AssignedRole
         targetRtId: '660000000000000000000065'
+        targetCkTypeId: System.Identity/Role
+      # 1.16.0: the read-only role, so the administrators may grant it to readers (users, clients, mirrors).
+      - roleId: System.Identity/AssignedRole
+        targetRtId: '660000000000000000000066'
         targetCkTypeId: System.Identity/Role

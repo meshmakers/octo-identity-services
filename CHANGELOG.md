@@ -5,6 +5,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- New (security, AB#11224, Feature AB#11219): System.Identity.Bootstrap **1.16.0** seeds the read-only role
+  `TenantReader` (660…66, well-known) in every tenant on the service-managed update. It is a member of the reader set of
+  the runtime read rule and of the communication controller's read endpoints; it carries no data permission, so it grants
+  no write or delete and no read of a type an enforced data policy reserves (System.Identity stays with UserManagement).
+  `TenantOwners` holds it (seed edge), so tenant administrators grant it; nobody else gets it on upgrade. No CK change.
+  **Operators:** an administrator token issued before the re-import gets 403 `role-not-held [TenantReader]` when adding a
+  member to `TenantOwners` or provisioning an admin until it is refreshed. Docs: `docs/role-guards.md`.
 - New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
   The ClientApp compiles its theme from `@meshmakers/octo-theme` 3.5.1080 (public npm release, AB#8539); the LCARS style and the Kendo Default theme
   are gone, the account pages keep their classes in a temporary shim until AB#8538 (AB#8540). Login and tenant discovery

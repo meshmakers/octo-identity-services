@@ -168,7 +168,8 @@ public static class TenantOwnersSeedRoles
         ["66000000000000000000000E"] = "StreamDataReader",
         ["660000000000000000000061"] = "FileManagement",
         ["660000000000000000000062"] = "FileViewer",
-        ["660000000000000000000065"] = "WorkloadDeployment"
+        ["660000000000000000000065"] = "WorkloadDeployment",
+        ["660000000000000000000066"] = "TenantReader"
     };
 
     private static readonly HashSet<string> Names = new(Roles.Values, StringComparer.OrdinalIgnoreCase);
