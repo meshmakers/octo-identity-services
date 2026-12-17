@@ -25,7 +25,9 @@ public class PlatformRoleCatalogTests
         "DataModelManagement", "StreamDataAdmin", "StreamDataWriter", "StreamDataReader", "SecretManagement",
         "FileManagement", "FileViewer", "AiBudgetAdmin", "ClientProvisioning",
         // Bootstrap 1.14.0: the narrow CD role is a platform role, so only a holder grants it.
-        "WorkloadDeployment"
+        "WorkloadDeployment",
+        // Bootstrap 1.16.0: the read-only role is a platform role, so only a holder grants it.
+        "TenantReader"
     ];
 
     private static BootstrapPlatformRoleCatalog RealCatalog()

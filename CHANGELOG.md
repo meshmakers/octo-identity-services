@@ -36,8 +36,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   and re-reads it on a miss only after 5 s, so a shared host that had read the registry for the previous test refused a
   mapping create in CI with `SOURCE_TENANT_NOT_PERMITTED`. Applies to `AdminProvisioningRestMethodFacadeTestBase`,
   `ClientMirrorReconciliationTests`, `ClientSetMirrorRolesMethodTests`, `CrossTenantGrantAuditTests` and
-  `GroupRoleChangeGuardTests`; regression test `SharedHostTenantRegistryTests`. Assertions unchanged; test code and docs
-  only.
+  `GroupRoleChangeGuardTests`; regression test `SharedHostTenantRegistryTests`. The two source tenant refusal tests
+  (`CreateMapping_KeepsTheCrossTenantChecks_OfTheRestCreate`, `GrantNamingANonPermittedSourceTenant_IsRefused_...`)
+  first assert that their host knows both tenants, so the refusal is the rule's and not an unknown tenant's. No
+  assertion relaxed; test code and docs only.
 - Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
   (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
   of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring
@@ -45,6 +47,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   production system tenant has the model before the first read. The integration test host imports `System.Identity` and
   `System.Notification` into its system tenant before the host starts, as an installed system has them, so a host no
   longer logs a `KeyRingProvider` error at start (about 100 per suite run).
+- New (security, AB#11224, Feature AB#11219): System.Identity.Bootstrap **1.16.0** seeds the read-only role
+  `TenantReader` (660…66, well-known) in every tenant on the service-managed update. It is a member of the reader set of
+  the runtime read rule and of the communication controller's read endpoints; it carries no data permission, so it grants
+  no write or delete and no read of a type an enforced data policy reserves (System.Identity stays with UserManagement).
+  `TenantOwners` holds it (seed edge), so tenant administrators grant it; nobody else gets it on upgrade. No CK change.
+  **Operators:** an administrator token issued before the re-import gets 403 `role-not-held [TenantReader]` when adding a
+  member to `TenantOwners` or provisioning an admin until it is refreshed. Docs: `docs/role-guards.md`.
 - New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
   The ClientApp compiles its theme from `@meshmakers/octo-theme` 3.5.1080 (public npm release, AB#8539); the LCARS style and the Kendo Default theme
   are gone, the account pages keep their classes in a temporary shim until AB#8538 (AB#8540). Login and tenant discovery

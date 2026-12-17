@@ -242,7 +242,9 @@ suite, run b2696 cancelled after 69 min): peak managed heap 13,373 MiB, peak GC 
    registry for an earlier test less than that ago does not know the new tenant, so the call is refused (no registry
    ancestry, tenant unknown) although the factory knows it; it failed one CI run with `SOURCE_TENANT_NOT_PERMITTED` and
    passed locally, where the tenant setup took longer. The helper drops the snapshot of the factory and of every shared
-   host that has started and waits until each knows the tenant (`SharedHostTenantRegistryTests`).
+   host that has started and waits until each knows the tenant (`SharedHostTenantRegistryTests`). A test that asserts
+   such a refusal first asserts that its host knows every tenant of the call
+   (`host.ShouldKnowTenantsInItsCachedRegistryAsync(...)`), so the refusal is the rule's and not an unknown tenant's.
 
 **MongoDB heartbeat of the test hosts.** The MongoDB driver's server monitor (default heartbeat 10 s) keeps a timer whose
 callback holds the cluster and with it the host's services until its next tick; a disposed host stayed reachable for up to
