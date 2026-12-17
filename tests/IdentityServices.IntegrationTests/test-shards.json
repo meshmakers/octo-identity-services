@@ -2,7 +2,8 @@
   "classCost": 3,
   "unitTestsWeight": 30,
   "classWeights": {
-    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRestMethodFacadeTests": 460,
+    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRestMethodFacadeTests": 223,
+    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRoleGrantFacadeTests": 237,
     "IdentityServices.IntegrationTests.Persistence.ClientMirrorProvisioningIntegrationTests": 194,
     "IdentityServices.IntegrationTests.Api.Auth.CrossTenantSecondFactorTests": 193,
     "IdentityServices.IntegrationTests.Api.TenantApi.SiblingTenantGrantTests": 166,

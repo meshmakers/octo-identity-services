@@ -592,7 +592,7 @@ Parity table (REST before -> facade):
 Generic create callers of `ExternalTenantUserMapping` (first party): none in this repository (the identity service writes mappings through its stores and
 these methods; the token exchange creates bare mappings through the store, not through GraphQL).
 
-Tests: `Api/TenantApi/AdminProvisioningRestMethodFacadeTests` (every write endpoint runs its method in-process outside the request, one event each, nothing on
+Tests: `Api/TenantApi/AdminProvisioningRestMethodFacadeTests` and `Api/TenantApi/AdminProvisioningRoleGrantFacadeTests` (roles the caller holds, role name collisions, TenantOwners) (every write endpoint runs its method in-process outside the request, one event each, nothing on
 the broker; REST and the dispatcher leave the same mapping, roles and groups; `ProvisionCurrentUser` created / already-provisioned and the service caller;
 the handler's tenant lookup for an unknown target; a target outside the caller's subtree refused on every method with nothing written; another tenant's
 token; a caller without the role; the cross-tenant checks of `CreateMapping`), the controller-level suites through `ProvisioningMethodTestFacade`
