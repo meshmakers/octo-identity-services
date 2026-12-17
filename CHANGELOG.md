@@ -10,9 +10,11 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   named in an `AB#9629: own tenant - <reason>` comment), set the system tenant up once per class, and the implicit
   "Sequential" collection is split: every class is its own collection unless it shares process-wide state, named at its
   `CollectionDefinition`. The client-mirror tests give a client created after the shared child its mirror through the
-  production provisioning service or the REST facade and keep one test per class on the original setup path. A shared
-  tenant's "nothing written" checks count before and after or look at the test's own data only; no assertion is
-  relaxed. Test code and `docs/testing.md` only; no product behaviour change.
+  production provisioning service or the REST facade and keep one test per class on the original setup path (four
+  tests renamed for it: three `...FromTheChildSetup...` in `ClientMirrorReconciliationTests`,
+  `ClientSetMirrorRolesMethodTests` and `ClientMirrorRestMethodFacadeTests`, one `...InItsSetup...` in
+  `ClientMirrorRolesIntegrationTests`). A shared tenant's "nothing written" checks count before and after or look at
+  the test's own data only; no assertion is relaxed. Test code and `docs/testing.md` only; no product behaviour change.
 - Test (AB#9629, M2): test classes that built a derived web host per test share one host per configuration and class
   (`CustomWebApplicationFactory.SharedWithWebHostBuilder`, key = every configuration difference); the substitutes and
   captures the host is built with are shared per class and reset by each test, a per-test data permission evaluator goes
@@ -24,8 +26,8 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   into five classes by topic - `ClientMirrorRestMethodFacadeTests`, `ClientMirrorStaleRemovalFacadeTests`,
   `ClientMirrorStaleRemovalRefusalFacadeTests`, `ClientMirrorOutOfSubtreeReconciliationFacadeTests` and
   `ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests` - over a common `ClientMirrorRestMethodFacadeTestBase`, each
-  its own collection with its own hosts, so they run in parallel; no test removed, assertions unchanged (three tests
-  renamed for their new class). `AdminProvisioningRestMethodFacadeTests` is split the same way: its role-grant tests moved to
+  its own collection with its own hosts, so they run in parallel; no test removed, assertions unchanged.
+  `AdminProvisioningRestMethodFacadeTests` is split the same way: its role-grant tests moved to
   `AdminProvisioningRoleGrantFacadeTests`, both over `AdminProvisioningRestMethodFacadeTestBase`. `TenantExchangeIntegrationTests`
   and `ClientMirrorOutOfSubtreeRolesIntegrationTests` share their tenants per class; a test that needs a tenant of its
   own says why in an `AB#9629: own tenant - <reason>` comment. Test code and docs only; no product behaviour change.

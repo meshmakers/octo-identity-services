@@ -43,6 +43,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Migration_AfterTheRolesExist_GivesTenantOwnersOnlyTheSeedDefinedRoles()
     {
+        // AB#9629: own tenant - the association migration runs over the whole tenant; TenantOwners sits at its fixed
+        // blueprint rtId.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         var futureRole = OctoObjectId.GenerateNewId();
@@ -64,6 +66,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Repair_RemovesOnlyTheExcludedRoles_AndASecondRunChangesNothing()
     {
+        // AB#9629: own tenant - changes TenantOwners, which a shared tenant's later setup would repair; asserts the
+        // whole repair result.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         var other = OctoObjectId.GenerateNewId();
@@ -88,6 +92,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task TenantSetup_RepairsTenantOwners()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path), which repairs TenantOwners of the
+        // whole tenant.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         await LinkAsync(repo, TenantOwnersRtId, ClientProvisioningRtId);
@@ -100,6 +106,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Repair_ReportOnly_FindsTheEdges_AndWritesNothing()
     {
+        // AB#9629: own tenant - changes TenantOwners, which a shared tenant's later setup would repair; asserts the
+        // exact report.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         await LinkAsync(repo, TenantOwnersRtId, AiBudgetAdminRtId);
@@ -151,6 +159,7 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Repair_WithoutTheGroup_RemovesNothing()
     {
+        // AB#9629: own tenant - asserts the repair of a tenant without a TenantOwners group.
         var (tenantContext, _) = await CreateTenantWithRolesAsync();
 
         (await TenantOwnersExcludedRoles.RepairAsync(tenantContext, NullLogger.Instance)).Should().BeEmpty();

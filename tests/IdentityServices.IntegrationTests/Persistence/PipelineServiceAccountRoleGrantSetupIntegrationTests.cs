@@ -45,6 +45,8 @@ public class PipelineServiceAccountRoleGrantSetupIntegrationTests : IClassFixtur
         using (var session = await systemContext.GetAdminSessionAsync())
         {
             session.StartTransaction();
+            // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path); seeds the baseline roles at
+            // their fixed blueprint rtIds.
             await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             await session.CommitTransactionAsync();
         }

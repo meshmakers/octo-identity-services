@@ -416,10 +416,10 @@ name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run b
   empty tenant, or narrows the check to its own data (its source user's mappings and shadow users). Used by the
   admin-provisioning facade, cross-tenant second-factor, login-mapping and sibling-grant tests; the sibling-grant tests
   that change the source tenant's allow-list keep their own pair. Order assumption of shared hosts and tenants: every
-  tenant setup repairs TenantOwners (`TenantOwnersExcludedRoles.RepairAsync` removes AiBudgetAdmin and
-  ClientProvisioning), so a test on a shared tenant must not rely on a TenantOwners state that a later setup would
-  change; tests that change TenantOwners keep their own tenant. A run in random order (an explicit xUnit seed) checks
-  this assumption and stays part of the verification of such changes.
+  child-tenant setup repairs TenantOwners (the system tenant is only reported; `TenantOwnersExcludedRoles.RepairAsync`
+  removes AiBudgetAdmin and ClientProvisioning), so a test on a shared tenant must not rely on a TenantOwners state
+  that a later setup would change; tests that change TenantOwners keep their own tenant. A run in random order (an
+  explicit xUnit seed) checks this assumption and stays part of the verification of such changes.
 - *System setup per test.* `IdentityServicesFixture.EnsureSystemTenantSetUpAsync()` runs the default configuration
   of the system tenant once per class; the persistence tests call it instead of `SetupAsync` before every test. A test
   of what the setup itself does (`DataProtectionKeySeedIntegrationTests`) keeps calling the service.

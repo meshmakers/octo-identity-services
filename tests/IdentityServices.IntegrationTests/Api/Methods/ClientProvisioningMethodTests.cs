@@ -468,6 +468,8 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
         using (var adminSession = await systemContext.GetAdminSessionAsync())
         {
             adminSession.StartTransaction();
+            // AB#9629: own tenant - asserts that nobody in the whole new tenant holds ClientProvisioning after its
+            // setup (SetupAsync path).
             await systemContext.CreateChildTenantAsync(adminSession, childTenantId, childTenantId);
             await adminSession.CommitTransactionAsync();
         }

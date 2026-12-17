@@ -46,6 +46,7 @@ public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<
     [Fact]
     public async Task AFreshTenant_HoldsTheRole_AndTenantOwnersHoldsIt()
     {
+        // AB#9629: own tenant - a fresh tenant: the seed import into a new tenant is the subject.
         var (_, repo) = await CreateTenantAsync();
 
         await ImportSeedsAsync(repo, SeedPath());
@@ -61,6 +62,8 @@ public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<
     [Fact]
     public async Task UpgradeFrom1_13_0_AddsExactlyTheRoleAndItsTenantOwnersEdge_AndLosesNothing()
     {
+        // AB#9629: own tenant - built from the frozen 1.13.0 seed and upgraded; asserts that nothing in the whole
+        // tenant is lost.
         var (tenantContext, repo) = await CreateTenantAsync();
 
         // --- the tenant as it is on 1.13.0 ---------------------------------------------------------------

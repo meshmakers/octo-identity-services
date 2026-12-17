@@ -245,6 +245,7 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         // stored, no event is written. AB#8436: a mapping naming U that exists from before the gate (inserted directly)
         // still records its change and removal in T only.
         var a = await ArrangeAsync();
+        // AB#9629: own tenant - asserts that no audit event at all lands in the foreign tenant U.
         var foreign = await ForeignTenantAsync();
         var caller = NewCallerName();
         var client = AdminClient(caller);
@@ -285,6 +286,7 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         // Before U lists T, a grant naming U is refused; after U's administrator puts T on U's allow-list, it is stored
         // and reaches U as well.
         var a = await ArrangeAsync();
+        // AB#9629: own tenant - puts T on U's allow-list, which decides every grant naming U.
         var foreign = await ForeignTenantAsync();
         var caller = NewCallerName();
         var client = AdminClient(caller);

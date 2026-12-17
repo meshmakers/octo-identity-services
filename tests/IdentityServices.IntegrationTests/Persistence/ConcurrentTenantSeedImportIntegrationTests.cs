@@ -53,6 +53,8 @@ public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<Identity
             session.StartTransaction();
             foreach (var tenantId in tenantIds)
             {
+                // AB#9629: own tenant - six fresh tenants whose parallel first setup is the subject; each must hold
+                // exactly its seed.
                 await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             }
 

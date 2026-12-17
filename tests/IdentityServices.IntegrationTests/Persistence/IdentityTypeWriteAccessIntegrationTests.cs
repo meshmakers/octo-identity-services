@@ -290,6 +290,8 @@ public class IdentityTypeWriteAccessIntegrationTests : IClassFixture<IdentitySer
             using (var session = await systemContext.GetAdminSessionAsync())
             {
                 session.StartTransaction();
+                // AB#9629: own tenant - the test backs this tenant up and restores it as a second tenant (tenant
+                // restore path).
                 await systemContext.CreateChildTenantAsync(session, originalTenantId, originalTenantId);
                 await session.CommitTransactionAsync();
             }

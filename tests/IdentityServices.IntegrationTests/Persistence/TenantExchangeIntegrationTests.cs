@@ -406,8 +406,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
-        // AB#9629: own tenants - the underscore home tenant and its child are the topology under test; only the sibling is
-        // shared.
+        // AB#9629: own tenant - the underscore home tenant and its child are the topology under test; only the sibling
+        // is shared.
         var homeTenantId = await CreateChildTenantAsync($"{NewId("home")}_tenant");
         var (homeUserId, homeUserName) = await CreateUserAsync(systemContext, homeTenantId, "gina");
         var targetTenantId = await CreateChildWithParentProviderAsync(homeTenantId);
@@ -440,7 +440,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
-        // AB#9629: own tenants - the victim, its child and the attacker tenant named after the victim form the topology
+        // AB#9629: own tenant - the victim, its child and the attacker tenant named after the victim form the topology
         // under test; only the unrelated source tenant is shared.
         var victimTenantId = await CreateChildTenantAsync(NewId("victim"));
         var (victimUserId, victimUserName) = await CreateUserAsync(systemContext, victimTenantId, "corp_v");
@@ -719,6 +719,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     public async Task ProvisionCurrentUser_AsShadowUserOfIntermediateTenant_WritesTheHomeMapping_AndBothExchangePathsSucceed(
         bool tokenCarriesUserName)
     {
+        // AB#9629: own tenant - the grandchild B gets mappings written; the refusal tests of this class assert a B
+        // without any mapping (A is shared).
         var nested = await ArrangeNestedAsync();
 
         var (result, outcome) = await CallProvisionCurrentUserAsync(
@@ -762,6 +764,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_FromHomeTenant_RepairsTheStateOfAShadowKeyedMapping()
     {
+        // AB#9629: own tenant - the grandchild B gets mappings written; the refusal tests of this class assert a B
+        // without any mapping (A is shared).
         var nested = await ArrangeNestedAsync();
         await CreateMappingAsync(nested.SystemContext, nested.GrandchildTenantId, nested.IntermediateTenantId,
             nested.ShadowUserId, nested.ShadowUserName, nested.GrandchildRoleIds.Select(r => r.ToString()).ToList());
@@ -791,6 +795,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_ShadowUserWithoutResolvableHome_IsRefusedAndWritesNothing()
     {
+        // AB#9629: own tenant - asserts that the grandchild B holds no mapping at all (AssertNoMappingsAsync); A is
+        // shared.
         var nested = await ArrangeNestedAsync();
         var orphanName = CrossTenantShadowUserName.Build(nested.RootTenantId, NewId("ghost"));
         var (orphanId, _) = await CreateUserAsync(
@@ -813,6 +819,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_ShadowUserOfAnUnregisteredTenant_IsRefused()
     {
+        // AB#9629: own tenant - asserts that the grandchild B holds no mapping at all (AssertNoMappingsAsync); A is
+        // shared.
         var nested = await ArrangeNestedAsync();
         var foreignName = CrossTenantShadowUserName.Build(NewId("gone"), "someone");
         var (foreignId, _) = await CreateUserAsync(

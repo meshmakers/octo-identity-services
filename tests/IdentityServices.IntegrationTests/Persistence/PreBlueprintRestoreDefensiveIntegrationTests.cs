@@ -52,6 +52,7 @@ public class PreBlueprintRestoreDefensiveIntegrationTests
         await setup.SetupAsync(systemContext.TenantId);
 
         var childTenantId = $"prebp-{Guid.NewGuid():N}"[..24];
+        // AB#9629: own tenant - its two roles of one name make every lookup of that role name in the tenant ambiguous.
         await CreateChildTenantWithSetupAsync(childTenantId);
 
         var childRepo = await systemContext.TryFindTenantRepositoryAsync(childTenantId);

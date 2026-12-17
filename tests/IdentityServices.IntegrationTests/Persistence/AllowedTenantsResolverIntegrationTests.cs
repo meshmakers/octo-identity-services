@@ -159,7 +159,7 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
-        // AB#9629: own tenants - the underscore home tenant and its child are the topology under test.
+        // AB#9629: own tenant - the underscore home tenant and its child are the topology under test.
         var homeTenantId = await CreateChildTenantAsync($"{NewId("home")}_tenant");
         var homeUser = await CreateUserAsync(systemContext, homeTenantId, "frank");
         var childTenantId = await CreateChildWithParentProviderAsync(homeTenantId);
@@ -186,7 +186,7 @@ public class AllowedTenantsResolverIntegrationTests : IClassFixture<IdentityServ
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
-        // AB#9629: own tenants - the victim, its child, the attacker tenant named after the victim and its login
+        // AB#9629: own tenant - the victim, its child, the attacker tenant named after the victim and its login
         // tenant are the topology under test.
         var victimTenantId = await CreateChildTenantAsync(NewId("victim"));
         var victim = await CreateUserAsync(systemContext, victimTenantId, "corp_v");

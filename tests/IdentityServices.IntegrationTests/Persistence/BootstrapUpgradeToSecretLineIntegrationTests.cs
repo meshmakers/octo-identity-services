@@ -74,6 +74,8 @@ public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<Identi
     [InlineData("1.6.0")]
     public async Task UpgradeTo170_LosesNothing_AndAddsExactlyTheSecretDelta(string fromVersion)
     {
+        // AB#9629: own tenant - built from a frozen old seed and upgraded; asserts that nothing in the whole tenant is
+        // lost.
         var (tenantContext, repo) = await CreateTenantAsync();
 
         // --- the tenant as it is on the old version ---------------------------------------------------

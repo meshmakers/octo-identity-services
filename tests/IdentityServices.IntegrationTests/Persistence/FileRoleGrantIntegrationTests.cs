@@ -43,6 +43,8 @@ public class FileRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixtu
     [Fact]
     public async Task ReportingRoleHolders_GetTheFileRolesOnce_AdditiveOnly()
     {
+        // AB#9629: own tenant - materialises the roles at their fixed blueprint rtIds and runs the once-per-tenant
+        // grant, whose marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertAllRolesAsync(repo);
 
@@ -94,6 +96,7 @@ public class FileRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixtu
     [Fact]
     public async Task FileRolesMissing_WritesNothingAndNoMarker_ThenRunsOnceTheRolesExist()
     {
+        // AB#9629: own tenant - asserts that the file roles are missing in the tenant and no grant marker is recorded.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, ReportingViewerRtId, CommonConstants.ReportingViewerRole);
         await InsertRoleAsync(repo, ReportingManagementRtId, CommonConstants.ReportingManagementRole);
@@ -116,6 +119,8 @@ public class FileRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixtu
     [Fact]
     public async Task TenantSetup_RunsTheGrant_AfterTheRolesExist()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path) on a tenant whose grant marker is
+        // not set yet.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertAllRolesAsync(repo);
         var viewer = await InsertUserAsync(repo, "viewer");

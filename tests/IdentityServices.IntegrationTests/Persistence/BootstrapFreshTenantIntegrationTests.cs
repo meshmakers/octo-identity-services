@@ -52,6 +52,7 @@ public class BootstrapFreshTenantIntegrationTests : IClassFixture<IdentityServic
         using (var session = await systemContext.GetAdminSessionAsync())
         {
             session.StartTransaction();
+            // AB#9629: own tenant - a fresh tenant: the first seed import and setup of a new tenant are the subject.
             await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             await session.CommitTransactionAsync();
         }

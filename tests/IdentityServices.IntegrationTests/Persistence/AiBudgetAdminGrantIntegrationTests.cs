@@ -41,6 +41,8 @@ public class AiBudgetAdminGrantIntegrationTests : IClassFixture<IdentityServices
     [Fact]
     public async Task SystemTenant_HumanAdministratorsAreGrantedOnce_NoGroupClientOrShadowUser()
     {
+        // AB#9629: own tenant - the tenant plays the system tenant: the once-per-tenant grant reaches its
+        // administrators and writes its marker.
         var (tenantContext, repo, admins) = await ArrangeTenantAsync();
 
         var result = await AiBudgetAdminGrant.EnsureAsync(tenantContext, tenantContext.TenantId, NullLogger.Instance);
@@ -77,6 +79,7 @@ public class AiBudgetAdminGrantIntegrationTests : IClassFixture<IdentityServices
     [Fact]
     public async Task ChildTenant_NobodyIsGranted_AndNoMarkerIsWritten()
     {
+        // AB#9629: own tenant - asserts that the tenant has no AiBudgetAdmin grant marker at all.
         var (tenantContext, repo, admins) = await ArrangeTenantAsync();
 
         var result = await AiBudgetAdminGrant.EnsureAsync(tenantContext, $"other-{Guid.NewGuid():N}", NullLogger.Instance);
@@ -92,6 +95,8 @@ public class AiBudgetAdminGrantIntegrationTests : IClassFixture<IdentityServices
     [Fact]
     public async Task SystemTenant_WithoutTheRole_IsRetriedLater()
     {
+        // AB#9629: own tenant - the tenant plays the system tenant without AiBudgetAdmin; asserts that no grant marker
+        // is recorded.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, AdminPanelManagementRtId, CommonConstants.AdminPanelManagementRole);
@@ -114,6 +119,8 @@ public class AiBudgetAdminGrantIntegrationTests : IClassFixture<IdentityServices
     public async Task SystemTenant_WithoutAnAdministratorYet_WritesNoMarker_AndGrantsTheFirstOneLater()
     {
         // Fresh installation: the system tenant is set up before its first administrator exists.
+        // AB#9629: own tenant - the tenant plays the system tenant without any administrator; asserts that no grant
+        // marker is recorded.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, AdminPanelManagementRtId, CommonConstants.AdminPanelManagementRole);
@@ -137,6 +144,8 @@ public class AiBudgetAdminGrantIntegrationTests : IClassFixture<IdentityServices
     public async Task SystemTenant_GrantCommittedButMarkerMissing_WritesTheMarker_AndNeverGrantsAgain()
     {
         // The edges of an earlier run were committed, but its marker write failed (pod killed, failover).
+        // AB#9629: own tenant - the tenant plays the system tenant whose grant marker is missing; the run must write
+        // exactly that marker.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, AdminPanelManagementRtId, CommonConstants.AdminPanelManagementRole);

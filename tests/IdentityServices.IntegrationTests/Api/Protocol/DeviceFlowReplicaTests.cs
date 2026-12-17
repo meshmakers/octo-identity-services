@@ -55,6 +55,8 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     public async Task DeviceFlow_AuthorizeOnReplicaA_ApproveOnReplicaB_PollOnReplicaA_IssuesTokenForTheTenant()
     {
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - a tenant no earlier test or host has resolved, so no process memory can know it and
+        // only the request can name it (the class pins that no static map exists).
         var tenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         using var replicaA = Factory.WithWebHostBuilder(_ => { });
@@ -81,6 +83,8 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     public async Task DeviceFlow_IdentityRestartsBeforeApproval_VerificationAndPollStillResolveTheTenant()
     {
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - a tenant no earlier test or host has resolved, so no process memory can know it and
+        // only the request can name it (the class pins that no static map exists).
         var tenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new System.Net.CookieContainer();

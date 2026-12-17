@@ -83,7 +83,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     [Fact]
     public async Task CreateFromANonPermittedSibling_Is403_AndStoresNothing()
     {
-        // AB#9629: the shared T with a sibling of its own, which no policy permits for T.
+        // AB#9629: own tenant - a sibling S of the shared T that no policy permits for T.
         var (_, target) = await SharedSiblingsAsync();
         var source = await CreateTenantAsync("sgs");
         var bob = await InsertUserAsync(source, "bob");
@@ -123,7 +123,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     [Fact]
     public async Task ExchangeAfterTheSourceWithdrawsThePermission_IsAccessDenied_AndCreatesNoShadowUser()
     {
-        // AB#9629: own pair - the test changes S's allow-list, which decides every grant of the pair.
+        // AB#9629: own tenant - own pair S/T; the test changes S's allow-list, which decides every grant of the pair.
         var (source, target) = await SiblingsAsync(permitted: false);
         var bob = await InsertUserAsync(source, "bob");
         var group = await InsertGroupAsync(target, "grp", (await InsertRoleAsync(target, "r1")).Id);
@@ -149,7 +149,8 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     {
         // The caller holds a token of tenant A as xt_{S}_{bob} (bob switched into A earlier). The grant in T names the
         // home identity (S, bob); the exchange judges that candidate too (AB#4966), also for the withdrawn case.
-        // AB#9629: own pair - the test changes S's allow-list, which decides every grant of the pair.
+        // AB#9629: own tenant - own pair S/T and a tenant A holding bob's shadow user; the test changes S's allow-list,
+        // which decides every grant of the pair.
         var (source, target) = await SiblingsAsync(permitted: false);
         var other = await CreateTenantAsync("sga");
         var bob = await InsertUserAsync(source, "bob");
@@ -309,7 +310,7 @@ public class SiblingTenantGrantTests(CustomWebApplicationFactory factory) : Inte
     [Fact]
     public async Task WithdrawingThePermission_AfterTheUserSwitchedIn_RefusesTheNextExchangeWithGrantNotPermitted()
     {
-        // AB#9629: own pair - the test changes S's allow-list, which decides every grant of the pair.
+        // AB#9629: own tenant - own pair S/T; the test changes S's allow-list, which decides every grant of the pair.
         var (source, target) = await SiblingsAsync(permitted: false);
         await SetAllowListAsync(source, [target]);
         var g = await GrantedAndSwitchedInAsync(source, target);
