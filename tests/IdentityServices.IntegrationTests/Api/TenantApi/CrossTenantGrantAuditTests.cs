@@ -251,6 +251,8 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         var client = AdminClient(caller);
         var fabricated = $"fake{Guid.NewGuid():N}"[..20];
         var user = await InsertUserAsync(foreign, "nope");
+        // the host knows both tenants, so the refusal below is the missing ancestry, not an unknown tenant
+        await _host.ShouldKnowTenantsInItsCachedRegistryAsync(a.Target, foreign);
 
         var create = await client.PostAsJsonAsync($"/{a.Target}/v1/ExternalTenantUserMappings",
             new CreateExternalTenantUserMappingDto

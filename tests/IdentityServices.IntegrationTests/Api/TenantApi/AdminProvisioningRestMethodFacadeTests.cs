@@ -480,6 +480,8 @@ public class AdminProvisioningRestMethodFacadeTests : AdminProvisioningRestMetho
         var user = await CreateTestUserAsync(NewName("apk"));
         var admin = new CkMethodPrincipal(OctoObjectId.GenerateNewId().ToString(), [UserManagement], ["octo_api"])
             { TokenTenantId = target };
+        // AB#9629: the host knows both tenants, so the refusal below is the missing ancestry, not an unknown tenant
+        await host.ShouldKnowTenantsInItsCachedRegistryAsync(target, unrelated);
 
         // a source that is neither an ancestor of the target nor permits it
         var notPermitted = await DispatchAsync(host, admin,
