@@ -45,6 +45,19 @@ flaky or vacuously green test; never weaken the assertion instead. Model: `octo-
 `false`; that was wrong.) Only **one** MongoDB container lives at a time — the isolation boundary is the **database**,
 not the server —, but up to four collections build up and tear down hosts at the same time.
 
+**Collection order: heaviest first** (AB#9629). Every test class is its own collection. xUnit's default order of the
+collections is random (from the run's seed; the seed is computed by xUnit, printed in the `Starting:` line of the
+log, and stays the same for repeated runs of the same build). A class that runs for several minutes could then start
+last and run alone while the other three threads idle. `HeaviestFirstTestCollectionOrderer`
+(`Infrastructure/HeaviestFirstTestCollectionOrderer.cs`, assembly attribute) starts the classes with a weight in
+`test-shards.json` (`classWeights`) first, heaviest first, and all other classes after them in xUnit's random order of
+the seed; the test cases inside a class keep xUnit's order. Switch back to the fully random order with
+`"collectionOrder": "random"` in `test-shards.json` or the environment variable `OCTO_TEST_COLLECTION_ORDER=random`
+(the variable wins); a missing file or empty `classWeights` also gives the random order. A different seed for a run
+with a new random order: `"seed": <number>` in `xunit.runner.json` (or `xUnit.Seed` in a runsettings file). The
+weights must name existing classes: `HeaviestFirstTestCollectionOrdererTests.ShippedWeights_NameOnlyTestClassesOfThisAssembly`
+fails for a renamed or split class.
+
 So **every piece of process-wide state is a race**, and that is the only class of error that really makes this suite
 flaky. It has occurred three times so far:
 
@@ -358,8 +371,9 @@ directory is left on the agent for the next job.
 **Shard plan** (`scripts/ci/test-shards.js`, called by `scripts/ci/test-shards.sh`). Nothing is listed by hand. The build job
 discovers the tests of `IdentityServices.IntegrationTests.dll` (`dotnet test --list-tests`) and distributes the test **classes**
 heaviest first to the lightest shard; the weight of a class is its number of tests plus 3 (one test host per class), or the
-weight in `test-shards.json` (`classWeights`, about its measured seconds in a CI run, for the classes that ran 80 seconds or
-longer). The unit test projects are one more item (`unitTestsWeight`, 30) and run in the shard that gets it. The same discovery list gives the same plan.
+weight in `test-shards.json` (`classWeights`, about its measured summed seconds, for the classes that ran 80 seconds or
+longer; since AB#9629 the mean of two full local runs in WSL, which also drives the heaviest-first collection order of a
+local run, "Collections run IN PARALLEL" above). The unit test projects are one more item (`unitTestsWeight`, 30) and run in the shard that gets it. The same discovery list gives the same plan.
 A **new test class lands in a shard on its own**; there is nothing to register. To rebalance after a measurement, give a class a
 weight in `tests/IdentityServices.IntegrationTests/test-shards.json` (`classWeights`: `{"Ns.Class": 120}`), or change
 `classCost` / `unitTestsWeight`. To run more or fewer shards change the `testShards` parameter of `azure-pipelines.yml`

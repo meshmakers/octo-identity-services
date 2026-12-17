@@ -64,6 +64,10 @@
         <Content Include="xunit.runner.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
+        <!-- AB#9629: class weights of the heaviest-first collection order (HeaviestFirstTestCollectionOrderer) and of the CI shard plan. -->
+        <Content Include="test-shards.json">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </Content>
     </ItemGroup>
 
 </Project>
