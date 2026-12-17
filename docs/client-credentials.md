@@ -99,6 +99,35 @@ carry it with audience `octoAPI` and `tenant_id`; the seeded interactive and dev
 granting a scope not registered yet keeps its other scopes), `BootstrapLlmInvokeScopeUpgradeIntegrationTests` (real
 MongoDB: upgrade from 1.9.0 adds the scope and attaches it to `octoAPI` only; a re-run is idempotent).
 
+## The agent host workload scope `octo_agent_host`
+
+An agent host workload (a pod the Communication Controller deploys for an `AgentHostWorkload`) reports its agent
+sessions to the AI service with a client-credentials client `octo-agent-host-workload-<rtId>`, whose secret lives on a
+customer or edge machine. `System.Identity.Bootstrap` 1.17.0 seeds the API scope `octo_agent_host` (rtId `660…19`,
+enabled, not shown in the discovery document) in the system tenant and every child tenant and attaches it to the
+`octoAPI` resource only, the audience the AI service validates. The `mcpApi` resource indicator does not carry it: the
+MCP service validates no audience and relies on its scope policy, so the scope must never appear there.
+
+| Who holds the scope | Where it is granted |
+|---|---|
+| Agent host workload clients `octo-agent-host-workload-*` (allowed scopes `[octo_agent_host]` only) | Communication Controller, `AllowedScopes` of the client it sends over the bus; its host client sweep re-scopes existing clients from `octo_api` without a new secret |
+| Every client of `System.Identity.Bootstrap` | **Nobody** - so no user login and no interactive or device client can obtain it |
+
+A host workload client that asks for `octo_api` (or any scope besides `octo_agent_host`) is refused, so a leaked secret
+opens no platform API: the asset repository, the MCP service and the communication controller require `octo_api` or
+`octo_api.read_only`, and the AI service accepts `octo_agent_host` only on the routes of the agent host channel
+(heartbeat, session report, hand-over, transcript, session commands, inbox).
+
+**Rollout order:** identity first. Unlike `ai.llm.invoke`, the scope is a host client's only scope: a client that allows
+only a scope not registered yet gets no token at all. The Communication Controller therefore refuses to provision (and
+its sweep refuses to re-scope) a host client in a tenant without the scope.
+
+Tests: `AgentHostScopeSeedTests` (seed: scope, only `octoAPI` carries it, no blueprint client allows it, version bump),
+`AgentHostScopeTokenTests` (HTTP: a host workload client's token carries only the scope with audience `octoAPI` and
+`tenant_id`; its requests for `octo_api` or `octo_api.read_only` are refused; the seeded interactive clients are
+refused), `BootstrapAgentHostScopeUpgradeIntegrationTests` (real MongoDB: upgrade from 1.16.0 and a fresh tenant hold
+the scope on `octoAPI` only; a re-run is idempotent).
+
 ## Multi-Tenant Client Credentials (Auto-Provisioning)
 
 Schema groundwork for the cross-tenant ClientCredentials feature lives in CK
