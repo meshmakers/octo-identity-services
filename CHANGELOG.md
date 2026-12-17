@@ -31,6 +31,13 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `AdminProvisioningRoleGrantFacadeTests`, both over `AdminProvisioningRestMethodFacadeTestBase`. `TenantExchangeIntegrationTests`
   and `ClientMirrorOutOfSubtreeRolesIntegrationTests` share their tenants per class; a test that needs a tenant of its
   own says why in an `AB#9629: own tenant - <reason>` comment. Test code and docs only; no product behaviour change.
+- Test (AB#9629): a test that creates a tenant and then calls a shared test host waits until that host's tenant registry
+  knows the tenant (`CustomWebApplicationFactory.WaitUntilTenantKnownAsync`). Each host keeps its own registry snapshot
+  and re-reads it on a miss only after 5 s, so a shared host that had read the registry for the previous test refused a
+  mapping create in CI with `SOURCE_TENANT_NOT_PERMITTED`. Applies to `AdminProvisioningRestMethodFacadeTestBase`,
+  `ClientMirrorReconciliationTests`, `ClientSetMirrorRolesMethodTests`, `CrossTenantGrantAuditTests` and
+  `GroupRoleChangeGuardTests`; regression test `SharedHostTenantRegistryTests`. Assertions unchanged; test code and docs
+  only.
 - Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
   (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
   of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring

@@ -236,6 +236,13 @@ suite, run b2696 cancelled after 69 min): peak managed heap 13,373 MiB, peak GC 
    tenant resolver) keeps a host of its own with a one-line comment and disposes it. A class that caches state per host
    (`DataPermissionRestMethodFacadeTests`: the data policy tables) drops that cache in every shared host at the start of
    each test. No test runs a system setup or migration on a system database another running host reads.
+   **A test that creates a tenant and then calls a shared host waits with `Factory.WaitUntilTenantKnownAsync(tenantId)`**
+   (AB#9629), never on `Factory.Services` alone: every host keeps its own tenant registry snapshot, and a lookup miss
+   re-reads it only when it is older than `TenantRegistry.MissRefreshInterval` (5 s). A shared host that read the
+   registry for an earlier test less than that ago does not know the new tenant, so the call is refused (no registry
+   ancestry, tenant unknown) although the factory knows it; it failed one CI run with `SOURCE_TENANT_NOT_PERMITTED` and
+   passed locally, where the tenant setup took longer. The helper drops the snapshot of the factory and of every shared
+   host that has started and waits until each knows the tenant (`SharedHostTenantRegistryTests`).
 
 **MongoDB heartbeat of the test hosts.** The MongoDB driver's server monitor (default heartbeat 10 s) keeps a timer whose
 callback holds the cluster and with it the host's services until its next tick; a disposed host stayed reachable for up to

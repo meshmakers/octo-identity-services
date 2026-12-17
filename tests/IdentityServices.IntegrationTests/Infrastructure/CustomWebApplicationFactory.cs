@@ -148,6 +148,55 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     }
 
     /// <summary>
+    ///     AB#9629: waits until <paramref name="tenantId" />, created a moment ago, is known to the tenant registry of this
+    ///     factory and of every shared host (<see cref="SharedWithWebHostBuilder" />) that has already started. Each host
+    ///     has its own registry snapshot, and a lookup miss re-reads it only when it is older than
+    ///     <see cref="IdentityServerPersistence.Services.TenantRegistry.MissRefreshInterval" />: a shared host that read
+    ///     the registry for an earlier test less than that ago does not see the new tenant, so a call into it is refused
+    ///     (no registry ancestry, tenant unknown) although the factory itself already knows the tenant. A shared host that
+    ///     has not started yet reads the registry when it starts and needs no wait. Every class that creates a tenant and
+    ///     then calls a shared host waits here, not on <see cref="WebApplicationFactory{TEntryPoint}.Services" /> alone.
+    /// </summary>
+    public async Task WaitUntilTenantKnownAsync(string tenantId, CancellationToken cancellationToken = default)
+    {
+        List<IServiceProvider> providers = [Services];
+        lock (_sharedHosts)
+        {
+            providers.AddRange(_sharedHosts.Values.Where(h => h.HasStarted).Select(h => h.Services));
+        }
+
+        var deadline = DateTimeOffset.UtcNow + IdentityServerPersistence.Services.TenantRegistry.MissRefreshInterval +
+                       TimeSpan.FromSeconds(10);
+        var pending = providers;
+        while (true)
+        {
+            var stillPending = new List<IServiceProvider>();
+            foreach (var provider in pending)
+            {
+                using var scope = provider.CreateScope();
+                if (!await scope.ServiceProvider.IsTenantKnownAsync(tenantId))
+                {
+                    stillPending.Add(provider);
+                }
+            }
+
+            if (stillPending.Count == 0)
+            {
+                return;
+            }
+
+            if (DateTimeOffset.UtcNow >= deadline)
+            {
+                throw new TimeoutException(
+                    $"Tenant '{tenantId}' did not appear in the tenant registry of {stillPending.Count} of {providers.Count} hosts.");
+            }
+
+            pending = stillPending;
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+        }
+    }
+
+    /// <summary>
     ///     The system database of this host (unique per factory). Every MongoDB application name of the host's repository
     ///     clients for it contains this name (AB#8424, <see cref="TestHostMongoClientReleaseTests" />).
     /// </summary>
@@ -426,6 +475,9 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         }
 
         protected override void ConfigureClient(HttpClient client) => _parent.ConfigureClient(client);
+
+        /// <summary>Whether this factory has built its host (its <c>Services</c> can be read without starting one).</summary>
+        internal bool HasStarted => Volatile.Read(ref _registration) != null;
 
         /// <summary>
         ///     A shared host (<see cref="CustomWebApplicationFactory.SharedWithWebHostBuilder" />) belongs to its parent: a

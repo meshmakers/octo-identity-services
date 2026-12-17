@@ -565,22 +565,7 @@ public class GroupRoleChangeGuardTests : IntegrationTestBase, IDisposable
 
         // The services read tenants through the cached registry of the host the requests go to (miss refresh throttled);
         // wait until it knows the new tenant.
-        var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
-        var known = false;
-        while (!known && DateTimeOffset.UtcNow < deadline)
-        {
-            using var scope = _host.Services.CreateScope();
-            known = await scope.ServiceProvider.IsTenantKnownAsync(sourceTenantId);
-            if (!known)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-            }
-        }
-
-        if (!known)
-        {
-            throw new InvalidOperationException($"Tenant '{sourceTenantId}' did not appear in the tenant registry");
-        }
+        await Factory.WaitUntilTenantKnownAsync(sourceTenantId, TestContext.Current.CancellationToken);
 
         return new { sourceTenantId, sourceUserId = user.RtId.ToString(), sourceUserName = userName, roleIds };
     }

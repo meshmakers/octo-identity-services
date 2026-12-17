@@ -292,19 +292,9 @@ public abstract class AdminProvisioningRestMethodFacadeTestBase : IntegrationTes
                 .SetupAsync(childTenantId);
         }
 
-        var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            using var scope = CreateScope();
-            if (await scope.ServiceProvider.IsTenantKnownAsync(childTenantId))
-            {
-                return childTenantId;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        }
-
-        throw new TimeoutException($"Tenant '{childTenantId}' did not appear in the registry.");
+        // The shared hosts of this class keep their own registry snapshot: wait until they know the tenant too.
+        await Factory.WaitUntilTenantKnownAsync(childTenantId, TestContext.Current.CancellationToken);
+        return childTenantId;
     }
 
     /// <summary>A data policy under which the caller may not write the group <paramref name="groupRtId" />; everything else is open.</summary>

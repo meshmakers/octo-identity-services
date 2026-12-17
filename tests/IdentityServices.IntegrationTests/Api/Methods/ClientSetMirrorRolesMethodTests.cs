@@ -506,19 +506,8 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
 
     private async Task WaitUntilRegistryKnowsAsync(string tenantId)
     {
-        var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            using var scope = CreateScope();
-            if (await scope.ServiceProvider.IsTenantKnownAsync(tenantId))
-            {
-                return;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        }
-
-        throw new InvalidOperationException($"Tenant '{tenantId}' did not appear in the tenant registry");
+        // The shared hosts of this class keep their own registry snapshot: wait until they know the tenant too.
+        await Factory.WaitUntilTenantKnownAsync(tenantId, TestContext.Current.CancellationToken);
     }
 
     private async Task<ITenantRepository> RepositoryAsync(string tenantId) =>
