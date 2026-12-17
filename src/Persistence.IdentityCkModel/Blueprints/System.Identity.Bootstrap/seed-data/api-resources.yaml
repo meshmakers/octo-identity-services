@@ -12,6 +12,9 @@ entities:
   # endpoint, and the LLM gateway scope `ai.llm.invoke`: the AI
   # service validates the audience octoAPI, so a token issued for that scope
   # must carry it. No client of this blueprint allows `ai.llm.invoke`.
+  # Since Bootstrap 1.17.0 also the agent host workload scope
+  # `octo_agent_host` (660…19), for the same reason: only the AI service's host
+  # channel accepts it. No client of this blueprint allows it.
   # ===========================================================================
 
   - rtId: '660000000000000000000020'
@@ -49,6 +52,8 @@ entities:
           - octo_api.read_only
           - octo_api.data_model_management
           - ai.llm.invoke
+          # The agent host workload scope; the octoAPI audience is the only one that carries it.
+          - octo_agent_host
       - id: System.Identity/AllowedAccessTokenSigningAlgorithms
         value: []
 

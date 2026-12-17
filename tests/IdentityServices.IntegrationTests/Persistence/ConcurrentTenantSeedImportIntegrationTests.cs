@@ -73,7 +73,7 @@ public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<Identity
         await initialization.InitializeAsync();
 
         var (entities, associations) = ReadSeed();
-        entities.Should().HaveCount(48, "System.Identity.Bootstrap 1.16.0 seeds 48 entities (TenantReader since 1.16.0)");
+        entities.Should().HaveCount(49, "System.Identity.Bootstrap 1.17.0 seeds 49 entities (TenantReader since 1.16.0, octo_agent_host since 1.17.0)");
         associations.Should().HaveCount(27, "and 27 associations (TenantOwners -> WorkloadDeployment since 1.14.0, -> TenantReader since 1.16.0) (a parse that finds none would check nothing)");
 
         foreach (var tenantId in tenantIds)

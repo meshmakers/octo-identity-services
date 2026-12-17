@@ -26,6 +26,8 @@ public class BootstrapLlmInvokeScopeUpgradeIntegrationTests : IClassFixture<Iden
 {
     private const string LlmScope = "ai.llm.invoke";
     private const string AgentScope = "octo_agent";
+    private const string AgentHostScope = "octo_agent_host";
+    private static readonly OctoObjectId AgentHostScopeRtId = new("660000000000000000000019");
     private static readonly OctoObjectId LlmScopeRtId = new("660000000000000000000017");
     private static readonly OctoObjectId AgentScopeRtId = new("660000000000000000000018");
     private static readonly OctoObjectId OctoApiRtId = new("660000000000000000000020");
@@ -58,12 +60,13 @@ public class BootstrapLlmInvokeScopeUpgradeIntegrationTests : IClassFixture<Iden
         var after = await CaptureAsync(repo);
         after.Scopes.Should().ContainKey(LlmScopeRtId);
         after.Scopes[LlmScopeRtId].Should().Be($"{LlmScope}|enabled");
-        after.ResourceScopes[OctoApiRtId].Should().BeEquivalentTo([..PlatformScopes, LlmScope]);
+        after.ResourceScopes[OctoApiRtId].Should().BeEquivalentTo([..PlatformScopes, LlmScope, AgentHostScope],
+            "since 1.17.0 octoAPI also carries the agent host workload scope");
         after.ResourceScopes[McpApiRtId].Should().BeEquivalentTo([..PlatformScopes, AgentScope],
             "the MCP resource indicator does not carry the gateway scope; since 1.12.0 it carries the agent scope " +
             "octo_agent, which is attached to it only");
         after.ResourceScopes[OctoApiRtId].Should().NotContain(AgentScope, "octo_agent never opens the platform API");
-        after.Scopes.Where(s => s.Key != LlmScopeRtId && s.Key != AgentScopeRtId).Should().BeEquivalentTo(before.Scopes,
+        after.Scopes.Where(s => s.Key != LlmScopeRtId && s.Key != AgentScopeRtId && s.Key != AgentHostScopeRtId).Should().BeEquivalentTo(before.Scopes,
             "the platform scopes are unchanged");
     }
 
