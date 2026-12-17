@@ -1,23 +1,19 @@
 {
   "classCost": 3,
   "unitTestsWeight": 30,
-  "collectionOrder": "heaviestFirst",
   "classWeights": {
-    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRestMethodFacadeTests": 379,
-    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorOutOfSubtreeReconciliationFacadeTests": 277,
-    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorStaleRemovalFacadeTests": 258,
-    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorRestMethodFacadeTests": 256,
-    "IdentityServices.IntegrationTests.Api.TenantApi.SiblingTenantGrantTests": 211,
-    "IdentityServices.IntegrationTests.Persistence.TenantExchangeIntegrationTests": 165,
-    "IdentityServices.IntegrationTests.Api.TenantApi.CrossTenantGrantPermissionsTests": 130,
-    "IdentityServices.IntegrationTests.Persistence.ShadowUserCleanupIntegrationTests": 120,
-    "IdentityServices.IntegrationTests.Persistence.ScratchTenantCreatorGrantIntegrationTests": 107,
-    "IdentityServices.IntegrationTests.Api.Auth.CrossTenantShadowUserEmailConfirmationTests": 105,
-    "IdentityServices.IntegrationTests.Persistence.ServiceAccountExchangeGateIntegrationTests": 103,
-    "IdentityServices.IntegrationTests.Persistence.CrossTenantShadowUserRolesIntegrationTests": 95,
-    "IdentityServices.IntegrationTests.Persistence.DuplicateExternalTenantUserMappingIntegrationTests": 91,
-    "IdentityServices.IntegrationTests.Api.Auth.CrossTenantSecondFactorTests": 88,
-    "IdentityServices.IntegrationTests.Api.Protocol.OidcTenantResolutionReplicaTests": 86,
-    "IdentityServices.IntegrationTests.Api.TenantApi.GroupRoleChangeGuardTests": 84
+    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRestMethodFacadeTests": 460,
+    "IdentityServices.IntegrationTests.Persistence.ClientMirrorProvisioningIntegrationTests": 194,
+    "IdentityServices.IntegrationTests.Api.Auth.CrossTenantSecondFactorTests": 193,
+    "IdentityServices.IntegrationTests.Api.TenantApi.SiblingTenantGrantTests": 166,
+    "IdentityServices.IntegrationTests.Persistence.TenantExchangeIntegrationTests": 149,
+    "IdentityServices.IntegrationTests.Api.Methods.ClientMirrorReconciliationTests": 135,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorStaleRemovalFacadeTests": 99,
+    "IdentityServices.IntegrationTests.Persistence.ClientMirrorOutOfSubtreeRolesIntegrationTests": 99,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorOutOfSubtreeReconciliationFacadeTests": 90,
+    "IdentityServices.IntegrationTests.Api.Protocol.RunScopedAgentTokenHttpTests": 84,
+    "IdentityServices.IntegrationTests.Api.TenantApi.IdentityCrudWave2RestMethodFacadeTests": 84,
+    "IdentityServices.IntegrationTests.Persistence.ClientMirrorRolesIntegrationTests": 81,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorRestMethodFacadeTests": 78
   }
 }
