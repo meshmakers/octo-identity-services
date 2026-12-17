@@ -430,13 +430,15 @@ name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run b
   on the original path - client first, then a child whose setup creates the mirror - and names it so ("InItsSetup",
   "FromTheChildSetup"). A test that changes the whole child (drops its database user, deletes a tenant configuration)
   keeps its own. The client-mirror REST facade tests (`ClientMirrorRestMethodFacadeTests`,
-  `ClientMirrorStaleRemovalFacadeTests`, `ClientMirrorOutOfSubtreeReconciliationFacadeTests`, one class each for the
-  facade and refusal checks, the stale removal and the out-of-subtree reconciliation, with their common arrangement in
+  `ClientMirrorStaleRemovalFacadeTests`, `ClientMirrorStaleRemovalRefusalFacadeTests`,
+  `ClientMirrorOutOfSubtreeReconciliationFacadeTests`, `ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests`: the
+  facade and refusal checks, the stale removal and its refusals, the out-of-subtree reconciliation, and the ancestor and
+  migration cases, with their common arrangement in
   `ClientMirrorRestMethodFacadeTestBase`) share only their plain child: their other tests arrange tenant topologies
   and prove that nothing was written there, which the backfill of another test would break. The shared plain child is
   not dropped after a test and collects the mirrors that other tests provision or backfill into it, so an assertion
-  there reads only the test's own client id. The three classes were one
-  class of 30 tests that ran serially for about 20 minutes summed; split, they run in parallel, each its own
+  there reads only the test's own client id. Each of their own tenants carries an `AB#9629: own tenant - <reason>`
+  line. The five classes were one class of 30 tests that ran serially for about 20 minutes summed; split, they run in parallel, each its own
   collection with its own hosts.
 - *Registry wait.* `TenantRegistry` re-reads its cached tenant list for an unknown id only when the snapshot is older than five
   seconds, so a test that polls for a tenant it just created waited up to five seconds per tenant.
