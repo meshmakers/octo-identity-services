@@ -58,6 +58,6 @@ public class DataProtectionKeyStoreBeforeIdentityModelIntegrationTests : IClassF
 
         store.GetAllElements().Should().ContainSingle(
             e => e.ToString(SaveOptions.DisableFormatting) == element.ToString(SaveOptions.DisableFormatting),
-            "the failed read wrote nothing and the store works once the model is imported");
+            "the store works once the model is imported");
     }
 }

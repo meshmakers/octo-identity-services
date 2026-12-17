@@ -21,9 +21,9 @@ namespace IdentityServices.IntegrationTests.Persistence;
 /// <summary>
 ///     The group TenantOwners never carries AiBudgetAdmin or ClientProvisioning - neither through the
 ///     infrastructure migration 9→10 (which runs on every identity replica for a new tenant, possibly after another
-///     replica applied the Bootstrap blueprint) nor as left-over data, which every tenant setup removes. Real MongoDB
-///     (Testcontainers); the fixture registers no blueprint catalog, so roles and the group are materialised in-test at
-///     their blueprint rtIds.
+///     replica applied the Bootstrap blueprint) nor as left-over data, which every child-tenant setup removes (in the
+///     system tenant it is only reported). Real MongoDB (Testcontainers); the fixture registers no blueprint catalog,
+///     so roles and the group are materialised in-test at their blueprint rtIds.
 /// </summary>
 public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityServicesFixture>
 {

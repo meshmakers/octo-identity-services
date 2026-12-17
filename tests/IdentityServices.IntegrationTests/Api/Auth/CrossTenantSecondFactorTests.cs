@@ -697,7 +697,7 @@ public class CrossTenantSecondFactorTests : IntegrationTestBase
         var ct = TestContext.Current.CancellationToken;
         var childTenantId = await CreateChildTenantAsync();
         // AB#9629: own tenant - a second, distinct child: the challenge must not be accepted by any tenant but its own.
-        var otherChildTenantId = await CreateChildTenantAsync(slot: "b");
+        var otherChildTenantId = await CreateNewChildTenantAsync(SourceTenantId, allowSelfRegistration: true);
         var user = await CreateUserWithAuthenticatorAsync("xt2fa_wrongtenant", ct);
 
         var challenge = await PasswordLoginCapturingChallengeAsync(CreateCookieClient(), childTenantId, user.UserName, ct);
@@ -1182,15 +1182,15 @@ public class CrossTenantSecondFactorTests : IntegrationTestBase
     }
 
     /// <summary>
-    ///     AB#9629: the child tenant B of the class, shared by its tests (one per parent, self-registration setting and
-    ///     <paramref name="slot" />): every test signs in with source users, roles and mappings of its own, so a shared B
-    ///     keeps them independent. A test that needs a second, distinct child asks for another <paramref name="slot" />.
+    ///     AB#9629: the child tenant B of the class, shared by its tests (one per parent and self-registration setting,
+    ///     three in all: B, B without self-registration, and the grandchild C below B): every test signs in with source
+    ///     users, roles and mappings of its own, so a shared B keeps them independent. A test that needs a second,
+    ///     distinct child creates its own with <see cref="CreateNewChildTenantAsync" />.
     /// </summary>
-    private Task<string> CreateChildTenantAsync(string? parentTenantId = null, bool allowSelfRegistration = true,
-        string slot = "a")
+    private Task<string> CreateChildTenantAsync(string? parentTenantId = null, bool allowSelfRegistration = true)
     {
         parentTenantId ??= SourceTenantId;
-        return Factory.GetOrCreateSharedAsync($"child|{parentTenantId}|{allowSelfRegistration}|{slot}",
+        return Factory.GetOrCreateSharedAsync($"child|{parentTenantId}|{allowSelfRegistration}",
             () => CreateNewChildTenantAsync(parentTenantId, allowSelfRegistration));
     }
 

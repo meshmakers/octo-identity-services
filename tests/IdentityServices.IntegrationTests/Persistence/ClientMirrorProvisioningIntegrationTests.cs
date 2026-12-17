@@ -354,11 +354,11 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
 
         // AB#9629: t2 and t3 are the class's shared children, set up before the client exists, so only the backfill
         // can give them its mirror.
-        // AB#9629: own tenant - t1 tests the original path: the client exists first and t1's setup provisions its mirror.
         var t2 = await SharedChildTenantAsync();
         var t3 = await SharedChildTenantAsync("b");
         var clientId = $"backfill-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
+        // AB#9629: own tenant - t1 tests the original path: the client exists first and t1's setup provisions its mirror.
         var t1 = await CreateChildTenantAsync($"backfill-a-{Guid.NewGuid():N}".Substring(0, 24));
 
         var result = await service.ProvisionForAllChildTenantsAsync(systemContext.TenantId, clientId);

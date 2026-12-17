@@ -112,6 +112,7 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     public async Task Verification_UserCodeOfAnotherTenant_IsAnInvalidCode_AndRevealsNothingAboutThatTenant()
     {
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenants - not converted in this story; candidate for sharing (follow-up).
         var foreignTenantId = await CreateTenantWithDeviceClientAsync();
         var homeTenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(homeTenantId);
@@ -138,6 +139,7 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     {
         // The marker only selects the token store; a changed prefix points to a store without the code.
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenants - not converted in this story; candidate for sharing (follow-up).
         var tenantId = await CreateTenantWithDeviceClientAsync();
         var otherTenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
