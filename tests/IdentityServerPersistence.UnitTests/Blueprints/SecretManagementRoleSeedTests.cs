@@ -60,8 +60,8 @@ public class SecretManagementRoleSeedTests
             .ToList();
 
         Assert.DoesNotContain(SecretManagementRtId, targets);
-        // 16 roles, plus WorkloadDeployment since Bootstrap 1.14.0.
-        Assert.Equal(17, targets.Count);
+        // 16 roles, plus WorkloadDeployment since Bootstrap 1.14.0 and TenantReader since 1.16.0.
+        Assert.Equal(18, targets.Count);
     }
 
     [Fact]

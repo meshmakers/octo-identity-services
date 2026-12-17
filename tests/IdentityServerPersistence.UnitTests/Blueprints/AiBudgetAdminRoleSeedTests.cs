@@ -29,10 +29,11 @@ public class AiBudgetAdminRoleSeedTests
     }
 
     [Fact]
-    public void RolesSeed_HasTwentyRoles()
+    public void RolesSeed_HasTwentyOneRoles()
     {
-        // 1.13.0 adds ClientProvisioning as the nineteenth, 1.14.0 WorkloadDeployment as the twentieth.
-        Assert.Equal(20, LoadEntities("seed-data/roles.yaml").Count(e => Scalar(e, "ckTypeId") == "System.Identity/Role"));
+        // 1.13.0 adds ClientProvisioning as the nineteenth, 1.14.0 WorkloadDeployment as the twentieth,
+        // 1.16.0 TenantReader as the twenty-first.
+        Assert.Equal(21, LoadEntities("seed-data/roles.yaml").Count(e => Scalar(e, "ckTypeId") == "System.Identity/Role"));
     }
 
     [Fact]
