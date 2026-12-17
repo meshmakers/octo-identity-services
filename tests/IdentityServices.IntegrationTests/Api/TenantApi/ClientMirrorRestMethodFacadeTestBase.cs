@@ -54,8 +54,9 @@ namespace IdentityServices.IntegrationTests.Api.TenantApi;
 ///     </para>
 ///     <para>
 ///         AB#9629: the cases are split by topic into <see cref="ClientMirrorRestMethodFacadeTests" />,
-///         <see cref="ClientMirrorStaleRemovalFacadeTests" /> and
-///         <see cref="ClientMirrorOutOfSubtreeReconciliationFacadeTests" />, so they run in parallel (one class ran
+///         <see cref="ClientMirrorStaleRemovalFacadeTests" />, <see cref="ClientMirrorStaleRemovalRefusalFacadeTests" />,
+///         <see cref="ClientMirrorOutOfSubtreeReconciliationFacadeTests" /> and
+///         <see cref="ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests" />, so they run in parallel (one class ran
 ///         21 min on one thread); this base holds the hosts, the sinks and the helpers they share.
 ///     </para>
 /// </summary>
