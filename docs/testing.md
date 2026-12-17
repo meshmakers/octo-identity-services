@@ -284,6 +284,22 @@ Measured after the fix (CI build 170935, def 91, the 12 Gi agent, one test job):
 heap 7,021 MiB, peak GC heap 7,033 MiB, peak live web hosts 13, 1,094 web hosts in 20:20 min, no class-cleanup failure; locally (Mac, run b2759, before the
 NLog and dispose-race fixes) peak managed heap 6,092 MiB.
 
+## Measuring the suite: run time, tenant setups and host creations
+
+Measure a change to the shared tenants, hosts or collections like this, so the numbers stay comparable:
+
+- **Run time**: the full identity integration run in octo-devstack (`lane_test`, `testHost` wsl, DebugL,
+  `maxParallelThreads` unchanged at 4) on a quiet machine (Docker test lock free, no other build or test job, Windows
+  power mode "Best performance" on AC power), **without** any instrumentation. Report the job time, the trx wall time,
+  the summed test time and the test count (total, passed, skipped) of two consecutive runs.
+- **Host creations**: the `webHosts` value of the `[TestHosts] summary` line that `TestHostTracker` writes at the end of
+  the run (see *Counted and guarded* above).
+- **Tenant setups and phase times**: a throw-away branch on top of the measured head adds timing log lines around host
+  start, fixture initialisation, the phases of `SetupAsync`, the tenant registry wait and tenant create/drop; one
+  instrumented run counts the `SetupAsync` calls the tests make and sums the phases. The instrumentation is never merged
+  and adds about 14 % run time, so run times come from uninstrumented runs only. Do not wrap `ISystemContext` in a proxy
+  to count calls: the system model restore of the setup refuses it (`RESTORE_SYSTEM_MODEL_REFUSED`).
+
 ## Load on the machine
 
 Several agent lanes or a second checkout often build and test on the same machine. Measured on 2026-11-17: the

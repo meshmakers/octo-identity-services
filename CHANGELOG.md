@@ -38,8 +38,10 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
   `ClientMirrorReconciliationTests`, `ClientSetMirrorRolesMethodTests`, `CrossTenantGrantAuditTests` and
   `GroupRoleChangeGuardTests`; regression test `SharedHostTenantRegistryTests`. The two source tenant refusal tests
   (`CreateMapping_KeepsTheCrossTenantChecks_OfTheRestCreate`, `GrantNamingANonPermittedSourceTenant_IsRefused_...`)
-  first assert that their host knows both tenants, so the refusal is the rule's and not an unknown tenant's. No
-  assertion relaxed; test code and docs only.
+  first assert that their host knows both tenants, so the refusal is the rule's and not an unknown tenant's.
+  `BootstrapTenantReaderUpgradeIntegrationTests` (new on main) leaves the implicit "Sequential" collection as well and
+  marks its two own tenants; `docs/testing.md` describes how run time, host creations and tenant setups are measured.
+  No assertion relaxed; test code and docs only.
 - Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
   (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
   of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring
