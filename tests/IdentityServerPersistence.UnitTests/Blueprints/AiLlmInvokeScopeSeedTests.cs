@@ -46,8 +46,9 @@ public class AiLlmInvokeScopeSeedTests
         var octoApi = Entities("seed-data/api-resources.yaml").Single(e => Scalar(e, "rtWellKnownName") == "octoAPI");
 
         AttributeList(octoApi, "System.Identity/Scopes").Should().BeEquivalentTo(
-            ["octo_api", "octo_api.read_only", "octo_api.data_model_management", Scope],
-            "the AI service validates the audience octoAPI, so a token for the scope must be issued for it");
+            ["octo_api", "octo_api.read_only", "octo_api.data_model_management", Scope, "octo_agent_host"],
+            "the AI service validates the audience octoAPI, so a token for the scope must be issued for it " +
+            "(the agent host workload scope octo_agent_host shares the audience since 1.17.0)");
     }
 
     [Fact]

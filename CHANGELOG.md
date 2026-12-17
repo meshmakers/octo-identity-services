@@ -5,6 +5,12 @@ Notable changes of the OctoMesh identity services. The CK model `System.Identity
 
 ## Unreleased
 
+- New (security, AB#11225, Feature AB#11219): System.Identity.Bootstrap **1.17.0** seeds the API scope
+  `octo_agent_host` (660…19, not in the discovery document) in every tenant on the service-managed update and attaches it
+  to the `octoAPI` resource only (never to `mcpApi`). The Communication Controller gives it to the agent host workload
+  clients instead of `octo_api`; the AI service accepts it only on the agent host channel, every other platform API
+  refuses it. No client of the blueprint allows it. **Rollout:** identity before the Communication Controller that
+  grants the scope. Docs: `docs/client-credentials.md`.
 - New (security, AB#11224, Feature AB#11219): System.Identity.Bootstrap **1.16.0** seeds the read-only role
   `TenantReader` (660…66, well-known) in every tenant on the service-managed update. It is a member of the reader set of
   the runtime read rule and of the communication controller's read endpoints; it carries no data permission, so it grants

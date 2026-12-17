@@ -38,7 +38,7 @@ public class BootstrapSeedCheckManifestTests
             .Select(e => (RtId: Scalar(e, "rtId")!.ToLowerInvariant(), CkTypeId: Scalar(e, "ckTypeId")!))
             .ToList();
 
-        seed.Should().HaveCount(48, "System.Identity.Bootstrap 1.16.0 seeds 48 entities");
+        seed.Should().HaveCount(49, "System.Identity.Bootstrap 1.17.0 seeds 49 entities (octo_agent_host since 1.17.0)");
         ManifestEntities().Should().BeEquivalentTo(seed);
     }
 
