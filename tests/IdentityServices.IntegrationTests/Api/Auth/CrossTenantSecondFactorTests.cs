@@ -696,7 +696,7 @@ public class CrossTenantSecondFactorTests : IntegrationTestBase
     {
         var ct = TestContext.Current.CancellationToken;
         var childTenantId = await CreateChildTenantAsync();
-        // A second, distinct child: the challenge must not be accepted by any tenant but the one it was issued for.
+        // AB#9629: own tenant - a second, distinct child: the challenge must not be accepted by any tenant but its own.
         var otherChildTenantId = await CreateChildTenantAsync(slot: "b");
         var user = await CreateUserWithAuthenticatorAsync("xt2fa_wrongtenant", ct);
 

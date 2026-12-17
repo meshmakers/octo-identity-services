@@ -415,7 +415,11 @@ name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run b
   "nothing written" counts before and after (the tests of one class run one after another) instead of expecting an
   empty tenant, or narrows the check to its own data (its source user's mappings and shadow users). Used by the
   admin-provisioning facade, cross-tenant second-factor, login-mapping and sibling-grant tests; the sibling-grant tests
-  that change the source tenant's allow-list keep their own pair.
+  that change the source tenant's allow-list keep their own pair. Order assumption of shared hosts and tenants: every
+  tenant setup repairs TenantOwners (`TenantOwnersExcludedRoles.RepairAsync` removes AiBudgetAdmin and
+  ClientProvisioning), so a test on a shared tenant must not rely on a TenantOwners state that a later setup would
+  change; tests that change TenantOwners keep their own tenant. A run in random order (an explicit xUnit seed) checks
+  this assumption and stays part of the verification of such changes.
 - *System setup per test.* `IdentityServicesFixture.EnsureSystemTenantSetUpAsync()` runs the default configuration
   of the system tenant once per class; the persistence tests call it instead of `SetupAsync` before every test. A test
   of what the setup itself does (`DataProtectionKeySeedIntegrationTests`) keeps calling the service.
@@ -429,7 +433,9 @@ name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run b
   `ClientMirrorStaleRemovalFacadeTests`, `ClientMirrorOutOfSubtreeReconciliationFacadeTests`, one class each for the
   facade and refusal checks, the stale removal and the out-of-subtree reconciliation, with their common arrangement in
   `ClientMirrorRestMethodFacadeTestBase`) share only their plain child: their other tests arrange tenant topologies
-  and prove that nothing was written there, which the backfill of another test would break. The three classes were one
+  and prove that nothing was written there, which the backfill of another test would break. The shared plain child is
+  not dropped after a test and collects the mirrors that other tests provision or backfill into it, so an assertion
+  there reads only the test's own client id. The three classes were one
   class of 30 tests that ran serially for about 20 minutes summed; split, they run in parallel, each its own
   collection with its own hosts.
 - *Registry wait.* `TenantRegistry` re-reads its cached tenant list for an unknown id only when the snapshot is older than five

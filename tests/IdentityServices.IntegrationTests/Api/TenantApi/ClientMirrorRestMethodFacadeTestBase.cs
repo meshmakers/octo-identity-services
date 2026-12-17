@@ -403,7 +403,9 @@ public abstract class ClientMirrorRestMethodFacadeTestBase : IntegrationTestBase
 
     /// <summary>
     ///     AB#9629: the plain child of the system tenant the tests of this class share; a test provisions its client into it
-    ///     over the REST facade or the method, as production does. It is not dropped at the end of a test. Every other test
+    ///     over the REST facade or the method, as production does. It is not dropped at the end of a test and collects the
+    ///     mirrors of other tests' clients (their provisioning and backfills), so an assertion on it reads only the test's
+    ///     own client id, never the whole tenant. Every other test
     ///     keeps its own tenants: they arrange a tenant topology (isolated parents, providers, siblings, stale children) and
     ///     prove that nothing was written there, which another test's backfill into the children of the system tenant would
     ///     break in a shared tenant.

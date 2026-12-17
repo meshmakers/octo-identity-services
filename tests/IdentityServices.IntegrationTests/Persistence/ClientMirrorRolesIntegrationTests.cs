@@ -105,6 +105,7 @@ public class ClientMirrorRolesIntegrationTests : IClassFixture<IdentityServicesF
         await CreateConfidentialClientAsync(system, clientId);
         await service.SetMirrorRolesAsync(system.TenantId, clientId, [Deploy], dryRun: false, Ct);
 
+        // AB#9629: own tenant - the grandchild's own setup must create the mirror (original path), so it cannot exist before the client
         var grandchild = await CreateGrandchildAsync(system, child);
 
         (await MirrorAsync(system, grandchild, clientId))!.ProvisionedByParentTenantId.Should().Be(system.TenantId);

@@ -63,6 +63,7 @@ public class ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests : ClientMir
         // another child Q of G. A caller of G passes the caller-subtree check for that child (it lies in G's subtree), but
         // G is neither the tenant of the call nor the system tenant, so the stale removal stays P's alone.
         var host = Host(true);
+        // AB#9629: own tenant - an ancestor chain (grandparent, provider, other child, stale child); the test proves its stale mirror stays
         var grandParent = await CreateChildTenantAsync();
         var provider = await CreateChildTenantAsync(grandParent);
         var otherChild = await CreateChildTenantAsync(grandParent);
@@ -91,6 +92,7 @@ public class ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests : ClientMir
     public async Task AMixedCaseRowFromBeforeTheMigration_IsRemovedWithEitherSpelling_AfterIt(bool upperCaseInput)
     {
         var host = Host(true);
+        // AB#9629: own tenant - isolated parent and child; the test proves nothing is written there, which another test's backfill into shared children would break
         var (provider, child, client) = await IsolatedParentAsync();
         await InsertChildClientAsync(child, client.ClientId!, markedBy: provider);
         await InsertTrackingRowAsync(provider, client.ClientId!, child.ToUpperInvariant());
@@ -109,6 +111,7 @@ public class ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests : ClientMir
     [Fact]
     public async Task TheMigration_LowerCasesAndMergesRows_ASecondRunChangesNothing_AndTenantDeleteCleanupFindsThem()
     {
+        // AB#9629: own tenant - isolated parent and child; the test proves nothing is written there, which another test's backfill into shared children would break
         var (provider, child, client) = await IsolatedParentAsync();
         await InsertTrackingRowAsync(provider, client.ClientId!, child.ToUpperInvariant(), secretHashVersion: 4);
         await InsertTrackingRowAsync(provider, client.ClientId!, child, secretHashVersion: 1);

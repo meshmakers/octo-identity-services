@@ -200,6 +200,7 @@ public class ClientMirrorRestMethodFacadeTests : ClientMirrorRestMethodFacadeTes
     {
         var host = Host(true);
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - isolated parent and child; the test proves nothing is written there, which another test's backfill into shared children would break
         var (restParent, restChild, restClient) = await IsolatedParentAsync();
         var (methodParent, methodChild, methodClient) = await IsolatedParentAsync();
         using var http = FacadeCaller.User(TenantManagement).Client(host);
@@ -231,6 +232,7 @@ public class ClientMirrorRestMethodFacadeTests : ClientMirrorRestMethodFacadeTes
     public async Task AChildOutsideTheCallersSubtree_IsRefused_AndNothingIsWrittenInEitherTenant()
     {
         var host = Host(true);
+        // AB#9629: own tenant - isolated parent and a sibling outside its subtree; the test proves nothing is written in either
         var (parent, _, client) = await IsolatedParentAsync();
         var sibling = await CreateChildTenantAsync();
         // A caller whose token was issued for the parent; the sibling is not in its subtree.
@@ -262,6 +264,7 @@ public class ClientMirrorRestMethodFacadeTests : ClientMirrorRestMethodFacadeTes
         // The caller's token tenant is the system tenant (reaches everything); the method runs in a child tenant whose
         // subtree does not contain the sibling, so the parent-subtree rule of the mirror service refuses it.
         var host = Host(true);
+        // AB#9629: own tenant - a parent and a sibling that is not in its subtree; the test proves the service refuses and writes nothing
         var parent = await CreateChildTenantAsync();
         var sibling = await CreateChildTenantAsync();
         var client = await NewClientAsync(flagged: true, tenantId: parent);
@@ -278,6 +281,7 @@ public class ClientMirrorRestMethodFacadeTests : ClientMirrorRestMethodFacadeTes
     public async Task ATokenOfAnotherTenant_IsRefused_AndNothingChanges()
     {
         var host = Host(true, enforceTenantGate: true);
+        // AB#9629: own tenant - isolated parent and child; the test proves nothing is written there, which another test's backfill into shared children would break
         var (parent, child, client) = await IsolatedParentAsync();
         var foreign = Admin() with { IsFromAccessToken = true, TokenTenantId = "othertenantmf" };
 
@@ -297,6 +301,7 @@ public class ClientMirrorRestMethodFacadeTests : ClientMirrorRestMethodFacadeTes
     public async Task ACallerWithoutTheDeclaredRole_IsRefused_AndNothingChanges()
     {
         var host = Host(true);
+        // AB#9629: own tenant - isolated parent and child; the test proves nothing is written there, which another test's backfill into shared children would break
         var (parent, child, client) = await IsolatedParentAsync();
         var outsider = new CkMethodPrincipal(Guid.NewGuid().ToString("N"), ["CommunicationManagement"], ["octo_api"])
         {
@@ -330,6 +335,7 @@ public class ClientMirrorRestMethodFacadeTests : ClientMirrorRestMethodFacadeTes
     public async Task AParentClientTheCallerCannotRead_Is404_AndNothingIsProvisioned()
     {
         var host = Host(true, denyAllReads: true);
+        // AB#9629: own tenant - isolated parent and child; the test proves nothing is written there, which another test's backfill into shared children would break
         var (parent, child, client) = await IsolatedParentAsync();
 
         var method = await DispatchAsync(host, Admin(parent), SystemIdentityCkIds.ClientProvisionMirrorInTenantMethodId,
@@ -365,6 +371,7 @@ public class ClientMirrorRestMethodFacadeTests : ClientMirrorRestMethodFacadeTes
     public async Task TheBackfill_InATenantOutsideTheCallersSubtree_IsRefused_AndNothingIsWritten()
     {
         var host = Host(true);
+        // AB#9629: own tenant - isolated parent and a sibling outside its subtree; the test proves nothing is written in either
         var (parent, child, client) = await IsolatedParentAsync();
         var sibling = await CreateChildTenantAsync();
         // A caller past the tenant check whose token tenant is a sibling of the tenant it calls in, as an allow-listed

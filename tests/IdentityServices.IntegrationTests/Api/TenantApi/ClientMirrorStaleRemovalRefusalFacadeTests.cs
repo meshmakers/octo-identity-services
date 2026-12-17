@@ -59,6 +59,7 @@ public class ClientMirrorStaleRemovalRefusalFacadeTests : ClientMirrorRestMethod
     {
         var host = Host(true);
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - a stale mirror and an untracked child; the test proves nothing is touched in them
         var (provider, sibling, client) = await StaleMirrorAsync();
         var untracked = await CreateChildTenantAsync();
         await InsertChildClientAsync(untracked, client.ClientId!, markedBy: provider);
@@ -83,6 +84,7 @@ public class ClientMirrorStaleRemovalRefusalFacadeTests : ClientMirrorRestMethod
         // provider's client, names the provider's stale child. The child is outside the caller's subtree, but the
         // provider's tracking row must not turn that refusal into a removal.
         var host = Host(true);
+        // AB#9629: own tenant - a stale mirror and a sibling caller; the test proves the mirror stays
         var (provider, staleChild, client) = await StaleMirrorAsync();
         var sibling = await CreateChildTenantAsync();
 
@@ -101,6 +103,7 @@ public class ClientMirrorStaleRemovalRefusalFacadeTests : ClientMirrorRestMethod
         // Abuse case: the same sibling caller names a normal child inside the provider's subtree. The refusal (the child
         // is outside the caller's subtree) must not reach the provider's tracking row and erase its live mirror.
         var host = Host(true);
+        // AB#9629: own tenant - isolated parent and a sibling caller; the test proves the live mirror stays
         var (parent, child, client) = await IsolatedParentAsync();
         var provisioned = await DispatchAsync(host, Admin(parent),
             SystemIdentityCkIds.ClientProvisionMirrorInTenantMethodId, client.RtId.ToString(),
@@ -126,6 +129,7 @@ public class ClientMirrorStaleRemovalRefusalFacadeTests : ClientMirrorRestMethod
         // client of A, or an admin of A) passes the caller's subtree check for that child; the stale removal is still
         // the provider's alone.
         var host = Host(true);
+        // AB#9629: own tenant - two subtrees (provider, another tenant and its stale child); the test proves the mirror stays
         var other = await CreateChildTenantAsync();
         var provider = await CreateChildTenantAsync();
         var staleChild = await CreateChildTenantAsync(other);
@@ -152,6 +156,7 @@ public class ClientMirrorStaleRemovalRefusalFacadeTests : ClientMirrorRestMethod
         // A refusal for a reason other than "the provider's child outside its subtree": the caller's tenant is unknown, so
         // the target rule refuses every child. That refusal stands; the provider's tracking row is not consulted.
         var host = Host(true);
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test proves the stale mirror stays
         var (provider, staleChild, client) = await StaleMirrorAsync();
         var caller = new CkMethodPrincipal(Guid.NewGuid().ToString("N"), [TenantManagement, SecretManagement],
             ["octo_api"]);

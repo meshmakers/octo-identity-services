@@ -57,6 +57,7 @@ public class ClientMirrorOutOfSubtreeReconciliationFacadeTests : ClientMirrorRes
     [Fact]
     public async Task Reconciliation_OutsideTheSubtree_RemovesARotatedSecret_AddsNothing_KeepsTheRow()
     {
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, sibling, client) = await StaleMirrorAsync(inheritedSecretHash: "old-hash");
         await RewriteSecretsAsync(provider, client, "new-hash");
         using var scope = CreateScope();
@@ -78,6 +79,7 @@ public class ClientMirrorOutOfSubtreeReconciliationFacadeTests : ClientMirrorRes
     public async Task OutsideTheSubtree_DisablingTheProvider_StrippingAScope_ShorteningTheLifetime_ReachTheMirror(bool viaSync)
     {
         // Invariant 4: revocation at the provider reaches a mirror outside its subtree, through reconciliation and sync.
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, sibling, client) = await StaleMirrorAsync();
         await UpdateClientAsync(sibling, (await FindMirrorAsync(sibling, client.ClientId!))!,
             c => c.AccessTokenLifetime = 3600);
@@ -114,6 +116,7 @@ public class ClientMirrorOutOfSubtreeReconciliationFacadeTests : ClientMirrorRes
     [InlineData(true)]
     public async Task OutsideTheSubtree_EnablingTheProvider_AddingAScope_ALongerLifetime_DoNotReachTheMirror(bool viaSync)
     {
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, sibling, client) = await StaleMirrorAsync();
         var before = await UpdateClientAsync(sibling, (await FindMirrorAsync(sibling, client.ClientId!))!, c =>
         {
@@ -155,6 +158,7 @@ public class ClientMirrorOutOfSubtreeReconciliationFacadeTests : ClientMirrorRes
     [Fact]
     public async Task Reconciliation_OutsideTheSubtree_MirrorDeletedByTheChildAdmin_IsNotReCreated_TheRowIsDropped()
     {
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, sibling, client) = await StaleMirrorAsync();
         var repo = await RepositoryAsync(sibling);
         var mirror = (await FindMirrorAsync(sibling, client.ClientId!))!;
@@ -176,6 +180,7 @@ public class ClientMirrorOutOfSubtreeReconciliationFacadeTests : ClientMirrorRes
     [Fact]
     public async Task DeletingTheProviderClient_RemovesItsMirrorOutsideTheSubtree()
     {
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, sibling, client) = await StaleMirrorAsync();
         using var scope = CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>();

@@ -58,6 +58,7 @@ public class ClientMirrorStaleRemovalFacadeTests : ClientMirrorRestMethodFacadeT
     public async Task AStaleMirrorOutsideTheSubtree_IsRemovedByTheProvider_WhenItTracksExactlyThatPair()
     {
         var host = Host(true);
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, sibling, client) = await StaleMirrorAsync();
 
         var response = await DispatchAsync(host, Admin(provider), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
@@ -78,6 +79,7 @@ public class ClientMirrorStaleRemovalFacadeTests : ClientMirrorRestMethodFacadeT
         // The REST route keeps the scope filter; it passes the tracked pair on to the handler.
         var host = Host(true);
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, sibling, client) = await StaleMirrorAsync();
         using var http = (FacadeCaller.User(TenantManagement) with { TokenTenant = provider }).Client(host);
 
@@ -92,6 +94,7 @@ public class ClientMirrorStaleRemovalFacadeTests : ClientMirrorRestMethodFacadeT
     public async Task AChildOutsideTheSubtree_WithoutATrackingRow_StaysOutOfScope_AndItsClientSurvives()
     {
         var host = Host(true);
+        // AB#9629: own tenant - provider and an untracked sibling; the test proves the sibling's client survives
         var provider = await CreateChildTenantAsync();
         var sibling = await CreateChildTenantAsync();
         var client = await NewClientAsync(flagged: true, tenantId: provider);
@@ -112,6 +115,7 @@ public class ClientMirrorStaleRemovalFacadeTests : ClientMirrorRestMethodFacadeT
         // The established rule: a caller of the system tenant reaches every tenant, so it may remove the stale mirror the
         // provider still tracks, exactly as the provider itself.
         var host = Host(true);
+        // AB#9629: own tenant - provider and sibling of a stale mirror; the test changes or removes that mirror and its tracking row
         var (provider, staleChild, client) = await StaleMirrorAsync();
 
         var response = await DispatchAsync(host, Admin(), SystemIdentityCkIds.ClientRemoveMirrorMethodId,
@@ -126,6 +130,7 @@ public class ClientMirrorStaleRemovalFacadeTests : ClientMirrorRestMethodFacadeT
     public async Task AStaleRow_WhoseChildHoldsOnlyAnUnmarkedClientOfThatId_DropsTheRow_TheClientSurvives()
     {
         var host = Host(true);
+        // AB#9629: own tenant - provider and a child holding an unmarked client of that id; the test proves the row is dropped and the client survives
         var provider = await CreateChildTenantAsync();
         var sibling = await CreateChildTenantAsync();
         var client = await NewClientAsync(flagged: true, tenantId: provider);
