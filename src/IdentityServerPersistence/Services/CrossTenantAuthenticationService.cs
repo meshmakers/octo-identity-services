@@ -179,7 +179,13 @@ public class CrossTenantAuthenticationService(
         var user = await FindUserByNameInTenantAsync(tenantId, username);
         if (user != null)
         {
-            if (IsLockedOut(user))
+            if (CrossTenantShadowUserName.IsShadowUserName(user.UserName))
+            {
+                logger.LogWarning(
+                    "Cross-tenant auth: password sign-in refused for cross-tenant shadow user '{UserId}' in tenant '{TenantId}'",
+                    user.RtId.ToString(), tenantId);
+            }
+            else if (IsLockedOut(user))
             {
                 // AB#7854: a locked-out identity is not even verified — no guessing while locked, also not through
                 // a child tenant. The walk goes on to the parents, as for a wrong password.

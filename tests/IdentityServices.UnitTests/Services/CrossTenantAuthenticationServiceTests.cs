@@ -122,6 +122,26 @@ public class CrossTenantAuthenticationServiceTests
         result.SourceUserName.Should().Be("testuser");
     }
 
+    [Theory]
+    [InlineData("xt_home_victim")]
+    [InlineData("XT_home_victim")]
+    public async Task Authenticate_ShadowUserInParent_IsNeverSignedInByPassword(string shadowUserName)
+    {
+        var provider = CreateTenantProvider("parent-tenant", isEnabled: true);
+        _identityProviderStore.GetAllAsync()
+            .Returns(new RtIdentityProvider[] { provider });
+        var shadowUser = CreateUser(shadowUserName);
+        SetupTenantWithUser("parent-tenant", shadowUser);
+        SetupTenantWithNoProviders("parent-tenant");
+        _passwordHasher.VerifyHashedPassword(shadowUser, Arg.Any<string>(), "correctpass")
+            .Returns(PasswordVerificationResult.Success);
+
+        var result = await _sut.AuthenticateAsync("child-tenant", shadowUserName, "correctpass");
+
+        result.Should().BeNull();
+        _passwordHasher.DidNotReceiveWithAnyArgs().VerifyHashedPassword(default!, default!, default!);
+    }
+
     [Fact]
     public async Task Authenticate_WithInvalidCredentials_ReturnsNull()
     {

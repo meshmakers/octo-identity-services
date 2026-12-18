@@ -73,6 +73,33 @@ claims are never returned by `OctoUserStore.GetClaimsAsync`. The unreachable cro
 `DeviceVerificationController` is gone — a session whose subject is not a user of the device code's tenant gets
 `access_denied`; the session's `amr` is still passed on to the device token.
 
+**Provenance of a shadow user's session:** the `xt_` name of a shadow user is data of the tenant database (a restore
+writes users directly), so it proves nothing on its own. A shadow user is judged as its home identity (the home candidate
+of the token exchange, the source identity of `tenant-switch`) only when its session or subject token carries
+`amr=cross_tenant` (set by `cross-tenant-login`, the 2FA completion of the password fallback and `tenant-switch`) or
+`amr=token_exchange` (`CrossTenantSignIn`). `amr` is never read from stored user or role claims (`OctoUserStore`,
+`OctoRoleStore`) and survives refresh, the security-stamp revalidation and a re-sign-in after a change of the user
+(`OctoSignInManager.RefreshSignInAsync` keeps every `amr` value, the framework kept only the first). A shadow user signed in any other way (password, external IdP, LDAP, impersonation) crosses
+no tenant boundary: the exchange, `cross-tenant-token` and `tenant-switch` refuse it and log a WARN with the user id
+(the exchange checks the user name the authorization gate read once more, so a failed name lookup fails closed)
+(judging it as itself would not help: a shadow user created from it in the target gets the roles mapped to every tier
+of its name). `OctoUserManager.CheckPasswordAsync`
+returns `false` for every `xt_` user (prefix in any case), and the parent-tenant password walk of `CrossTenantAuthenticationService`
+skips them, so no stored password signs a shadow user in. A tenant switch refused for missing provenance is audited
+as "Tenant Switch Failure" with the reason "session not established from a home identity".
+
+**Residual:** `amr` proves that a verified crossing happened, not whose. The home identity is still read
+from the subject's current `xt_` user name, so a write to the tenant database outside the API that renames a shadow
+user (same RtId and security stamp) would carry its existing session or refresh token to another home user. The API
+refuses renames into or within the `xt_` namespace, and the tenant restore of octo-construction-kit-engine-mongodb
+strips `xt_` users and clients, so that restore change has to ship no later than this change. A follow-up binds the
+verified source user id as a claim and judges the home identity by it.
+
+Sessions issued
+before this change carry no such `amr` and lose the home fallback until the next sign-in. Tests
+`TenantExchangeShadowUserProvenanceTests`, `OctoUserManagerShadowUserPasswordTests`, `CrossTenantSignInTests`,
+`OctoRoleStoreSignInEvidenceTests`, `OctoSignInManagerRefreshTests`.
+
 **Locked-out or disabled source users:** `ValidateCrossTenantAccessAsync` (every crossing) also refuses a
 locked-out source user and one the `IdentityOptions.SignIn` rules refuse ("disabled"; no separate flag on `RtUser`),
 including every tier of its `xt_` chain.

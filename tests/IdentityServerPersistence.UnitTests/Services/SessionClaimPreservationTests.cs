@@ -36,6 +36,17 @@ public class SessionClaimPreservationTests
     }
 
     [Fact]
+    public void Preserve_KeepsTheCrossTenantProvenance_OfAShadowUserSession()
+    {
+        var current = Principal(("sub", "u1"), ("amr", CrossTenantSignIn.AuthenticationMethod));
+        var refreshed = Principal(("sub", "u1"));
+
+        SessionClaimPreservation.Preserve(current, refreshed);
+
+        CrossTenantSignIn.IsFromVerifiedHomeIdentity(refreshed.Claims).Should().BeTrue();
+    }
+
+    [Fact]
     public void Preserve_WithoutCurrentPrincipal_ChangesNothing()
     {
         var refreshed = Principal(("sub", "u1"));
