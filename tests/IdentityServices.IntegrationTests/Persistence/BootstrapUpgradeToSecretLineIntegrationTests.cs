@@ -33,7 +33,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     result: nothing the tenant had is lost and the SECRET delta is exactly the role, its TenantOwners edge
 ///     and the grants to the existing administrators.
 /// </remarks>
-[Collection("Sequential")]
 public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");
@@ -76,6 +75,8 @@ public class BootstrapUpgradeToSecretLineIntegrationTests : IClassFixture<Identi
     [InlineData("1.6.0")]
     public async Task UpgradeTo170_LosesNothing_AndAddsExactlyTheSecretDelta(string fromVersion)
     {
+        // AB#9629: own tenant - built from a frozen old seed and upgraded; asserts that nothing in the whole tenant is
+        // lost.
         var (tenantContext, repo) = await CreateTenantAsync();
 
         // --- the tenant as it is on the old version ---------------------------------------------------

@@ -36,7 +36,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///         opts a type in (the engine side is AB#6384 in octo-construction-kit-engine, message number 6384).
 ///     </para>
 /// </remarks>
-[Collection("Sequential")]
 public class BlueprintLockProtectionIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;

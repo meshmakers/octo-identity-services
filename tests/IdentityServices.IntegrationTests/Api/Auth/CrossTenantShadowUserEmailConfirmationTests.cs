@@ -26,20 +26,24 @@ namespace IdentityServices.IntegrationTests.Api.Auth;
 ///     confirmed; e-mail domain group rules apply to a cross-tenant first login only then.
 /// </summary>
 /// <remarks>
-///     The home tenant is the factory's system tenant. Each test creates a child tenant with an enabled,
+///     The home tenant is the factory's system tenant. AB#9629: the tests share one child tenant with an enabled,
 ///     self-registering Octo tenant provider for it (default group set) and an e-mail domain rule
-///     <c>&lt;domain&gt; → rule group</c>. A home user signs in on the child with the home password
+///     <c>&lt;domain&gt; → rule group</c> (<see cref="SharedChildAsync" />); every test signs in its own home user with
+///     its own address and checks only that user's shadow user and its own membership, and no test changes the child. A home user signs in on the child with the home password
 ///     (<c>/child/api/auth/login</c>) or with a cross-tenant token (<c>/home/api/auth/cross-tenant-token</c> then
 ///     <c>/child/api/auth/cross-tenant-login</c>); the shadow user and its group memberships are then read from the
 ///     child's database. The tenant switch and the token exchange create shadow users too, but assign no first-login
 ///     groups (only <c>AuthApiController.SignInCrossTenantUserAsync</c> calls <c>AssignGroupsAsync</c>). Every test
-///     removes the child tenants and home users it created.
+///     removes the home users it created; the shared child is dropped with the test database.
 /// </remarks>
 public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, IAsyncLifetime
 {
     private const string UserManagement = "UserManagement";
 
-    private readonly List<string> _childTenantIds = [];
+    private static readonly SemaphoreSlim SharedChildGate = new(1, 1);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CustomWebApplicationFactory, ChildTenant>
+        SharedChildren = new();
+
     private readonly List<string> _homeUserNames = [];
 
     public CrossTenantShadowUserEmailConfirmationTests(CustomWebApplicationFactory factory) : base(factory)
@@ -48,7 +52,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    /// <summary>Removes the home users and child tenants (with their shadow users and groups) this test created.</summary>
+    /// <summary>Removes the home users this test created (the shared child keeps their shadow users).</summary>
     public async ValueTask DisposeAsync()
     {
         using (var scope = CreateScope())
@@ -70,26 +74,6 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
                 }
             }
         }
-
-        var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
-        foreach (var tenantId in _childTenantIds)
-        {
-            try
-            {
-                using var session = await systemContext.GetAdminSessionAsync();
-                session.StartTransaction();
-                if (await systemContext.IsChildTenantExistingAsync(session, tenantId))
-                {
-                    await systemContext.DropChildTenantAsync(session, tenantId);
-                }
-
-                await session.CommitTransactionAsync();
-            }
-            catch (Exception)
-            {
-                // Best effort: the shared test database is dropped with the container.
-            }
-        }
     }
 
     private string HomeTenantId => NormalizedSystemTenantId;
@@ -103,7 +87,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     public async Task UnconfirmedHomeEmail_ShadowUserIsUnconfirmed_AndJoinsNoRuleTarget_ButTheDefaultGroup()
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_uv_{Guid.NewGuid():N}";
         await CreateHomeUserAsync(userName, $"victim_{Guid.NewGuid():N}@{child.Domain}", emailConfirmed: false);
 
@@ -123,7 +107,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     public async Task ConfirmedHomeEmail_ShadowUserIsConfirmed_AndJoinsTheRuleTarget()
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_vf_{Guid.NewGuid():N}";
         await CreateHomeUserAsync(userName, $"person_{Guid.NewGuid():N}@{child.Domain}", emailConfirmed: true);
 
@@ -144,7 +128,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     public async Task HomeEmailConfirmedLater_IsSyncedOnTheNextLogin()
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_sync_{Guid.NewGuid():N}";
         await CreateHomeUserAsync(userName, $"later_{Guid.NewGuid():N}@{child.Domain}", emailConfirmed: false);
         (await PasswordLoginAsync(CreateCookieClient(), child.TenantId, userName, ct)).Success.Should().BeTrue();
@@ -172,7 +156,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
         bool emailConfirmed)
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_2fa_{Guid.NewGuid():N}";
         await CreateHomeUserAsync(userName, $"mfa_{Guid.NewGuid():N}@{child.Domain}", emailConfirmed: emailConfirmed);
         var homeSession = (await LoginAndGetAuthenticatedClientAsync(userName, DefaultPassword, ct))!;
@@ -204,7 +188,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     public async Task AdminChangesTheAddressOfAConfirmedUser_ShadowUserIsUnconfirmed_AndJoinsNoRuleTarget()
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_put_{Guid.NewGuid():N}";
         await CreateHomeUserAsync(userName, $"person_{Guid.NewGuid():N}@unrelated.example.com", emailConfirmed: true);
 
@@ -231,7 +215,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     public async Task AdminChangesOnlyTheCaseOfAConfirmedAddress_ShadowUserIsConfirmed_AndJoinsTheRuleTarget()
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_case_{Guid.NewGuid():N}";
         var email = $"person_{Guid.NewGuid():N}@{child.Domain}";
         await CreateHomeUserAsync(userName, email, emailConfirmed: true);
@@ -257,7 +241,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     public async Task CrossTenantToken_UnconfirmedHomeEmail_ShadowUserIsUnconfirmed_AndJoinsNoRuleTarget()
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_tok_{Guid.NewGuid():N}";
         await CreateHomeUserAsync(userName, $"victim_{Guid.NewGuid():N}@{child.Domain}", emailConfirmed: false);
 
@@ -278,7 +262,7 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     public async Task CrossTenantToken_StaleConfirmedShadowUser_IsResetOnTheNextLogin()
     {
         var ct = TestContext.Current.CancellationToken;
-        var child = await CreateChildWithRuleAsync();
+        var child = await SharedChildAsync();
         var userName = $"xtmail_stale_{Guid.NewGuid():N}";
         await CreateHomeUserAsync(userName, $"stale_{Guid.NewGuid():N}@{child.Domain}", emailConfirmed: false);
         (await CrossTenantTokenLoginAsync(userName, child.TenantId, ct)).Success.Should().BeTrue();
@@ -368,6 +352,27 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
         (await userManager.UpdateAsync(stored)).Succeeded.Should().BeTrue();
     }
 
+    /// <summary>The child of <see cref="CreateChildWithRuleAsync" />, created once per factory and shared by the tests.</summary>
+    private async Task<ChildTenant> SharedChildAsync()
+    {
+        await SharedChildGate.WaitAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            if (SharedChildren.TryGetValue(Factory, out var existing))
+            {
+                return existing;
+            }
+
+            var child = await CreateChildWithRuleAsync();
+            SharedChildren.Add(Factory, child);
+            return child;
+        }
+        finally
+        {
+            SharedChildGate.Release();
+        }
+    }
+
     /// <summary>
     ///     A child of the home tenant with an enabled, self-registering Octo tenant provider for it (default group set) and
     ///     an e-mail domain rule of its own domain → rule group.
@@ -375,7 +380,6 @@ public class CrossTenantShadowUserEmailConfirmationTests : IntegrationTestBase, 
     private async Task<ChildTenant> CreateChildWithRuleAsync()
     {
         var childTenantId = $"xtmail{Guid.NewGuid():N}"[..20];
-        _childTenantIds.Add(childTenantId);
         var domain = $"{childTenantId}.example.com";
         var systemContext = Factory.Services.GetRequiredService<ISystemContext>();
         using (var session = await systemContext.GetAdminSessionAsync())

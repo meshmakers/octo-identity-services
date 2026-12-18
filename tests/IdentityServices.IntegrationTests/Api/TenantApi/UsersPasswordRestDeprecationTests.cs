@@ -33,8 +33,6 @@ public class UsersPasswordRestDeprecationTests : IntegrationTestBase, IDisposabl
     private const string ResetPasswordLink =
         "<https://docs.meshmakers.cloud/docs/technologyGuide/identityService/methods#userresetpassword>; rel=\"deprecation\"; type=\"text/html\"";
 
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
-
     public UsersPasswordRestDeprecationTests(CustomWebApplicationFactory factory) : base(factory)
     {
     }
@@ -46,13 +44,8 @@ public class UsersPasswordRestDeprecationTests : IntegrationTestBase, IDisposabl
         { "users/ResetPassword", ResetPasswordLink }
     };
 
-    public void Dispose()
-    {
-        foreach (var host in _hosts)
-        {
-            host.Dispose();
-        }
-    }
+    /// <summary>The hosts are shared by the class (AB#9629) and end with its factory.</summary>
+    public void Dispose() => GC.SuppressFinalize(this);
 
     [Theory]
     [MemberData(nameof(Endpoints))]
@@ -182,17 +175,16 @@ public class UsersPasswordRestDeprecationTests : IntegrationTestBase, IDisposabl
         ? new { name = $"u8860_{Guid.NewGuid():N}", email = $"{Guid.NewGuid():N}@example.com", password = "weak" }
         : new { userName = $"nouser_{Guid.NewGuid():N}", password = "Unused8860!x" };
 
+    /// <summary>The host of a configuration, shared by the tests of this class (AB#9629, L3).</summary>
     private WebApplicationFactory<Program> Host((string Since, string? Sunset)? dates)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        return Factory.SharedWithWebHostBuilder($"since={dates?.Since};sunset={dates?.Sunset}", b =>
         {
             // Every key is set explicitly (empty = no date), so that dates configured in the environment
             // (OCTO_RestDeprecation__Waves__<wave>__Since|Sunset) cannot reach a host of this test.
             b.UseSetting($"RestDeprecation:Waves:{Wave}:Since", dates?.Since ?? string.Empty);
             b.UseSetting($"RestDeprecation:Waves:{Wave}:Sunset", dates?.Sunset ?? string.Empty);
         });
-        _hosts.Add(host);
-        return host;
     }
 
     private static HttpClient RestClient(WebApplicationFactory<Program> host)

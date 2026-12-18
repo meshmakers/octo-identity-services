@@ -44,89 +44,134 @@ public class RoleChangeGuardTests : IntegrationTestBase, IDisposable
     private const string UserManagement = "UserManagement";
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly List<string> _restAudit = [];
-    private readonly List<Dictionary<string, string>> _methodAudit = [];
+    private readonly List<string> _restAudit;
+    private readonly List<Dictionary<string, string>> _methodAudit;
 
     /// <summary>The tenant each record of <see cref="_restAudit" /> and <see cref="_methodAudit" /> was written to.</summary>
-    private readonly List<string> _restAuditTenants = [];
-    private readonly List<string> _methodAuditTenants = [];
+    private readonly List<string> _restAuditTenants;
+    private readonly List<string> _methodAuditTenants;
 
     /// <summary>The events of the sole-administrator exception as written to the tenant event log (audit criterion).</summary>
     private readonly List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)>
-        _soleAdministratorEvents = [];
-    private readonly ShiftedClock _clock = new();
+        _soleAdministratorEvents;
+    private readonly ShiftedClock _clock;
 
     public RoleChangeGuardTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        var events = Substitute.For<IEventRepository>();
-        events.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
-                Arg.Any<RtEntityId?>()))
-            .Do(call =>
-            {
-                lock (_restAudit)
+        // AB#9629 (L3): one host for the whole class instead of one per test; the records it writes to and its clock are
+        // reset by each test.
+        var state = factory.GetOrCreateShared("state", () => new HostState());
+        state.Reset();
+        _restAudit = state.RestAudit;
+        _methodAudit = state.MethodAudit;
+        _restAuditTenants = state.RestAuditTenants;
+        _methodAuditTenants = state.MethodAuditTenants;
+        _soleAdministratorEvents = state.SoleAdministratorEvents;
+        _clock = state.Clock;
+        _host = factory.SharedWithWebHostBuilder("state", b => b.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(state.Events);
+            // The clock of the reduction record (no shift unless a test sets one)
+            services.AddSingleton<TimeProvider>(state.Clock);
+        }));
+    }
+
+    /// <summary>
+    ///     What the class's shared host writes to: the audit records of the event log substitute and the clock of the
+    ///     reduction record. The tests of a class run one after another; each starts with empty records and no shift.
+    /// </summary>
+    private sealed class HostState
+    {
+        public List<string> RestAudit { get; } = [];
+        public List<Dictionary<string, string>> MethodAudit { get; } = [];
+        public List<string> RestAuditTenants { get; } = [];
+        public List<string> MethodAuditTenants { get; } = [];
+
+        public List<(string TenantId, string EventName, string Message, Dictionary<string, string> Details)>
+            SoleAdministratorEvents { get; } = [];
+
+        public ShiftedClock Clock { get; } = new();
+        public IEventRepository Events { get; } = Substitute.For<IEventRepository>();
+
+        public HostState()
+        {
+            Events.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
+                    Arg.Any<RtEntityId?>()))
+                .Do(call =>
                 {
-                    _restAudit.Add(call.ArgAt<string>(2));
-                    _restAuditTenants.Add(call.ArgAt<string>(0));
-                }
-            });
-        events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
-                Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
-                Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
-            .Do(call =>
-            {
-                var category = call.ArgAt<string?>(4);
-                if (category is SoleAdministratorRecords.SelfGrantEventName or SoleAdministratorRecords.ReductionEventName)
-                {
-                    lock (_soleAdministratorEvents)
+                    lock (RestAudit)
                     {
-                        _soleAdministratorEvents.Add((call.ArgAt<string>(0), category, call.ArgAt<string>(3),
-                            (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
-                            .ToDictionary(d => d.Key, d => d.Value)));
+                        RestAudit.Add(call.ArgAt<string>(2));
+                        RestAuditTenants.Add(call.ArgAt<string>(0));
+                    }
+                });
+            Events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
+                    Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
+                    Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
+                .Do(call =>
+                {
+                    var category = call.ArgAt<string?>(4);
+                    if (category is SoleAdministratorRecords.SelfGrantEventName or SoleAdministratorRecords.ReductionEventName)
+                    {
+                        lock (SoleAdministratorEvents)
+                        {
+                            SoleAdministratorEvents.Add((call.ArgAt<string>(0), category, call.ArgAt<string>(3),
+                                (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
+                                .ToDictionary(d => d.Key, d => d.Value)));
+                        }
+
+                        return;
                     }
 
-                    return;
-                }
+                    if (category != IdentityMethodAuditWriter.Category)
+                    {
+                        return;
+                    }
 
-                if (category != IdentityMethodAuditWriter.Category)
-                {
-                    return;
-                }
+                    lock (MethodAudit)
+                    {
+                        MethodAudit.Add((call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
+                            .ToDictionary(d => d.Key, d => d.Value));
+                        MethodAuditTenants.Add(call.ArgAt<string>(0));
+                    }
+                });
+        }
 
-                lock (_methodAudit)
-                {
-                    _methodAudit.Add((call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
-                        .ToDictionary(d => d.Key, d => d.Value));
-                    _methodAuditTenants.Add(call.ArgAt<string>(0));
-                }
-            });
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        public void Reset()
         {
-            services.AddSingleton(events);
-            // The clock of the reduction record (no shift unless a test sets one)
-            services.AddSingleton<TimeProvider>(_clock);
-        }));
+            lock (RestAudit)
+            {
+                RestAudit.Clear();
+                RestAuditTenants.Clear();
+            }
+
+            lock (MethodAudit)
+            {
+                MethodAudit.Clear();
+                MethodAuditTenants.Clear();
+            }
+
+            lock (SoleAdministratorEvents)
+            {
+                SoleAdministratorEvents.Clear();
+            }
+
+            Clock.Shift = TimeSpan.Zero;
+            Events.ClearReceivedCalls();
+        }
     }
 
     public static TheoryData<string> Transports => new() { "rest", "method" };
 
-    /// <summary>
-    ///     Every test instance builds its own derived host; an undisposed host keeps its configuration file watchers
-    ///     (inotify instances), and the CI agents allow only 128 of them.
-    /// </summary>
     public void Dispose()
     {
-        try
+        if (_wroteReductionRecords)
         {
-            if (_wroteReductionRecords)
-            {
-                // The region "Sole administrator" leaves no reduction record behind in the shared system tenant.
-                EraseReductionRecordsAsync().GetAwaiter().GetResult();
-            }
+            // The region "Sole administrator" leaves no reduction record behind in the shared system tenant.
+            EraseReductionRecordsAsync().GetAwaiter().GetResult();
         }
-        finally
-        {
-            _host.Dispose();
-        }
+
+        GC.SuppressFinalize(this);
     }
 
     #region Self-grant

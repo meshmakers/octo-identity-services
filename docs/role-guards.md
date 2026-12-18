@@ -213,7 +213,7 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   target (all rule targets, fail closed); their effective roles are resolved in the target and added to the granted roles on all three methods and every
   target. When the target is the call's own tenant, the handlers also run the mapping check of `CreateMapping` (`CheckMappingFirstLoginGroupsAsync`: write
   data permission and the guard per group); for another target only the grant rule applies, because the call's data policy cannot judge that tenant's
-  groups. Tests: `AdminProvisioningRestMethodFacadeTests.B1_…` to `B7b_…` (real MongoDB, real child tenants; B1, B2, B4 and B6 over the method and REST,
+  groups. Tests: `AdminProvisioningRoleGrantFacadeTests.B1_…` to `B7b_…` (real MongoDB, real child tenants; B1, B2, B4 and B6 over the method and REST,
   B3, B5, B7 and B7b over the method, whose REST facade is the same handler), `FirstLogin_…` (first-login groups, own tenant and child target) and
   `Ambiguous_…` (a role name two roles of the target carry, on all three methods, own tenant and child; ProvisionAdmin also over REST; a unique custom
   role stays free).
@@ -278,7 +278,7 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   tenants read-only.
 - **Who loses what:** members of a repaired group lose an inherited `ClientProvisioning`/`AiBudgetAdmin` in that child tenant, which no seed ever
   granted through a group; whoever needs one gets it by an explicit role assignment of a holder.
-- **Tests:** `TenantOwnersExcludedRolesIntegrationTests`, `AdminProvisioningRestMethodFacadeTests.ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_...`,
+- **Tests:** `TenantOwnersExcludedRolesIntegrationTests`, `AdminProvisioningRoleGrantFacadeTests.ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_...`,
   `ProvisionCurrentUser_IntoAnUnrepairedTenantOwners_RepairsTheGroupFirst_AndProvisions`,
   `Provisioning_WithAiBudgetAdminReachedThroughTenantOwners_IsRefused_EvenForAHolder`, `ThreeConsecutiveTenants_...`,
   `scripts/tests/identity-tenantowners-excluded-roles-check.test.mjs`.

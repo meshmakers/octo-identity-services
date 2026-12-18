@@ -27,7 +27,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     write nodes - is refused by the engine with message 144 before anything is written. Real MongoDB, the real model of
 ///     this repository.
 /// </summary>
-[Collection("Sequential")]
 public class IdentityTypeWriteAccessIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string IdentityWriteChannel = "System.Identity/IdentityService";
@@ -291,6 +290,8 @@ public class IdentityTypeWriteAccessIntegrationTests : IClassFixture<IdentitySer
             using (var session = await systemContext.GetAdminSessionAsync())
             {
                 session.StartTransaction();
+                // AB#9629: own tenant - the test backs this tenant up and restores it as a second tenant (tenant
+                // restore path).
                 await systemContext.CreateChildTenantAsync(session, originalTenantId, originalTenantId);
                 await session.CommitTransactionAsync();
             }

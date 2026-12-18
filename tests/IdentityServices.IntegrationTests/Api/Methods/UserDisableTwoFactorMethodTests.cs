@@ -40,24 +40,26 @@ public class UserDisableTwoFactorMethodTests : IntegrationTestBase, IAsyncDispos
 
     private readonly WebApplicationFactory<Program> _host;
     private readonly WebApplicationFactory<Program> _revocationFails;
-    private readonly ConcurrentQueue<CapturedEvent> _events = new();
-    private readonly CapturingLoggerProvider _logs = new();
+    private readonly ConcurrentQueue<CapturedEvent> _events;
+    private readonly CapturingLoggerProvider _logs;
 
     public UserDisableTwoFactorMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _host = factory.WithWebHostBuilder(b => Configure(b, revocationFails: false));
-        _revocationFails = factory.WithWebHostBuilder(b => Configure(b, revocationFails: true));
+        // AB#9629 (L3): both hosts are built once for the class (Configure captures only the shared event queue and log
+        // provider below, no per-test state); each test starts with an empty queue and log.
+        _events = factory.GetOrCreateShared("events", () => new ConcurrentQueue<CapturedEvent>());
+        _logs = factory.GetOrCreateShared("logs", () => new CapturingLoggerProvider());
+        _events.Clear();
+        _logs.Messages.Clear();
+        _host = factory.SharedWithWebHostBuilder("enabled", b => Configure(b, revocationFails: false));
+        _revocationFails = factory.SharedWithWebHostBuilder("revocation-fails", b => Configure(b, revocationFails: true));
     }
 
-    /// <summary>
-    ///     Each test builds its own hosts (<see cref="_host" />, <see cref="_revocationFails" />); dispose them
-    ///     with the test, otherwise every test's hosts stay alive until the class ends.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>The hosts are shared by the class (AB#9629) and end with its factory.</summary>
+    public ValueTask DisposeAsync()
     {
-        await _host.DisposeAsync();
-        await _revocationFails.DisposeAsync();
         GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
     }
 
     private void Configure(Microsoft.AspNetCore.Hosting.IWebHostBuilder b, bool revocationFails)

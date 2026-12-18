@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     against a real MongoDB (Testcontainers). Each test uses its own child tenant; the fixture registers no
 ///     blueprint catalog, so roles and the TenantOwners group are materialised in-test at their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");
@@ -42,6 +41,8 @@ public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<I
     [Fact]
     public async Task ExistingTenant_TenantOwnersAndOctosystemMappingsGetSecretManagement_NothingElseChanges()
     {
+        // AB#9629: own tenant - materialises TenantOwners and the roles at their fixed blueprint rtIds and runs the
+        // once-per-tenant grant, whose marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, SecretManagementRtId, CommonConstants.SecretManagementRole);
@@ -86,6 +87,8 @@ public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<I
     [Fact]
     public async Task SecondRun_ChangesNothing_AndAnOperatorRemovalIsNotUndone()
     {
+        // AB#9629: own tenant - materialises TenantOwners and the roles at their fixed blueprint rtIds and runs the
+        // once-per-tenant grant, whose marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, SecretManagementRtId, CommonConstants.SecretManagementRole);
@@ -108,6 +111,8 @@ public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<I
     [Fact]
     public async Task AlreadyHeldRole_IsNotWrittenTwice()
     {
+        // AB#9629: own tenant - materialises TenantOwners and the roles at their fixed blueprint rtIds and runs the
+        // once-per-tenant grant, whose marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, SecretManagementRtId, CommonConstants.SecretManagementRole);
@@ -125,6 +130,7 @@ public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<I
     [Fact]
     public async Task RoleMissing_WritesNothingAndNoMarker_ThenRunsOnceTheRoleExists()
     {
+        // AB#9629: own tenant - asserts that SecretManagement is missing in the tenant and no grant marker is recorded.
         var (tenantContext, repo) = await CreateTenantAsync();
         var owners = await InsertGroupAsync(repo, TenantOwnersRtId, "TenantOwners");
 
@@ -140,6 +146,7 @@ public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<I
     [Fact]
     public async Task TenantWithoutTenantOwners_StillExtendsMappings_ButRecordsNoMarker()
     {
+        // AB#9629: own tenant - asserts a tenant without the TenantOwners group and without the grant marker.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, SecretManagementRtId, CommonConstants.SecretManagementRole);
@@ -159,6 +166,8 @@ public class TenantOwnersSecretManagementGrantIntegrationTests : IClassFixture<I
     [Fact]
     public async Task TenantSetup_RunsTheGrant()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path) on a tenant whose grant marker is
+        // not set yet.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, SecretManagementRtId, CommonConstants.SecretManagementRole);

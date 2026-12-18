@@ -48,21 +48,62 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         Arrangements = new();
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly List<RecordedEvent> _events = [];
-    private volatile bool _failWrites;
+    private readonly EventCapture _capture;
+    private readonly List<RecordedEvent> _events;
 
     public CrossTenantGrantAuditTests(CustomWebApplicationFactory factory) : base(factory)
+    {
+        // AB#9629 (L3): one host for the class; the event capture it is built with is shared and reset per test.
+        _capture = factory.GetOrCreateShared("events", () => new EventCapture());
+        _events = _capture.Events;
+        lock (_events)
+        {
+            _events.Clear();
+        }
+
+        _capture.FailWrites = false;
+        var capture = _capture;
+        _host = factory.SharedWithWebHostBuilder("host", b => b.ConfigureTestServices(services =>
+            services.AddSingleton(CreateEventRepository(capture))));
+    }
+
+    /// <summary>The host is shared by the class (AB#9629) and ends with its factory.</summary>
+    public void Dispose() => GC.SuppressFinalize(this);
+
+    /// <summary>The events of the running test, and whether the event store fails (reset per test, AB#9629).</summary>
+    private sealed class EventCapture
+    {
+        private volatile bool _failWrites;
+
+        public List<RecordedEvent> Events { get; } = [];
+
+        public bool FailWrites
+        {
+            get => _failWrites;
+            set => _failWrites = value;
+        }
+
+        public void Record(RecordedEvent e)
+        {
+            lock (Events)
+            {
+                Events.Add(e);
+            }
+        }
+    }
+
+    private static IEventRepository CreateEventRepository(EventCapture capture)
     {
         var events = Substitute.For<IEventRepository>();
         events.StoreEventAsync(default!, default, default, default!, default, default, default)
             .ReturnsForAnyArgs(call =>
             {
-                if (_failWrites)
+                if (capture.FailWrites)
                 {
                     return Task.FromException(new InvalidOperationException("event store down"));
                 }
 
-                Record(new RecordedEvent(call.ArgAt<string>(0), call.ArgAt<RtEventLevelsEnum>(2),
+                capture.Record(new RecordedEvent(call.ArgAt<string>(0), call.ArgAt<RtEventLevelsEnum>(2),
                     call.ArgAt<string>(3), call.ArgAt<string?>(4),
                     (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
                     .ToDictionary(d => d.Key, d => d.Value)));
@@ -71,20 +112,17 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         events.StoreErrorEvent(default!, default, default!, default)
             .ReturnsForAnyArgs(call =>
             {
-                if (_failWrites)
+                if (capture.FailWrites)
                 {
                     return Task.FromException(new InvalidOperationException("event store down"));
                 }
 
-                Record(new RecordedEvent(call.ArgAt<string>(0), RtEventLevelsEnum.Error, call.ArgAt<string>(2), null,
-                    []));
+                capture.Record(new RecordedEvent(call.ArgAt<string>(0), RtEventLevelsEnum.Error,
+                    call.ArgAt<string>(2), null, []));
                 return Task.CompletedTask;
             });
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services => services.AddSingleton(events)));
+        return events;
     }
-
-    /// <summary>Every test builds its own derived host; dispose it (inotify instances, AB#8019).</summary>
-    public void Dispose() => _host.Dispose();
 
     // ------------------------------------------------------------------ lookup
 
@@ -207,11 +245,14 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         // stored, no event is written. AB#8436: a mapping naming U that exists from before the gate (inserted directly)
         // still records its change and removal in T only.
         var a = await ArrangeAsync();
+        // AB#9629: own tenant - asserts that no audit event at all lands in the foreign tenant U.
         var foreign = await ForeignTenantAsync();
         var caller = NewCallerName();
         var client = AdminClient(caller);
         var fabricated = $"fake{Guid.NewGuid():N}"[..20];
         var user = await InsertUserAsync(foreign, "nope");
+        // the host knows both tenants, so the refusal below is the missing ancestry, not an unknown tenant
+        await _host.ShouldKnowTenantsInItsCachedRegistryAsync(a.Target, foreign);
 
         var create = await client.PostAsJsonAsync($"/{a.Target}/v1/ExternalTenantUserMappings",
             new CreateExternalTenantUserMappingDto
@@ -247,6 +288,7 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         // Before U lists T, a grant naming U is refused; after U's administrator puts T on U's allow-list, it is stored
         // and reaches U as well.
         var a = await ArrangeAsync();
+        // AB#9629: own tenant - puts T on U's allow-list, which decides every grant naming U.
         var foreign = await ForeignTenantAsync();
         var caller = NewCallerName();
         var client = AdminClient(caller);
@@ -449,7 +491,7 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
         var grantUser = await InsertUserAsync(a.Source, "fail");
         var exchangeUser = await InsertUserAsync(NormalizedSystemTenantId, "failx");
         await GrantWithRoleAsync(a.Target, NormalizedSystemTenantId, exchangeUser);
-        _failWrites = true;
+        _capture.FailWrites = true;
 
         (await LookupAsync(caller, a.Target, a.Source, a.Alice.UserName)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await LookupAsync(caller, a.Target, a.Source, "nobody-at-all")).StatusCode.Should()
@@ -510,14 +552,6 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
     {
         /// <summary>Message and all details as one text, for "never contains" assertions.</summary>
         public string Text => Message + " " + string.Join(" ", Details.Select(d => $"{d.Key}={d.Value}"));
-    }
-
-    private void Record(RecordedEvent e)
-    {
-        lock (_events)
-        {
-            _events.Add(e);
-        }
     }
 
     private List<RecordedEvent> Snapshot()
@@ -653,19 +687,8 @@ public class CrossTenantGrantAuditTests : IntegrationTestBase, IDisposable
     /// <summary>The services read tenants through the cached registry; wait until it knows a tenant created a moment ago.</summary>
     private async Task WaitUntilRegistryKnowsAsync(string tenantId)
     {
-        var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            using var scope = CreateScope();
-            if (await scope.ServiceProvider.IsTenantKnownAsync(tenantId))
-            {
-                return;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        }
-
-        throw new InvalidOperationException($"Tenant '{tenantId}' did not appear in the tenant registry");
+        // The shared hosts of this class keep their own registry snapshot: wait until they know the tenant too.
+        await Factory.WaitUntilTenantKnownAsync(tenantId, TestContext.Current.CancellationToken);
     }
 
     private async Task<ITenantRepository> RepositoryOfAsync(string tenantId)

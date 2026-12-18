@@ -25,7 +25,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     AB#8305: the cleanup of rights-less cross-tenant shadow users (Off / DryRun / Apply) against a real MongoDB
 ///     (Testcontainers). Each test uses its own child tenants.
 /// </summary>
-[Collection("Sequential")]
 public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
@@ -104,6 +103,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task DryRun_ReportsTheCandidateAndEveryKeptUsersReason_AndWritesNothing()
     {
+        // AB#9629: own tenant - the dry run reports every xt_ user of the tenant and compares a snapshot of the whole
+        // tenant.
         var t = await ArrangeTenantAsync();
         var before = await SnapshotAsync(t.Repo);
         var audits = new List<string>();
@@ -130,6 +131,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task Apply_DeletesExactlyTheDryRunCandidates_AuditsEach_AndARerunFindsNothing()
     {
+        // AB#9629: own tenant - the cleanup deletes every rights-less shadow user and empty mapping of the tenant and
+        // the test asserts the exact Deleted lists.
         var t = await ArrangeTenantAsync();
         var dryRun = (await RunAsync(ShadowUserCleanupMode.DryRun, [], (t.TenantId, t.Repo))).Single();
         var audits = new List<string>();
@@ -163,6 +166,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task Apply_KeepsAUserThatIsTheSourceOfAMappingInAnotherTenant()
     {
+        // AB#9629: own tenant - parent and a second tenant holding a mapping whose source is the parent's candidate;
+        // the cleanup runs over both tenants and asserts per tenant.
         var parent = await ArrangeTenantAsync();
         var (childId, childRepo) = await CreateTenantAsync();
         var parentShadowName = await UserNameAsync(parent.Repo, parent.Candidate);
@@ -178,6 +183,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task Apply_DeletesAnEmptyAutoCreatedMappingWithItsUser_AndARoleGrantingMappingKeepsItsUser()
     {
+        // AB#9629: own tenant - the cleanup deletes every rights-less shadow user and empty mapping of the tenant and
+        // the test asserts the exact Deleted lists.
         var (tenantId, repo) = await CreateTenantAsync();
         var role = OctoObjectId.GenerateNewId();
         await InsertAsync(repo, new RtRole { RtId = role, Name = "Owner", NormalizedName = "OWNER" });
@@ -207,6 +214,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
         // kept xt_karlplus_xt_accountingmanagement_xt_octosystem_<n> both match the empty mapping
         // accountingmanagement/xt_octosystem_<n>. The kept user has its own role-granting mapping, so the empty one
         // belongs to the candidate alone and goes with it.
+        // AB#9629: own tenant - the cleanup deletes every rights-less shadow user and empty mapping of the tenant and
+        // the test asserts the exact Deleted lists.
         var (tenantId, repo) = await CreateTenantAsync();
         var role = OctoObjectId.GenerateNewId();
         await InsertAsync(repo, new RtRole { RtId = role, Name = "Owner", NormalizedName = "OWNER" });
@@ -250,6 +259,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     public async Task Apply_AMappingInAGroupWhoseChildGroupHoldsARole_KeepsItsUser_ARoleLessGroupTreeDoesNot()
     {
         // Same walk as GroupRoleResolver at token time: a group grants the roles of its ChildGroup targets.
+        // AB#9629: own tenant - the cleanup deletes every rights-less shadow user and empty mapping of the tenant and
+        // the test asserts the exact Deleted lists.
         var (tenantId, repo) = await CreateTenantAsync();
         var role = OctoObjectId.GenerateNewId();
         await InsertAsync(repo, new RtRole { RtId = role, Name = "Owner", NormalizedName = "OWNER" });
@@ -287,6 +298,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task Apply_OAuthTokensAndAuthorizationsDoNotKeepARightsLessUser_AndAreRevokedWithIt()
     {
+        // AB#9629: own tenant - the cleanup deletes every rights-less shadow user and empty mapping of the tenant and
+        // the test asserts the exact Deleted lists.
         var (tenantId, repo) = await CreateTenantAsync();
         var role = OctoObjectId.GenerateNewId();
         await InsertAsync(repo, new RtRole { RtId = role, Name = "SomeRole", NormalizedName = "SOMEROLE" });
@@ -351,6 +364,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task DryRunAndApply_LogNoUserRtId_TheAuditKeepsIt()
     {
+        // AB#9629: own tenant - a dry run and an apply over the whole tenant; the log is checked for every user rtId of
+        // it.
         var t = await ArrangeTenantAsync();
         var audits = new List<string>();
         var log = new Shared.TestUtilities.Fakes.CapturingLogger<ShadowUserCleanupIntegrationTests>();
@@ -378,6 +393,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task AFailingTenant_IsLogged_AndTheOtherTenantsAreStillCleanedUp()
     {
+        // AB#9629: own tenant - a tenant to clean and a tenant the simulated failure hits; the job runs over both and
+        // asserts the exact Deleted list of the good one.
         var good = await ArrangeTenantAsync();
         var (brokenId, brokenRepo) = await CreateTenantAsync();
 
@@ -396,6 +413,8 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
     [Fact]
     public async Task UnreadableMappingsOfOneTenant_DowngradeApplyToDryRun_ForAllTenants()
     {
+        // AB#9629: own tenant - its candidates must survive the downgraded run; another test's Apply on a shared tenant
+        // would delete them.
         var good = await ArrangeTenantAsync();
         var broken = Substitute.For<ITenantRepository>();
         broken.When(r => r.GetSessionAsync()).Do(_ => throw new InvalidOperationException("unreachable"));
@@ -445,7 +464,7 @@ public class ShadowUserCleanupIntegrationTests : IClassFixture<IdentityServicesF
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
         var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(systemContext.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
 
         var tenantId = $"xtclean-{Guid.NewGuid():N}"[..24];
         using (var session = await systemContext.GetAdminSessionAsync())

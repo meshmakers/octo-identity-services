@@ -32,37 +32,76 @@ public abstract class GroupMethodTestBase : IntegrationTestBase, IDisposable
 {
     protected const string UserManagement = "UserManagement";
 
-    private readonly List<(string Category, string Level, Dictionary<string, string> Details)> _events = [];
+    private readonly List<(string Category, string Level, Dictionary<string, string> Details)> _events;
+    private readonly bool _ownsHost;
     protected readonly WebApplicationFactory<Program> Host;
 
     protected GroupMethodTestBase(CustomWebApplicationFactory factory, Action<IServiceCollection>? configure = null)
         : base(factory)
     {
-        var events = Substitute.For<IEventRepository>();
-        events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
-                Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
-                Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
-            .Do(call =>
+        // AB#9629 (L3): the host of a test class without its own configuration is built once for the class and shared by
+        // its tests; the audit events it captures are reset by each test. A configuration of its own gets its own host.
+        var capture = configure == null
+            ? factory.GetOrCreateShared("group-method-events", () => new EventCapture())
+            : new EventCapture();
+        capture.Reset();
+        _events = capture.Events;
+        _ownsHost = configure != null;
+        Host = configure == null
+            ? factory.SharedWithWebHostBuilder("group-method-events",
+                b => b.ConfigureTestServices(services => services.AddSingleton(capture.Repository)))
+            : factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
             {
-                lock (_events)
-                {
-                    _events.Add((call.ArgAt<string?>(4) ?? "", call.ArgAt<RtEventLevelsEnum>(2).ToString(),
-                        (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
-                        .ToDictionary(d => d.Key, d => d.Value)));
-                }
-            });
-        events.When(e => e.StoreErrorEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
-            Arg.Any<RtEntityId?>())).Do(_ => { });
-
-        Host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.AddSingleton(events);
-            configure?.Invoke(services);
-        }));
+                services.AddSingleton(capture.Repository);
+                configure(services);
+            }));
     }
 
-    /// <summary>Every test instance builds its own derived host; an undisposed host keeps its configuration file watchers.</summary>
-    public void Dispose() => Host.Dispose();
+    /// <summary>A host of its own (a test class with its own configuration) ends with the test.</summary>
+    public void Dispose()
+    {
+        if (_ownsHost)
+        {
+            Host.Dispose();
+        }
+
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>The event log substitute of a host and the events it captured.</summary>
+    private sealed class EventCapture
+    {
+        public List<(string Category, string Level, Dictionary<string, string> Details)> Events { get; } = [];
+        public IEventRepository Repository { get; } = Substitute.For<IEventRepository>();
+
+        public EventCapture()
+        {
+            Repository.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
+                    Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
+                    Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
+                .Do(call =>
+                {
+                    lock (Events)
+                    {
+                        Events.Add((call.ArgAt<string?>(4) ?? "", call.ArgAt<RtEventLevelsEnum>(2).ToString(),
+                            (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
+                            .ToDictionary(d => d.Key, d => d.Value)));
+                    }
+                });
+            Repository.When(e => e.StoreErrorEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
+                Arg.Any<RtEntityId?>())).Do(_ => { });
+        }
+
+        public void Reset()
+        {
+            lock (Events)
+            {
+                Events.Clear();
+            }
+
+            Repository.ClearReceivedCalls();
+        }
+    }
 
     protected static CkMethodPrincipal Admin() => new(Guid.NewGuid().ToString("N"), [UserManagement], ["octo_api"]);
 

@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     Each test uses its own child tenant. The fixture registers no blueprint catalog, so the clients are inserted
 ///     in-test in the shape a tenant provisioned before blueprint 1.8.0 holds them.
 /// </summary>
-[Collection("Sequential")]
 public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string DeviceCode = "urn:ietf:params:oauth:grant-type:device_code";
@@ -39,6 +38,8 @@ public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task ExistingClientWithOnlyDeviceCode_GetsTheGrant_AndNothingElseChanges()
     {
+        // AB#9629: own tenant - inserts the tenant's one octo-cli client and runs the once-per-tenant grant, whose
+        // marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         var octoCli = await InsertClientAsync(repo, "octo-cli", DeviceCode);
 
@@ -58,6 +59,8 @@ public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task OtherClients_AreNeverTouched()
     {
+        // AB#9629: own tenant - inserts the tenant's one octo-cli client and runs the once-per-tenant grant, whose
+        // marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertClientAsync(repo, "octo-cli", DeviceCode);
         var other = await InsertClientAsync(repo, "octo-studio", "authorization_code");
@@ -72,6 +75,8 @@ public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task SecondRun_IsANoOp_ViaTheMarker()
     {
+        // AB#9629: own tenant - inserts the tenant's one octo-cli client and runs the once-per-tenant grant, whose
+        // marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         var octoCli = await InsertClientAsync(repo, "octo-cli", DeviceCode);
 
@@ -91,6 +96,8 @@ public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task ClientAlreadyHasTheGrant_NothingIsWritten_ButTheRunIsRecorded()
     {
+        // AB#9629: own tenant - inserts the tenant's one octo-cli client and runs the once-per-tenant grant, whose
+        // marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         var octoCli = await InsertClientAsync(repo, "octo-cli", DeviceCode, TokenExchange);
 
@@ -109,6 +116,7 @@ public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task ClientMissing_IsNoError_RecordsNoMarker_AndAddsTheGrantOnceTheClientExists()
     {
+        // AB#9629: own tenant - asserts a tenant without any octo-cli client and without the grant marker.
         var (tenantContext, repo) = await CreateTenantAsync();
 
         var first = await OctoCliTokenExchangeGrant.EnsureAsync(tenantContext, NullLogger.Instance);
@@ -123,6 +131,8 @@ public class OctoCliTokenExchangeGrantIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task TenantSetup_OnAnExistingTenant_AddsTheGrant()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path) on a tenant whose once-per-tenant
+        // marker is not set.
         var (_, repo) = await CreateTenantAsync();
         var tenantId = repo.TenantId;
         var octoCli = await InsertClientAsync(repo, "octo-cli", DeviceCode);

@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using IdentityServerPersistence.Configuration.Options;
+using IdentityServerPersistence.Services;
 using IdentityServerPersistence.SystemStores.DataProtection;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -80,7 +81,7 @@ public class DataProtectionKeyStore(
         var systemContext = scope.ServiceProvider.GetRequiredService<ISystemContext>();
         var repository = systemContext.GetSystemTenantRepositoryAsAdmin();
 
-        var keys = await LoadAllKeysAsync(repository);
+        var keys = await LoadAllKeysAsync(systemContext, repository);
 
         // The bootstrap guard mirrors StoreElementAsync. Skipping the seed does NOT set the
         // _seedAttempted latch, so the legacy import still happens on the first load after the
@@ -88,20 +89,66 @@ public class DataProtectionKeyStore(
         if (keys.Count == 0 && await systemContext.IsSystemTenantExistingAsync())
         {
             await TrySeedFromLegacyFilesAsync(repository);
-            keys = await LoadAllKeysAsync(repository);
+            keys = await LoadAllKeysAsync(systemContext, repository);
         }
 
         return keys.Select(k => XElement.Parse(k.XmlData)).ToList();
     }
 
-    private static async Task<List<RtDataProtectionKey>> LoadAllKeysAsync(ITenantRepository repository)
+    private static async Task<List<RtDataProtectionKey>> LoadAllKeysAsync(ISystemContext systemContext,
+        ITenantRepository repository)
     {
-        using var session = await repository.GetSessionAsync();
-        session.StartTransaction();
-        var result = await repository.GetRtEntitiesByTypeAsync<RtDataProtectionKey>(session,
-            RtEntityQueryOptions.Create());
-        await session.CommitTransactionAsync();
-        return result.Items.Where(IsIdentityKey).ToList();
+        try
+        {
+            using var session = await repository.GetSessionAsync();
+            session.StartTransaction();
+            var result = await repository.GetRtEntitiesByTypeAsync<RtDataProtectionKey>(session,
+                RtEntityQueryOptions.Create());
+            await session.CommitTransactionAsync();
+            return result.Items.Where(IsIdentityKey).ToList();
+        }
+        catch (CkCacheException ex)
+        {
+            if (await IsIdentityModelMissingAsync(repository))
+            {
+                throw KeyRingReadBeforeIdentityModel(systemContext.TenantId, ex);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     The message of a key-ring read in a system tenant that has no Available System.Identity CK model yet
+    ///     (AB#10878): the key type does not exist there, so the read can neither find keys nor tell that there are
+    ///     none. It never answers with an empty key ring - ASP.NET would create and persist a new key, which logs every
+    ///     user out once the real key ring is readable again. Diagnostics only: a production system tenant always has
+    ///     the model before a key-ring read; the host's setup imports it into a freshly created one.
+    /// </summary>
+    internal static InvalidOperationException KeyRingReadBeforeIdentityModel(string tenantId, Exception inner) =>
+        new($"The Data Protection key ring cannot be read yet: the system tenant '{tenantId}' has no Available " +
+            $"CK model '{SystemIdentityCkIds.CkModelId.Name}' (not imported yet, or its import is running). The " +
+            "key ring is read again on the next Data Protection use.", inner);
+
+    /// <summary>
+    ///     True when the system tenant has no Available System.Identity CK model. Runs only after a key-type miss, so
+    ///     the normal read costs nothing extra; a failure of the check itself keeps the original exception.
+    /// </summary>
+    private static async Task<bool> IsIdentityModelMissingAsync(ITenantRepository repository)
+    {
+        try
+        {
+            using var session = await repository.GetSessionAsync();
+            var models = await repository.GetCkModelsAsync(session, null, RtEntityQueryOptions.Create());
+            return CkModelCompatibility.Evaluate(SystemIdentityCkIds.CkModelId,
+                    models.Items.Select(m => (m.Id, m.ModelState))).State ==
+                CkModelCompatibilityState.NotInstalled;
+        }
+        catch (Exception checkException)
+        {
+            Logger.Debug(checkException, "System.Identity model check after a key-ring read miss failed");
+            return false;
+        }
     }
 
     /// <summary>
@@ -309,7 +356,7 @@ public class DataProtectionKeyStore(
         }
 
         var repository = systemContext.GetSystemTenantRepositoryAsAdmin();
-        var keys = await LoadAllKeysAsync(repository);
+        var keys = await LoadAllKeysAsync(systemContext, repository);
 
         var unreadable = new List<string>();
         foreach (var key in keys)

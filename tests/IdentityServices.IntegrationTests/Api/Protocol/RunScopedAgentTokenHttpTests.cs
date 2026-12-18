@@ -70,17 +70,21 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
     private static readonly string[] CreatedRoles = [SharedRole, AgentOnlyRole, UserOnlyRole];
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly IIdentityAuditService _audit = Substitute.For<IIdentityAuditService>();
+    private readonly IIdentityAuditService _audit;
     private readonly List<OctoObjectId> _createdScopeIds = [];
     private readonly List<string> _createdRoles = [];
     private OctoObjectId? _userRtId;
 
     public RunScopedAgentTokenHttpTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        // AB#9629 (L3): one host for the whole class; the audit substitute it is built with is reset per test.
+        var audit = factory.GetOrCreateShared("audit", () => Substitute.For<IIdentityAuditService>());
+        audit.ClearReceivedCalls();
+        _audit = audit;
+        _host = factory.SharedWithWebHostBuilder("audit", b => b.ConfigureTestServices(services =>
         {
             services.RemoveAll<IIdentityAuditService>();
-            services.AddSingleton(_audit);
+            services.AddSingleton(audit);
         }));
     }
 
@@ -120,8 +124,6 @@ public sealed class RunScopedAgentTokenHttpTests : IntegrationTestBase, IAsyncLi
                 }
             }
         }
-
-        await _host.DisposeAsync();
     }
 
     // ---------- the two admitted requests ----------

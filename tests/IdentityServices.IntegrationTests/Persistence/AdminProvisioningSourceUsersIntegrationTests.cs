@@ -46,6 +46,7 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
         var userName = $"pick-{marker}@example.io";
         await SeedUserInSystemTenantAsync(userName, userName);
 
+        // AB#9629: own tenant - not converted in this story; candidate for sharing (follow-up).
         var childTenantId = await CreateChildTenantWithParentProviderAsync(
             $"child-src-{Guid.NewGuid():N}"[..24], systemContext.TenantId);
 
@@ -72,6 +73,7 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
         var shadowUserName = $"xt_octosystem_shadow-{marker}@example.io";
         await SeedUserInSystemTenantAsync(shadowUserName, shadowUserName);
 
+        // AB#9629: own tenant - not converted in this story; candidate for sharing (follow-up).
         var childTenantId = await CreateChildTenantWithParentProviderAsync(
             $"child-xt-{Guid.NewGuid():N}"[..24], systemContext.TenantId);
 
@@ -200,11 +202,7 @@ public class AdminProvisioningSourceUsersIntegrationTests : IClassFixture<Identi
         return ((result.Result as OkObjectResult)!.Value as IEnumerable<ProvisioningSourceUserDto>)!.ToList();
     }
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private async Task<string> CreateChildTenantAsync(string tenantId)
     {

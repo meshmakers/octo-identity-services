@@ -21,7 +21,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     the way the blueprint apply does it: the shipped seed files are imported with the Upsert strategy. The blueprint
 ///     applies the same seed to the system tenant and every child tenant.
 /// </summary>
-[Collection("Sequential")]
 public class BootstrapLlmInvokeScopeUpgradeIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string LlmScope = "ai.llm.invoke";

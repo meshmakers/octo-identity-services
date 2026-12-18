@@ -15,6 +15,7 @@ using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Authorization;
 using Meshmakers.Octo.Services.Notifications.Generated.System.Notification.v2;
 using Meshmakers.Octo.Services.Notifications.Services;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -41,31 +42,28 @@ public class UserPasswordRestMethodFacadeTests : IntegrationTestBase, IDisposabl
     private const string UserManagement = "UserManagement";
     private const string OldPassword = "Test123!";
 
-    private readonly ConcurrentQueue<Dictionary<string, string>> _methodAudit = new();
-    private readonly ConcurrentQueue<string> _auditMessages = new();
-    private readonly CapturingLoggerProvider _logs = new();
+    private readonly ConcurrentQueue<Dictionary<string, string>> _methodAudit;
+    private readonly ConcurrentQueue<string> _auditMessages;
+    private readonly CapturingLoggerProvider _logs;
     private readonly ConcurrentQueue<string> _activityTags = new();
     private readonly ActivityListener _activities;
-    private readonly IEventRepository _events = Substitute.For<IEventRepository>();
-    private readonly IDistributionEventHubService _eventHub = Substitute.For<IDistributionEventHubService>();
-    private readonly IUserEmailInteractionService _mail = Substitute.For<IUserEmailInteractionService>();
+    private readonly IEventRepository _events;
+    private readonly IDistributionEventHubService _eventHub;
+    private readonly IUserEmailInteractionService _mail;
     private readonly List<WebApplicationFactory<Program>> _hosts = [];
 
     public UserPasswordRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
-                Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
-                Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
-            .Do(call =>
-            {
-                var details = (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
-                    .ToDictionary(d => d.Key, d => d.Value);
-                _auditMessages.Enqueue(call.ArgAt<string>(3) + " " + string.Join(";", details.Select(d => d.Key + "=" + d.Value)));
-                if (call.ArgAt<string?>(4) == IdentityMethodAuditWriter.Category)
-                {
-                    _methodAudit.Enqueue(details);
-                }
-            });
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); the captures and substitutes it is
+        // built with are shared and reset per test.
+        var shared = factory.GetOrCreateShared("state", () => new SharedState());
+        shared.Reset();
+        _methodAudit = shared.MethodAudit;
+        _auditMessages = shared.AuditMessages;
+        _logs = shared.Logs;
+        _events = shared.Events;
+        _eventHub = shared.EventHub;
+        _mail = shared.Mail;
         _activities = new ActivityListener
         {
             ShouldListenTo = _ => true,
@@ -82,9 +80,56 @@ public class UserPasswordRestMethodFacadeTests : IntegrationTestBase, IDisposabl
         ActivitySource.AddActivityListener(_activities);
     }
 
+    /// <summary>The captures and substitutes of the class's shared hosts (AB#9629).</summary>
+    private sealed class SharedState
+    {
+        public SharedState()
+        {
+            Events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
+                    Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
+                    Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
+                .Do(call =>
+                {
+                    var details = (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
+                        .ToDictionary(d => d.Key, d => d.Value);
+                    AuditMessages.Enqueue(call.ArgAt<string>(3) + " " + string.Join(";", details.Select(d => d.Key + "=" + d.Value)));
+                    if (call.ArgAt<string?>(4) == IdentityMethodAuditWriter.Category)
+                    {
+                        MethodAudit.Enqueue(details);
+                    }
+                });
+        }
+
+        public ConcurrentQueue<Dictionary<string, string>> MethodAudit { get; } = new();
+
+        public ConcurrentQueue<string> AuditMessages { get; } = new();
+
+        public CapturingLoggerProvider Logs { get; } = new();
+
+        public IEventRepository Events { get; } = Substitute.For<IEventRepository>();
+
+        public IDistributionEventHubService EventHub { get; } = Substitute.For<IDistributionEventHubService>();
+
+        public IUserEmailInteractionService Mail { get; } = Substitute.For<IUserEmailInteractionService>();
+
+        public void Reset()
+        {
+            MethodAudit.Clear();
+            AuditMessages.Clear();
+            Logs.Messages.Clear();
+            Events.ClearReceivedCalls();
+            EventHub.ClearReceivedCalls();
+            Mail.ClearReceivedCalls();
+        }
+    }
+
     public static TheoryData<string> PasswordMethodSwitch => new() { "false", "true" };
 
-    /// <summary>Every derived host keeps configuration file watchers; dispose them (CI allows 128 inotify instances).</summary>
+    /// <summary>
+    ///     The hosts of a configuration are shared by the class (AB#9629) and end with its factory; a host a test builds
+    ///     with its own services is disposed here (every host keeps configuration file watchers, CI allows 128 inotify
+    ///     instances).
+    /// </summary>
     public void Dispose()
     {
         _activities.Dispose();
@@ -371,10 +416,19 @@ public class UserPasswordRestMethodFacadeTests : IntegrationTestBase, IDisposabl
 
     #region Helpers
 
+    /// <summary>
+    ///     The host of a configuration, shared by the tests of this class (AB#9629, L3); a test that adds its own services
+    ///     gets a host of its own.
+    /// </summary>
     private WebApplicationFactory<Program> Host(string? enablePasswordMethods = null,
         Action<IServiceCollection>? configureServices = null)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        var events = _events;
+        var eventHub = _eventHub;
+        var mail = _mail;
+        var logs = _logs;
+
+        void Configure(IWebHostBuilder b)
         {
             if (enablePasswordMethods != null)
             {
@@ -392,15 +446,22 @@ public class UserPasswordRestMethodFacadeTests : IntegrationTestBase, IDisposabl
                     services.Remove(descriptor);
                 }
 
-                services.AddSingleton(_events);
+                services.AddSingleton(events);
                 services.RemoveAll<IDistributionEventHubService>();
-                services.AddSingleton(_eventHub);
+                services.AddSingleton(eventHub);
                 services.RemoveAll<IUserEmailInteractionService>();
-                services.AddSingleton(_mail);
-                services.AddLogging(l => l.AddProvider(_logs));
+                services.AddSingleton(mail);
+                services.AddLogging(l => l.AddProvider(logs));
                 configureServices?.Invoke(services);
             });
-        });
+        }
+
+        if (configureServices == null)
+        {
+            return Factory.SharedWithWebHostBuilder($"passwordMethods={enablePasswordMethods ?? "default"}", Configure);
+        }
+
+        var host = Factory.WithWebHostBuilder(Configure);
         _hosts.Add(host);
         return host;
     }

@@ -1,5 +1,7 @@
 using System.Reflection;
+using FluentAssertions;
 using IdentityServerPersistence.Services;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -36,5 +38,20 @@ internal static class TenantRegistryTestSupport
         }
 
         return await services.GetRequiredService<ITenantRegistry>().TryGetRepositoryAsync(tenantId) != null;
+    }
+
+    /// <summary>
+    ///     AB#9629: asserts that the cached registry snapshot of <paramref name="host" /> (no miss refresh) lists every one
+    ///     of <paramref name="tenantIds" />. A refusal test calls it before the refused call, so the refusal it asserts
+    ///     comes from the rule under test and not from a tenant the host does not know yet (both answer
+    ///     <c>SOURCE_TENANT_NOT_PERMITTED</c>).
+    /// </summary>
+    public static async Task ShouldKnowTenantsInItsCachedRegistryAsync(this WebApplicationFactory<Program> host,
+        params string[] tenantIds)
+    {
+        using var scope = host.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<ITenantRegistry>().GetRegisteredTenantsAsync())
+            .Select(t => t.TenantId).Should().Contain(tenantIds,
+                "the host must know every tenant of the call before a refusal can be attributed to the rule under test");
     }
 }

@@ -52,7 +52,6 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
     private const string AdminSubject = "507f1f77bcf86cd799439021";
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly List<WebApplicationFactory<Program>> _otherHosts = [];
 
     public ClientProvisioningMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
@@ -61,12 +60,6 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
 
     public void Dispose()
     {
-        _host.Dispose();
-        foreach (var host in _otherHosts)
-        {
-            host.Dispose();
-        }
-
         GC.SuppressFinalize(this);
     }
 
@@ -475,6 +468,8 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
         using (var adminSession = await systemContext.GetAdminSessionAsync())
         {
             adminSession.StartTransaction();
+            // AB#9629: own tenant - asserts that nobody in the whole new tenant holds ClientProvisioning after its
+            // setup (SetupAsync path).
             await systemContext.CreateChildTenantAsync(adminSession, childTenantId, childTenantId);
             await adminSession.CommitTransactionAsync();
         }
@@ -559,9 +554,12 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
         return $"{Encode("{\"alg\":\"none\",\"typ\":\"JWT\"}")}.{Encode(JsonSerializer.Serialize(payload))}.";
     }
 
-    private WebApplicationFactory<Program> HostWith(string[] prefixes, string? secretRoleEnforcement = null)
-    {
-        var host = Factory.WithWebHostBuilder(b =>
+    /// <summary>
+    ///     The host of a prefix list and secret role enforcement, shared by the tests of this class (AB#9629, L3): its
+    ///     configuration holds no per-test state.
+    /// </summary>
+    private WebApplicationFactory<Program> HostWith(string[] prefixes, string? secretRoleEnforcement = null) =>
+        Factory.SharedWithWebHostBuilder($"prefixes={string.Join('|', prefixes)};secretRole={secretRoleEnforcement}", b =>
         {
             b.UseSetting("Methods:Identity:EnablePasswordMethods", "true");
             for (var i = 0; i < prefixes.Length; i++)
@@ -585,13 +583,6 @@ public class ClientProvisioningMethodTests : IntegrationTestBase, IDisposable
                 }
             });
         });
-        if (_host != null)
-        {
-            _otherHosts.Add(host);
-        }
-
-        return host;
-    }
 
     private Task<CkMethodOutcome<ClientCreateClientResult>> CreateAsync(string provisioner,
         ClientCreateClientParameters parameters, CancellationToken ct) =>

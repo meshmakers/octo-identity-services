@@ -28,7 +28,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     </para>
 ///     <para>Users are created in-test so assertions do not depend on the blueprint seed.</para>
 /// </remarks>
-[Collection("Sequential")]
 public class VerifiedIdentifierResolverIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
@@ -195,11 +194,7 @@ public class VerifiedIdentifierResolverIntegrationTests : IClassFixture<Identity
 
     private static string NewValue(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..24];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private (VerifiedIdentifierResolver resolver, ITenantRepository repo) CreateResolver()
     {

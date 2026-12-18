@@ -37,13 +37,21 @@ public class UserCreateUserMethodTests : IntegrationTestBase, IAsyncDisposable
     private static readonly string[] AdminRoles = ["UserManagement"];
 
     private readonly WebApplicationFactory<Program> _enabled;
-    private readonly ConcurrentQueue<CapturedEvent> _events = new();
-    private readonly CapturingLoggerProvider _logs = new();
-    private readonly IUserEmailInteractionService _mail = Substitute.For<IUserEmailInteractionService>();
+    private readonly ConcurrentQueue<CapturedEvent> _events;
+    private readonly CapturingLoggerProvider _logs;
+    private readonly IUserEmailInteractionService _mail;
 
     public UserCreateUserMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _enabled = factory.WithWebHostBuilder(b =>
+        // AB#9629 (L3): one host for the class; the event queue, log and mail substitute it is built with are shared and
+        // reset per test.
+        _events = factory.GetOrCreateShared("events", () => new ConcurrentQueue<CapturedEvent>());
+        _logs = factory.GetOrCreateShared("logs", () => new CapturingLoggerProvider());
+        _mail = factory.GetOrCreateShared("mail", () => Substitute.For<IUserEmailInteractionService>());
+        _events.Clear();
+        _logs.Messages.Clear();
+        _mail.ClearReceivedCalls();
+        _enabled = factory.SharedWithWebHostBuilder("enabled", b =>
         {
             // UseSetting reaches the host configuration before Program reads Methods:Identity.
             b.UseSetting("Methods:Identity:EnablePasswordMethods", "true");
@@ -79,14 +87,11 @@ public class UserCreateUserMethodTests : IntegrationTestBase, IAsyncDisposable
         });
     }
 
-    /// <summary>
-    ///     Each test builds its own host (<see cref="_enabled" />); dispose it with the test, otherwise every test's
-    ///     host stays alive until the class ends.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>The host is shared by the class (AB#9629) and ends with its factory.</summary>
+    public ValueTask DisposeAsync()
     {
-        await _enabled.DisposeAsync();
         GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

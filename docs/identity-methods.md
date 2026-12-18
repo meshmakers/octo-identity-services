@@ -290,7 +290,9 @@ the REST facade, a bus or GraphQL call without `SecretManagement` is refused); `
   secret is minted and stored as the mirror's own secret (description marker `octo:mirror-own-secret`, so the mirror sync and the reconciliation keep it);
   the clear text is only the result. Audit details never carry it or its hash.
 - **Audit:** one `Identity.Method` event per call: `clientId`, `childTenantId`, `enabled` (flag), `newlyProvisioned` (backfill), `reason` on a refusal.
-- REST facades and parity table: `docs/identity-rest-facades.md`. Tests: `Api/TenantApi/ClientMirrorRestMethodFacadeTests`,
+- REST facades and parity table: `docs/identity-rest-facades.md`. Tests: `Api/TenantApi/ClientMirrorRestMethodFacadeTests`, `Api/TenantApi/ClientMirrorStaleRemovalFacadeTests`,
+  `Api/TenantApi/ClientMirrorStaleRemovalRefusalFacadeTests`, `Api/TenantApi/ClientMirrorOutOfSubtreeReconciliationFacadeTests`,
+  `Api/TenantApi/ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests`,
   `Controllers/ClientMirrorControllerTests`, `Methods/IdentityMethodHostTests`, `Persistence/IdentityMethodDeclarationsIntegrationTests`.
 
 ## `Client.SetMirrorRoles` (System.Identity 3.9.0)
@@ -372,7 +374,7 @@ are the Feature's `Tenant.ProvisionAdmin`.
   `replacesGenericCreate` (a Major on the existing type, row M16; next major).
 - **Audit:** one `Identity.Method` event per call (`targetTenantId`, `sourceTenantId`, `mappingRtId`, `provisioningOutcome`, `reason`), plus the cross-tenant grant
   events (`Identity.CrossTenantGrantCreated/Changed/Removed`) as before, with the caller's stored user name (a service caller: its client id).
-- REST facades and parity table: `docs/identity-rest-facades.md`. Tests: `Api/TenantApi/AdminProvisioningRestMethodFacadeTests`, the controller-level
+- REST facades and parity table: `docs/identity-rest-facades.md`. Tests: `Api/TenantApi/AdminProvisioningRestMethodFacadeTests`, `Api/TenantApi/AdminProvisioningRoleGrantFacadeTests`, the controller-level
   persistence suites through `ProvisioningMethodTestFacade`, `Controllers/AdminProvisioningDeleteAuditTests`.
 
 ## Target data permission in the handlers

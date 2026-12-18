@@ -30,7 +30,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     is persisted so the setup does not grant it again. The fixture seeds no blueprint, so the TenantOwners group is
 ///     materialised in-test.
 /// </summary>
-[Collection("Sequential")]
 public class ScratchTenantCreatorGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
@@ -285,7 +284,7 @@ public class ScratchTenantCreatorGrantIntegrationTests : IClassFixture<IdentityS
     {
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
-        await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(systemContext.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
         return systemContext;
     }
 

@@ -51,6 +51,8 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     {
         var a = await ArrangeAsync();
         // A tenant that never touched the setting: no configuration row, exactly like every tenant before AB#8345.
+        // AB#9629: own tenant - asserts that a tenant that never touched the setting has no configuration row; the
+        // arrangement's target is the lookup target here, so it cannot be the untouched source as well.
         var untouched = await CreateTenantAsync("cgn");
         var bob = await InsertUserAsync(untouched, $"bob{Guid.NewGuid():N}"[..14]);
 
@@ -246,8 +248,9 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task Change_IsAuditedInTheSourceTenantOnly_AndAnUnchangedPutWritesNothing()
     {
-        // The source tenant is fresh: the shared arrangement's list is changed by other tests of this class.
-        var source = await CreateTenantAsync("cga");
+        // AB#9629: the list tenant is the arrangement's stranger, which is never a source of a lookup and whose own
+        // list no other test reads; the test writes the whole list first and reads only what it wrote.
+        var source = (await ArrangeAsync()).Stranger;
         var audit = Substitute.For<IIdentityAuditService>();
         using var host = Factory.WithWebHostBuilder(b =>
             b.ConfigureTestServices(services => services.AddSingleton(audit)));
@@ -278,7 +281,9 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task Get_And_Put_ReturnTheETagOfTheList()
     {
-        var source = await CreateTenantAsync("cge");
+        // AB#9629: the list tenant is the arrangement's stranger, which is never a source of a lookup and whose own
+        // list no other test reads; the test writes the whole list first and reads only what it wrote.
+        var source = (await ArrangeAsync()).Stranger;
         var admin = SourceAdmin(source);
 
         var initial = await admin.GetAsync(Url(source), TestContext.Current.CancellationToken);
@@ -297,7 +302,9 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task Put_WithStaleIfMatch_Is412_AndLeavesTheListUnchanged()
     {
-        var source = await CreateTenantAsync("cgp");
+        // AB#9629: the list tenant is the arrangement's stranger, which is never a source of a lookup and whose own
+        // list no other test reads; the test writes the whole list first and reads only what it wrote.
+        var source = (await ArrangeAsync()).Stranger;
         var first = SourceAdmin(source);
         var second = SourceAdmin(source);
         // Both administrators open the list.
@@ -322,7 +329,9 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [InlineData("other")]
     public async Task Put_WithNonMatchingIfMatch_Is412(string kind)
     {
-        var source = await CreateTenantAsync("cgw");
+        // AB#9629: the arrangement's target has no configuration row (the list lives only in the source tenant) and
+        // keeps none: a refused PUT writes nothing, which is what this test asserts.
+        var source = (await ArrangeAsync()).Target;
         var admin = SourceAdmin(source);
         var tag = ETagOf(await admin.GetAsync(Url(source), TestContext.Current.CancellationToken)).Tag;
         var ifMatch = kind switch
@@ -341,7 +350,9 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task Put_WithOneOfSeveralTagsOrStar_Matches()
     {
-        var source = await CreateTenantAsync("cgm");
+        // AB#9629: the list tenant is the arrangement's stranger, which is never a source of a lookup and whose own
+        // list no other test reads; the test writes the whole list first and reads only what it wrote.
+        var source = (await ArrangeAsync()).Stranger;
         var admin = SourceAdmin(source);
         var tag = ETagOf(await admin.GetAsync(Url(source), TestContext.Current.CancellationToken)).Tag;
 
@@ -355,7 +366,7 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task ParallelPuts_WithTheSameIfMatch_ExactlyOneWins()
     {
-        // A fresh tenant without the row: the parallel first writes also race on the insert.
+        // AB#9629: own tenant - a fresh tenant without the row: the parallel first writes also race on the insert.
         var source = await CreateTenantAsync("cgr");
         var tag = ETagOf(await SourceAdmin(source).GetAsync(Url(source), TestContext.Current.CancellationToken)).Tag;
 
@@ -373,7 +384,9 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task Put_WithoutIfMatch_ByDefault_StillReplaces_ForClientsThatDoNotSendItYet()
     {
-        var source = await CreateTenantAsync("cgl");
+        // AB#9629: the list tenant is the arrangement's stranger, which is never a source of a lookup and whose own
+        // list no other test reads; the test writes the whole list first and reads only what it wrote.
+        var source = (await ArrangeAsync()).Stranger;
 
         (await PutAsync(SourceAdmin(source), source, ["cgl-one"])).StatusCode.Should().Be(HttpStatusCode.OK);
 
@@ -384,6 +397,7 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task Put_WithoutIfMatch_WhenRequired_Is428_AndChangesNothing()
     {
+        // AB#9629: own tenant - asserts that no configuration row exists after the refused PUT and then writes one.
         var source = await CreateTenantAsync("cgq");
         using var host = Factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
             services.PostConfigure<OctoIdentityServicesOptions>(o => o.CrossTenantGrantPermissions.RequireIfMatch = true)));
@@ -403,7 +417,9 @@ public class CrossTenantGrantPermissionsTests : IntegrationTestBase
     [Fact]
     public async Task UnchangedPut_WritesNothing_NotEvenChangedByOrChangedAtUtc()
     {
-        var source = await CreateTenantAsync("cgn");
+        // AB#9629: the list tenant is the arrangement's stranger, which is never a source of a lookup and whose own
+        // list no other test reads; the test writes the whole list first and reads only what it wrote.
+        var source = (await ArrangeAsync()).Stranger;
         var first = await PutAsync(SourceAdmin(source), source, ["cgn-a", "cgn-b"]);
         first.StatusCode.Should().Be(HttpStatusCode.OK);
         var stored = await ReadConfigurationThroughTheEngineAsync(source);

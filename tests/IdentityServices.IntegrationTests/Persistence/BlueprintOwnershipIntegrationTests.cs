@@ -38,7 +38,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///         made up; no real credential appears in the repository.
 ///     </para>
 /// </remarks>
-[Collection("Sequential")]
 public class BlueprintOwnershipIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;

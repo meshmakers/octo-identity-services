@@ -21,7 +21,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     checks the seeded clients, data permissions and roles. The test fixtures register no blueprint catalog, so the catalog
 ///     resolution itself is not part of this test; the import path and the model are. The blueprint seeds no identity provider.
 /// </summary>
-[Collection("Sequential")]
 public class BootstrapFreshTenantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     // The five client seeds of System.Identity.Bootstrap (seed-data/clients/*.yaml, stable rtIds).
@@ -53,6 +52,7 @@ public class BootstrapFreshTenantIntegrationTests : IClassFixture<IdentityServic
         using (var session = await systemContext.GetAdminSessionAsync())
         {
             session.StartTransaction();
+            // AB#9629: own tenant - a fresh tenant: the first seed import and setup of a new tenant are the subject.
             await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             await session.CommitTransactionAsync();
         }

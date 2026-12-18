@@ -32,38 +32,49 @@ public class UserRoleMethodTests : IntegrationTestBase, IAsyncDisposable
     private const string UserManagement = "UserManagement";
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly List<(string Category, string Level, Dictionary<string, string> Details)> _events = [];
+    private readonly List<(string Category, string Level, Dictionary<string, string> Details)> _events;
 
     public UserRoleMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        var events = Substitute.For<IEventRepository>();
-        events.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
-                Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
-                Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
-            .Do(call =>
-            {
-                lock (_events)
-                {
-                    _events.Add((call.ArgAt<string?>(4) ?? "", call.ArgAt<RtEventLevelsEnum>(2).ToString(),
-                        (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
-                        .ToDictionary(d => d.Key, d => d.Value)));
-                }
-            });
+        // AB#9629 (L3): one host for the class; the event list and the event repository substitute it is built with are
+        // shared, the list is cleared per test.
+        var recorded = factory.GetOrCreateShared("events",
+            () => new List<(string Category, string Level, Dictionary<string, string> Details)>());
+        _events = recorded;
+        lock (_events)
+        {
+            _events.Clear();
+        }
 
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        var events = factory.GetOrCreateShared("eventRepository", () =>
+        {
+            var substitute = Substitute.For<IEventRepository>();
+            substitute.When(e => e.StoreEventAsync(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
+                    Arg.Any<RtEventLevelsEnum>(), Arg.Any<string>(), Arg.Any<string?>(),
+                    Arg.Any<IReadOnlyCollection<KeyValuePair<string, string>>?>(), Arg.Any<RtEntityId?>()))
+                .Do(call =>
+                {
+                    lock (recorded)
+                    {
+                        recorded.Add((call.ArgAt<string?>(4) ?? "", call.ArgAt<RtEventLevelsEnum>(2).ToString(),
+                            (call.ArgAt<IReadOnlyCollection<KeyValuePair<string, string>>?>(5) ?? [])
+                            .ToDictionary(d => d.Key, d => d.Value)));
+                    }
+                });
+            return substitute;
+        });
+
+        _host = factory.SharedWithWebHostBuilder("host", b => b.ConfigureTestServices(services =>
         {
             services.AddSingleton(events);
         }));
     }
 
-    /// <summary>
-    ///     Disposes the derived host of this test (AB#8337): otherwise every test of the class leaves a running host behind
-    ///     until the class fixture ends.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>The host is shared by the class (AB#9629) and ends with its factory.</summary>
+    public ValueTask DisposeAsync()
     {
-        await _host.DisposeAsync();
         GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
     }
 
     #region Hosting

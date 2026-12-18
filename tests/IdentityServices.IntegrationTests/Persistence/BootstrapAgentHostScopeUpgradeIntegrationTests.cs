@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     strategy. A fresh tenant gets the same seed directly. The blueprint applies the seed to the system tenant and
 ///     every child tenant.
 /// </summary>
-[Collection("Sequential")]
 public class BootstrapAgentHostScopeUpgradeIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string HostScope = "octo_agent_host";
@@ -44,6 +43,8 @@ public class BootstrapAgentHostScopeUpgradeIntegrationTests : IClassFixture<Iden
     [Fact]
     public async Task UpgradeFrom1160_AddsTheEnabledScope_AndAttachesItToOctoApiOnly()
     {
+        // AB#9629: own tenant - built from the frozen 1.16.0 seed and upgraded; asserts that no scope of the tenant
+        // changes beside the new one.
         var repo = await CreateChildTenantAsync();
         await ImportSeedsAsync(repo, SnapshotPath("1.16.0"));
         var before = await CaptureAsync(repo);
@@ -65,6 +66,7 @@ public class BootstrapAgentHostScopeUpgradeIntegrationTests : IClassFixture<Iden
     [Fact]
     public async Task FreshTenant_HoldsTheScopeOnOctoApiOnly()
     {
+        // AB#9629: own tenant - a fresh tenant: the seed import into a new tenant is the subject.
         var repo = await CreateChildTenantAsync();
 
         await ImportSeedsAsync(repo, SeedPath());
@@ -78,6 +80,7 @@ public class BootstrapAgentHostScopeUpgradeIntegrationTests : IClassFixture<Iden
     [Fact]
     public async Task ReapplyingTheShippedSeed_IsIdempotent()
     {
+        // AB#9629: own tenant - built from the frozen 1.16.0 seed; compares the whole tenant's scopes across re-runs.
         var repo = await CreateChildTenantAsync();
         await ImportSeedsAsync(repo, SnapshotPath("1.16.0"));
         await ImportSeedsAsync(repo, SeedPath());

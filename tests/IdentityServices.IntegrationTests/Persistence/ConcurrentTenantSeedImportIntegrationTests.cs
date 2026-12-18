@@ -21,7 +21,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     tenants and checks that every tenant holds exactly its seed, every seed association exactly once, and that no
 ///     duplicate warning was logged.
 /// </summary>
-[Collection("Sequential")]
 public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<IdentityServicesWithBootstrapFixture>
 {
     private const int ChildTenants = 6;
@@ -54,6 +53,8 @@ public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<Identity
             session.StartTransaction();
             foreach (var tenantId in tenantIds)
             {
+                // AB#9629: own tenant - six fresh tenants whose parallel first setup is the subject; each must hold
+                // exactly its seed.
                 await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             }
 

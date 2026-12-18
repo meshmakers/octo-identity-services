@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     tenant. The fixture does not apply the System.Identity.Bootstrap blueprint, so the roles are created in-test at
 ///     their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId FileManagementRtId = new("660000000000000000000061");
@@ -41,6 +40,8 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
     [Fact]
     public async Task ExistingAccount_GetsBothRolesOnce_RepeatedRunsWriteNothing_OtherClientsAreUntouched()
     {
+        // AB#9629: own tenant - seeds the baseline roles at their fixed blueprint rtIds and asserts every grant of the
+        // tenant-wide run (Granted, MissingRoles).
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertBaselineRolesAsync(repo);
         var pipelineAccount = await InsertClientAsync(repo, "octo-pipeline-sa-");
@@ -68,6 +69,8 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
     public async Task LegacyAccountWithOtherRoles_GetsStreamDataReader_AndKeepsEveryRoleItHad()
     {
         // AB#8581 AC1: a legacy account (created before CK 3.32.0, no AssignedRoleNames) the controller cannot touch.
+        // AB#9629: own tenant - seeds the baseline roles at their fixed blueprint rtIds; the tenant-wide run must grant
+        // StreamDataReader only.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertBaselineRolesAsync(repo);
         await InsertRoleAsync(repo, CommunicationManagementRtId, "CommunicationManagement");
@@ -89,6 +92,8 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
     [Fact]
     public async Task AccountCreatedLater_IsPickedUpByTheNextRun()
     {
+        // AB#9629: own tenant - seeds the baseline roles at their fixed blueprint rtIds; FindMissingRolesAsync over the
+        // whole tenant must end empty.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertBaselineRolesAsync(repo);
         await PipelineServiceAccountRoleGrant.EnsureAsync(tenantContext, () => true, NullLogger.Instance);
@@ -110,6 +115,8 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
     [Fact]
     public async Task TenantWithoutSystemFiles_GetsStreamDataReaderOnly()
     {
+        // AB#9629: own tenant - seeds the baseline roles at their fixed blueprint rtIds; FindMissingRolesAsync over the
+        // whole tenant must end empty.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertBaselineRolesAsync(repo);
         var account = await InsertClientAsync(repo, "octo-pipeline-sa-");
@@ -126,6 +133,7 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
     [Fact]
     public async Task RolesMissing_WriteNothing_AndTheNextRunGrantsEachRoleOnceItExists()
     {
+        // AB#9629: own tenant - asserts that both baseline roles are missing in the whole tenant (MissingRoles).
         var (tenantContext, repo) = await CreateTenantAsync();
         var account = await InsertClientAsync(repo, "octo-pipeline-sa-");
 
@@ -147,6 +155,8 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
     [Fact]
     public async Task TenantSetup_GrantsStreamDataReader_ButNotFileManagementWithoutSystemFilesInTheCkCache()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path); seeds the baseline roles at their
+        // fixed blueprint rtIds.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertBaselineRolesAsync(repo);
         var account = await InsertClientAsync(repo, "octo-pipeline-sa-");
@@ -162,6 +172,8 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
     public async Task ConcurrentGrants_NeverLeaveADuplicateEdge()
     {
         // The setup pass and the identity-data consumer can reach the same account at the same moment.
+        // AB#9629: own tenant - seeds the baseline roles at their fixed blueprint rtIds; six concurrent tenant-wide
+        // runs over every pipeline account.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertBaselineRolesAsync(repo);
         var accounts = new List<OctoObjectId>();
@@ -198,7 +210,7 @@ public class PipelineServiceAccountRoleGrantIntegrationTests : IClassFixture<Ide
         await _fixture.InitializeAsync();
         var systemContext = _fixture.GetSystemContext();
         var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(systemContext.TenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
 
         var tenantId = $"pipesa-{Guid.NewGuid():N}"[..24];
         using (var session = await systemContext.GetAdminSessionAsync())

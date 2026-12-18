@@ -21,11 +21,10 @@ namespace IdentityServices.IntegrationTests.Persistence;
 /// <summary>
 ///     The group TenantOwners never carries AiBudgetAdmin or ClientProvisioning - neither through the
 ///     infrastructure migration 9→10 (which runs on every identity replica for a new tenant, possibly after another
-///     replica applied the Bootstrap blueprint) nor as left-over data, which every tenant setup removes. Real MongoDB
-///     (Testcontainers); the fixture registers no blueprint catalog, so roles and the group are materialised in-test at
-///     their blueprint rtIds.
+///     replica applied the Bootstrap blueprint) nor as left-over data, which every child-tenant setup removes (in the
+///     system tenant it is only reported). Real MongoDB (Testcontainers); the fixture registers no blueprint catalog,
+///     so roles and the group are materialised in-test at their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");
@@ -44,6 +43,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Migration_AfterTheRolesExist_GivesTenantOwnersOnlyTheSeedDefinedRoles()
     {
+        // AB#9629: own tenant - the association migration runs over the whole tenant; TenantOwners sits at its fixed
+        // blueprint rtId.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         var futureRole = OctoObjectId.GenerateNewId();
@@ -65,6 +66,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Repair_RemovesOnlyTheExcludedRoles_AndASecondRunChangesNothing()
     {
+        // AB#9629: own tenant - changes TenantOwners, which a shared tenant's later setup would repair; asserts the
+        // whole repair result.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         var other = OctoObjectId.GenerateNewId();
@@ -89,6 +92,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task TenantSetup_RepairsTenantOwners()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path), which repairs TenantOwners of the
+        // whole tenant.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         await LinkAsync(repo, TenantOwnersRtId, ClientProvisioningRtId);
@@ -101,6 +106,8 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Repair_ReportOnly_FindsTheEdges_AndWritesNothing()
     {
+        // AB#9629: own tenant - changes TenantOwners, which a shared tenant's later setup would repair; asserts the
+        // exact report.
         var (tenantContext, repo) = await CreateTenantWithRolesAsync();
         await InsertGroupAsync(repo, TenantOwnersRtId, CommonConstants.TenantOwnersGroup);
         await LinkAsync(repo, TenantOwnersRtId, AiBudgetAdminRtId);
@@ -152,6 +159,7 @@ public class TenantOwnersExcludedRolesIntegrationTests : IClassFixture<IdentityS
     [Fact]
     public async Task Repair_WithoutTheGroup_RemovesNothing()
     {
+        // AB#9629: own tenant - asserts the repair of a tenant without a TenantOwners group.
         var (tenantContext, _) = await CreateTenantWithRolesAsync();
 
         (await TenantOwnersExcludedRoles.RepairAsync(tenantContext, NullLogger.Instance)).Should().BeEmpty();
