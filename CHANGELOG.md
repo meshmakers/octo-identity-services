@@ -3,7 +3,11 @@
 Notable changes of the OctoMesh identity services. The CK model `System.Identity` keeps its own changelog in
 `src/Persistence.IdentityCkModel/ConstructionKit/`.
 
-## Unreleased
+New entries are fragments in `changelog.d/` (see `AGENTS.md`, "Rules"); a release collects them into a section
+`## r<version> — <date>` above this one. Everything below `## Before r3.5.115` is the history written before the
+switch and stays as it was.
+
+## Before r3.5.115
 
 - Test (AB#9629, M1): the identity integration tests share their child tenants per test class instead of setting a new
   tenant up per test (at most three per class; a test that changes what applies to the whole tenant keeps its own,

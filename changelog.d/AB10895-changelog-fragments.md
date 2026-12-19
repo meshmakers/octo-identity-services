@@ -1,0 +1,2 @@
+### Changed
+- **Changelog fragments**: new entries of this file are written as one file per change in `changelog.d/` instead of lines under `## Unreleased`, so parallel pull requests no longer conflict on `CHANGELOG.md`. The former `## Unreleased` section is now `## Before r3.5.115` with its text unchanged. CI validates the fragments; the release train opens one release pull request per release tag that collects them into `## r<version> — <date>` and deletes them. The rule is in `AGENTS.md`.
