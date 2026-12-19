@@ -44,24 +44,25 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
     private const string TenantManagement = "TenantManagement";
     private const string SecretManagement = "SecretManagement";
 
-    private readonly FacadeAuditCapture _audit = new();
-    private readonly RequestStateProbe _probe = new();
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
+    private readonly FacadeAuditCapture _audit;
+    private readonly RequestStateProbe _probe;
+    private readonly SwitchableDataPermissionEvaluator _evaluator;
     private readonly List<OctoObjectId> _createdGroups = [];
     private readonly List<string> _createdRoles = [];
     private readonly List<OctoObjectId> _createdProviders = [];
 
     public IdentityCrudWave2RestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); its captures are reset per test.
+        _audit = factory.GetOrCreateShared("audit", () => new FacadeAuditCapture());
+        _probe = factory.GetOrCreateShared("probe", () => new RequestStateProbe());
+        _evaluator = factory.GetOrCreateShared("evaluator", () => new SwitchableDataPermissionEvaluator());
+        _audit.Reset();
+        _probe.Reset();
     }
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var host in _hosts)
-        {
-            await host.DisposeAsync();
-        }
-
         // The groups and built-in roles a test created must not outlive it (tests that enumerate roles or groups).
         if (_createdGroups.Count > 0 || _createdRoles.Count > 0 || _createdProviders.Count > 0)
         {
@@ -1942,10 +1943,25 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
 
     #region Helpers
 
+    /// <summary>
+    ///     The host of a configuration, shared by the tests of this class (AB#9629, L3): built once per configuration, not
+    ///     once per test. A data policy (<paramref name="denyReads" />, <paramref name="evaluator" />) goes through one host
+    ///     whose switchable evaluator is set to the policy of the calling test.
+    /// </summary>
     private WebApplicationFactory<Program> Host(bool enforceTenantGate = false, bool denyReads = false,
         string? secretRoleEnforcement = null, IRtDataPermissionEvaluator? evaluator = null)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        var withPolicy = denyReads || evaluator != null;
+        if (withPolicy)
+        {
+            _evaluator.Current = denyReads ? DenyEverything() : evaluator!;
+        }
+
+        var audit = _audit;
+        var probe = _probe;
+        var switchable = _evaluator;
+        return Factory.SharedWithWebHostBuilder(
+            $"gate={enforceTenantGate};secretRole={secretRoleEnforcement};policy={withPolicy}", b =>
         {
             // The secret-carrying methods (provider and client create/update) are offered on the bus, so the dispatcher
             // reaches them as the GraphQL gateway would; with the switch off they are local only (REST facade only).
@@ -1962,21 +1978,15 @@ public class IdentityCrudWave2RestMethodFacadeTests : IntegrationTestBase, IAsyn
 
             b.ConfigureTestServices(services =>
             {
-                services.AddSingleton(_audit.Events);
-                services.AddSingleton<ICkInProcessAmbientStateProbe>(_probe);
+                services.AddSingleton(audit.Events);
+                services.AddSingleton<ICkInProcessAmbientStateProbe>(probe);
                 services.AddSingleton<IStartupFilter, MarkRequestsStartupFilter>();
-                if (denyReads)
+                if (withPolicy)
                 {
-                    services.AddSingleton(DenyEverything());
-                }
-                else if (evaluator != null)
-                {
-                    services.AddSingleton(evaluator);
+                    services.AddSingleton<IRtDataPermissionEvaluator>(switchable);
                 }
             });
         });
-        _hosts.Add(host);
-        return host;
     }
 
     /// <summary>An enforcing data policy that lets the caller see nothing: no entity and no type.</summary>

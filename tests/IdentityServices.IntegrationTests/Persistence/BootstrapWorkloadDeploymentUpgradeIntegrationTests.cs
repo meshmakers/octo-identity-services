@@ -26,10 +26,10 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     </para>
 ///     Invariant: the upgrade adds exactly the role and its TenantOwners edge and loses nothing.
 /// </summary>
-[Collection("Sequential")]
 public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId WorkloadDeploymentRtId = new("660000000000000000000065");
+    private static readonly OctoObjectId TenantReaderRtId = new("660000000000000000000066");
     private static readonly OctoObjectId CommunicationManagementRtId = new("660000000000000000000003");
     private static readonly OctoObjectId TenantOwnersRtId = new("660000000000000000000040");
 
@@ -47,6 +47,7 @@ public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<
     [Fact]
     public async Task AFreshTenant_HoldsTheRole_AndTenantOwnersHoldsIt()
     {
+        // AB#9629: own tenant - a fresh tenant: the seed import into a new tenant is the subject.
         var (_, repo) = await CreateTenantAsync();
 
         await ImportSeedsAsync(repo, SeedPath());
@@ -62,6 +63,8 @@ public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<
     [Fact]
     public async Task UpgradeFrom1_13_0_AddsExactlyTheRoleAndItsTenantOwnersEdge_AndLosesNothing()
     {
+        // AB#9629: own tenant - built from the frozen 1.13.0 seed and upgraded; asserts that nothing in the whole
+        // tenant is lost.
         var (tenantContext, repo) = await CreateTenantAsync();
 
         // --- the tenant as it is on 1.13.0 ---------------------------------------------------------------
@@ -89,8 +92,11 @@ public class BootstrapWorkloadDeploymentUpgradeIntegrationTests : IClassFixture<
         {
             before.Entities.Except(after.Entities).Should().BeEmpty("no entity may disappear in the upgrade");
             before.Edges.Except(after.Edges).Should().BeEmpty("no role, group or permission edge may disappear");
-            after.Entities.Except(before.Entities).Should().Equal($"{nameof(RtRole)}:{WorkloadDeploymentRtId}");
-            after.Edges.Except(before.Edges).Should().Equal(Edge(Group(TenantOwnersRtId), WorkloadDeploymentRtId));
+            // The current seed also carries the later read-only role TenantReader (1.16.0) and its TenantOwners edge.
+            after.Entities.Except(before.Entities).Should().BeEquivalentTo(
+                $"{nameof(RtRole)}:{WorkloadDeploymentRtId}", $"{nameof(RtRole)}:{TenantReaderRtId}");
+            after.Edges.Except(before.Edges).Should().BeEquivalentTo(
+                Edge(Group(TenantOwnersRtId), WorkloadDeploymentRtId), Edge(Group(TenantOwnersRtId), TenantReaderRtId));
 
             var communicationManagement = await GetRoleAsync(repo, CommunicationManagementRtId);
             communicationManagement!.SubjectIds.Should().Contain("subject-kept-on-reimport");

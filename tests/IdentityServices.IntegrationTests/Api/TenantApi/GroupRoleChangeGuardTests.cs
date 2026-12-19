@@ -32,28 +32,42 @@ public class GroupRoleChangeGuardTests : IntegrationTestBase, IDisposable
     private const string UserManagement = "UserManagement";
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly List<string> _audit = [];
+    private readonly List<string> _audit;
 
     public GroupRoleChangeGuardTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        var events = Substitute.For<IEventRepository>();
-        events.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(), Arg.Any<string>(),
-                Arg.Any<RtEntityId?>()))
-            .Do(call =>
-            {
-                lock (_audit)
+        // AB#9629 (L3): one host for the class; the audit list and event repository substitute it is built with are
+        // shared, the list is cleared per test.
+        var audit = factory.GetOrCreateShared("audit", () => new List<string>());
+        _audit = audit;
+        lock (_audit)
+        {
+            _audit.Clear();
+        }
+
+        var events = factory.GetOrCreateShared("eventRepository", () =>
+        {
+            var substitute = Substitute.For<IEventRepository>();
+            substitute.When(e => e.StoreWarningEvent(Arg.Any<string>(), Arg.Any<RtEventSourcesEnum>(),
+                    Arg.Any<string>(), Arg.Any<RtEntityId?>()))
+                .Do(call =>
                 {
-                    _audit.Add(call.ArgAt<string>(2));
-                }
-            });
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services => services.AddSingleton(events)));
+                    lock (audit)
+                    {
+                        audit.Add(call.ArgAt<string>(2));
+                    }
+                });
+            return substitute;
+        });
+        _host = factory.SharedWithWebHostBuilder("host",
+            b => b.ConfigureTestServices(services => services.AddSingleton(events)));
     }
 
     /// <summary>
-    ///     Every test instance builds its own derived host; an undisposed host keeps its configuration file watchers
-    ///     (inotify instances), and the CI agents allow only 128 of them.
+    ///     The host is shared by the class (AB#9629) and ends with its factory: one host instead of one per test (every host
+    ///     keeps configuration file watchers, and the CI agents allow only 128 inotify instances).
     /// </summary>
-    public void Dispose() => _host.Dispose();
+    public void Dispose() => GC.SuppressFinalize(this);
 
     #region Self-grant
 
@@ -551,22 +565,7 @@ public class GroupRoleChangeGuardTests : IntegrationTestBase, IDisposable
 
         // The services read tenants through the cached registry of the host the requests go to (miss refresh throttled);
         // wait until it knows the new tenant.
-        var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
-        var known = false;
-        while (!known && DateTimeOffset.UtcNow < deadline)
-        {
-            using var scope = _host.Services.CreateScope();
-            known = await scope.ServiceProvider.IsTenantKnownAsync(sourceTenantId);
-            if (!known)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-            }
-        }
-
-        if (!known)
-        {
-            throw new InvalidOperationException($"Tenant '{sourceTenantId}' did not appear in the tenant registry");
-        }
+        await Factory.WaitUntilTenantKnownAsync(sourceTenantId, TestContext.Current.CancellationToken);
 
         return new { sourceTenantId, sourceUserId = user.RtId.ToString(), sourceUserName = userName, roleIds };
     }

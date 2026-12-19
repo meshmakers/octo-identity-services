@@ -42,6 +42,8 @@ public class SystemIdentityMajorUpgradeIntegrationTests : IClassFixture<Identity
         using (var session = await systemContext.GetAdminSessionAsync())
         {
             session.StartTransaction();
+            // AB#9629: own tenant - the tenant starts on System.Identity 2.30.0 and the setup upgrades the whole tenant
+            // to 3.x.
             await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             await session.CommitTransactionAsync();
         }

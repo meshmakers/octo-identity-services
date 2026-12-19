@@ -38,13 +38,24 @@ public class DataPermissionRestMethodFacadeTests : IntegrationTestBase, IDisposa
 {
     private const string UserManagement = "UserManagement";
 
-    private readonly FacadeAuditCapture _audit = new();
-    private readonly RequestStateProbe _probe = new();
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
+    private readonly FacadeAuditCapture _audit;
+    private readonly RequestStateProbe _probe;
+    private readonly SwitchableDataPermissionEvaluator _evaluator;
+    private readonly List<WebApplicationFactory<Program>> _hosts;
     private readonly List<string> _permissions = [];
 
     public DataPermissionRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); the captures and the data permission
+        // evaluator it is built with are shared and reset per test. _hosts lists every shared host of the class, so a
+        // test starts, and RemovePermissionAsync ends, with the cached policy tables of all of them dropped.
+        _audit = factory.GetOrCreateShared("audit", () => new FacadeAuditCapture());
+        _probe = factory.GetOrCreateShared("probe", () => new RequestStateProbe());
+        _evaluator = factory.GetOrCreateShared("evaluator", () => new SwitchableDataPermissionEvaluator());
+        _hosts = factory.GetOrCreateShared("hosts", () => new List<WebApplicationFactory<Program>>());
+        _audit.Reset();
+        _probe.Reset();
+        InvalidatePolicyCaches();
     }
 
     /// <summary>
@@ -58,10 +69,8 @@ public class DataPermissionRestMethodFacadeTests : IntegrationTestBase, IDisposa
             RemovePermissionAsync(permissionId).GetAwaiter().GetResult();
         }
 
-        foreach (var host in _hosts)
-        {
-            host.Dispose();
-        }
+        // the hosts are shared by the class (AB#9629) and end with its factory
+        GC.SuppressFinalize(this);
     }
 
     #region REST runs the method
@@ -334,9 +343,18 @@ public class DataPermissionRestMethodFacadeTests : IntegrationTestBase, IDisposa
 
     private static CkMethodPrincipal Admin() => new(Guid.NewGuid().ToString("N"), [UserManagement], ["octo_api"]);
 
+    /// <summary>The host of a configuration, shared by the tests of this class (AB#9629, L3).</summary>
     private WebApplicationFactory<Program> Host(bool enforceTenantGate = false, IRtDataPermissionEvaluator? evaluator = null)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        var audit = _audit;
+        var probe = _probe;
+        var sharedEvaluator = _evaluator;
+        if (evaluator != null)
+        {
+            _evaluator.Current = evaluator;
+        }
+
+        var host = Factory.SharedWithWebHostBuilder($"gate={enforceTenantGate};evaluator={evaluator != null}", b =>
         {
             if (enforceTenantGate)
             {
@@ -345,16 +363,23 @@ public class DataPermissionRestMethodFacadeTests : IntegrationTestBase, IDisposa
 
             b.ConfigureTestServices(services =>
             {
-                services.AddSingleton(_audit.Events);
-                services.AddSingleton<ICkInProcessAmbientStateProbe>(_probe);
+                services.AddSingleton(audit.Events);
+                services.AddSingleton<ICkInProcessAmbientStateProbe>(probe);
                 services.AddSingleton<IStartupFilter, MarkRequestsStartupFilter>();
                 if (evaluator != null)
                 {
-                    services.AddSingleton(evaluator);
+                    services.AddSingleton<IRtDataPermissionEvaluator>(sharedEvaluator);
                 }
             });
         });
-        _hosts.Add(host);
+        lock (_hosts)
+        {
+            if (!_hosts.Contains(host))
+            {
+                _hosts.Add(host);
+            }
+        }
+
         return host;
     }
 
@@ -439,7 +464,19 @@ public class DataPermissionRestMethodFacadeTests : IntegrationTestBase, IDisposa
         using var scope = CreateScope();
         await scope.ServiceProvider.GetRequiredService<IDataPermissionStore>().RemoveAsync(permissionId);
         scope.ServiceProvider.GetService<IDataPermissionResolver>()?.Invalidate(NormalizedSystemTenantId);
-        foreach (var host in _hosts)
+        InvalidatePolicyCaches();
+    }
+
+    /// <summary>Drops the cached policy tables of every shared host of the class (AB#9629).</summary>
+    private void InvalidatePolicyCaches()
+    {
+        WebApplicationFactory<Program>[] hosts;
+        lock (_hosts)
+        {
+            hosts = [.. _hosts];
+        }
+
+        foreach (var host in hosts)
         {
             host.Services.GetService<IDataPermissionResolver>()?.Invalidate(NormalizedSystemTenantId);
         }

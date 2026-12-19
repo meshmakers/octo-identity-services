@@ -10,6 +10,7 @@ using Meshmakers.Octo.Backend.IdentityServices.Methods;
 using Meshmakers.Octo.Backend.IdentityServices.Services;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
+using IdentityServices.IntegrationTests.Api.TenantApi;
 using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
@@ -44,12 +45,27 @@ public class UserMergeMethodTests : IntegrationTestBase, IDisposable
     private static readonly string[] AdminRoles = [UserManagement];
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly ConcurrentQueue<CapturedEvent> _events = new();
-    private readonly CapturingLoggerProvider _logs = new();
+    private readonly CustomWebApplicationFactory _factory;
+    private readonly ConcurrentQueue<CapturedEvent> _events;
+    private readonly CapturingLoggerProvider _logs;
+    private readonly SwitchableDataPermissionEvaluator _evaluator;
 
     public UserMergeMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _host = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        // AB#9629 (L3): one host per configuration for the class (the second one answers the data policy of the running
+        // test); the event queue, log and evaluator they are built with are shared and reset per test.
+        _factory = factory;
+        _events = factory.GetOrCreateShared("events", () => new ConcurrentQueue<CapturedEvent>());
+        _logs = factory.GetOrCreateShared("logs", () => new CapturingLoggerProvider());
+        _evaluator = factory.GetOrCreateShared("evaluator", () => new SwitchableDataPermissionEvaluator());
+        _events.Clear();
+        _logs.Messages.Clear();
+        _host = factory.SharedWithWebHostBuilder("host", ConfigureHost);
+    }
+
+    private void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder b)
+    {
+        b.ConfigureTestServices(services =>
         {
             foreach (var descriptor in services
                          .Where(d => d.ImplementationType?.Name is "CkMethodHandlerStartupService"
@@ -72,11 +88,11 @@ public class UserMergeMethodTests : IntegrationTestBase, IDisposable
                 });
             services.RemoveAll<IEventRepository>();
             services.AddSingleton(events);
-        }));
+        });
     }
 
-    /// <summary>The derived host keeps file watchers (inotify instances); dispose it with the test class.</summary>
-    public void Dispose() => _host.Dispose();
+    /// <summary>The hosts are shared by the class (AB#9629) and end with its factory.</summary>
+    public void Dispose() => GC.SuppressFinalize(this);
 
     [Fact]
     public void TheHandler_IsHostedWithoutThePasswordSwitch_BecauseItCarriesNoSecret()
@@ -309,6 +325,7 @@ public class UserMergeMethodTests : IntegrationTestBase, IDisposable
                 Arg.Any<AuditActor>(), Arg.Any<CancellationToken>())
             .Returns(new UserMergeResult(UserMergeStatus.LoginAddFailed, null, "Google",
                 [new IdentityError { Code = "LoginAlreadyAssociated", Description = "x" }], 1, 0));
+        // A host of its own (it replaces the merge service), disposed with the test.
         using var failing = _host.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
         {
             s.RemoveAll<IUserMergeService>();
@@ -480,7 +497,12 @@ public class UserMergeMethodTests : IntegrationTestBase, IDisposable
                 return new RtDataPermissionVerdict(decision,
                     decision == RtDataPermissionDecision.Allowed ? RtDataPermissionReason.Open : RtDataPermissionReason.NoGrant);
             });
-        return _host.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton(evaluator)));
+        _evaluator.Current = evaluator;
+        return _factory.SharedWithWebHostBuilder("restricted", b =>
+        {
+            ConfigureHost(b);
+            b.ConfigureTestServices(s => s.AddSingleton<IRtDataPermissionEvaluator>(_evaluator));
+        });
     }
 
     private async Task<string> NewRoleAsync()

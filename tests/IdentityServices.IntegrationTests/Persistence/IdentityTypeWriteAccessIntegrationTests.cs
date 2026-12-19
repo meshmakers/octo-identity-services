@@ -27,7 +27,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     write nodes - is refused by the engine with message 144 before anything is written. Real MongoDB, the real model of
 ///     this repository.
 /// </summary>
-[Collection("Sequential")]
 public class IdentityTypeWriteAccessIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string IdentityWriteChannel = "System.Identity/IdentityService";
@@ -291,6 +290,8 @@ public class IdentityTypeWriteAccessIntegrationTests : IClassFixture<IdentitySer
             using (var session = await systemContext.GetAdminSessionAsync())
             {
                 session.StartTransaction();
+                // AB#9629: own tenant - the test backs this tenant up and restores it as a second tenant (tenant
+                // restore path).
                 await systemContext.CreateChildTenantAsync(session, originalTenantId, originalTenantId);
                 await session.CommitTransactionAsync();
             }
@@ -305,9 +306,11 @@ public class IdentityTypeWriteAccessIntegrationTests : IClassFixture<IdentitySer
             backup.Success.Should().BeTrue(backup.Error);
 
             // A restore is a database restore (mongorestore) plus attach: no engine write path, so writeAccess cannot refuse it.
+            // AB#9381: the archive of another tenant id counts as foreign and its System.Identity data are dropped by
+            // default; keepIdentity takes them over, which is what this test is about.
             var restore = await systemContext.RestoreTenantAsync(restoredTenantId, restoredTenantId, archivePath,
                 sourceDatabaseName: originalTenantId, dropExistingTenant: true, attachTenant: true,
-                timeout: TimeSpan.FromMinutes(5));
+                timeout: TimeSpan.FromMinutes(5), keepIdentity: true);
             restore.Success.Should().BeTrue(restore.Error);
 
             var restored = await systemContext.FindTenantRepositoryAsync(restoredTenantId)

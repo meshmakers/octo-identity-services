@@ -25,7 +25,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     Controller creates or touches it and kept by the declarative role sync. Own class (own database) because the other
 ///     provisioning tests assert exact role sets and must not see the baseline roles.
 /// </summary>
-[Collection("Sequential")]
 public class PipelineServiceAccountBaselineRolesConsumerIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string FileManagement = IdentityServiceConstants.FileManagementRole;

@@ -353,6 +353,8 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
     public async Task ShadowNameThatAlsoReadsAsAnotherTenantsClient_IsRefused()
     {
         // Adds a tenant to the hierarchy, so it gets a hierarchy of its own: only the two tenants the case needs.
+        // AB#9629: own tenant - parent, child and a tenant "<A>_b" added to the hierarchy; the new tenant makes a
+        // shadow name ambiguous for every tenant above it.
         var (g, a) = await ArrangeParentAndChildAsync();
         // Tenant "<A>_b" exists, so xt_<A>_b_svc names client "b_svc" of A as well as client "svc" of "<A>_b".
         await CreateTenantAsync(g, $"{a}_b");
@@ -370,6 +372,8 @@ public class ServiceAccountExchangeGateIntegrationTests : IClassFixture<Identity
     {
         // Tenant ids may start with '_'. Tenants "_u" and "_u_b" both exist, so xt__u_b_svc names client "b_svc" of
         // "_u" as well as client "svc" of "_u_b": every split point counts, also the ones after a leading '_'.
+        // AB#9629: own tenant - parent, child and the tenants "_u" and "_u_b" added to the hierarchy; they make shadow
+        // names ambiguous for every tenant above them.
         var (g, _) = await ArrangeParentAndChildAsync();
         var underscored = await CreateTenantAsync(g, "_" + NewId("u"));
         var underscoredB = await CreateTenantAsync(g, $"{underscored}_b");

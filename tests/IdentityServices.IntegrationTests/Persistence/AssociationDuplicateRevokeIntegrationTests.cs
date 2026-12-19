@@ -22,7 +22,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     completely by the identity stores, so the role is no longer effective. The second copy is planted with a raw
 ///     MongoDB write after dropping the unique association index, because no repository write path can store it.
 /// </summary>
-[Collection("Sequential")]
 public class AssociationDuplicateRevokeIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
@@ -127,11 +126,7 @@ public class AssociationDuplicateRevokeIntegrationTests : IClassFixture<Identity
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..24];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private (ClientRoleStore clientRoleStore, GroupStore groupStore, ITenantRepository repo) CreateStores()
     {

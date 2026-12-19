@@ -50,7 +50,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-fresh-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"flagged-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
 
@@ -77,7 +77,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-idem-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"flagged-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
 
@@ -104,7 +104,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
 
-        var childTenantId = await CreateChildTenantAsync($"child-race-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"race-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
 
@@ -155,7 +155,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
 
-        var childTenantId = await CreateChildTenantAsync($"child-rrow-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"rrow-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
 
@@ -187,6 +187,8 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
 
+        // AB#9629: own tenant - the deleting replica drops every tracking row of the child (PreDeleteTenant), which
+        // would leave the mirrors of the other tests in a shared child untracked.
         var childTenantId = await CreateChildTenantAsync($"child-drop-{Guid.NewGuid():N}".Substring(0, 24));
         var clientId = $"drop-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
@@ -222,7 +224,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
 
-        var childTenantId = await CreateChildTenantAsync($"child-dupe-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"dupe-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
         await CreateService(systemContext).ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -262,7 +264,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
 
-        var childTenantId = await CreateChildTenantAsync($"child-rmdu-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"rmdu-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
         await CreateService(systemContext).ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -289,7 +291,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
 
-        var childTenantId = await CreateChildTenantAsync($"child-rmow-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"rmow-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
         await CreateService(systemContext).ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -316,7 +318,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var systemContext = _fixture.GetSystemContext();
         await EnsureSystemSetupAsync();
 
-        var childTenantId = await CreateChildTenantAsync($"child-rcwd-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"rcwd-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
         await CreateService(systemContext).ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -350,14 +352,14 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
+        // AB#9629: t2 and t3 are the class's shared children, set up before the client exists, so only the backfill
+        // can give them its mirror.
+        var t2 = await SharedChildTenantAsync();
+        var t3 = await SharedChildTenantAsync("b");
         var clientId = $"backfill-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
-
-        // Three pre-existing child tenants — flag is already on, but no per-child
-        // provisioning has run yet because we haven't called SetupTenantAsync on them.
+        // AB#9629: own tenant - t1 tests the original path: the client exists first and t1's setup provisions its mirror.
         var t1 = await CreateChildTenantAsync($"backfill-a-{Guid.NewGuid():N}".Substring(0, 24));
-        var t2 = await CreateChildTenantAsync($"backfill-b-{Guid.NewGuid():N}".Substring(0, 24));
-        var t3 = await CreateChildTenantAsync($"backfill-c-{Guid.NewGuid():N}".Substring(0, 24));
 
         var result = await service.ProvisionForAllChildTenantsAsync(systemContext.TenantId, clientId);
 
@@ -377,7 +379,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-rot-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"rotation-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId, secretHash: "initial-hash");
         await service.ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -405,7 +407,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-del-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"to-delete-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
         await service.ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -425,6 +427,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
+        // AB#9629: own tenant - drops every tracking row of the child, as for a deleted tenant.
         var doomedTenantId = await CreateChildTenantAsync($"child-tdel-{Guid.NewGuid():N}".Substring(0, 24));
         var clientId = $"tdel-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
@@ -451,7 +454,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-amb-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"amb-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
         await service.ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -503,7 +506,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-own-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"ownsec-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId, secretHash: "parent-hash");
         await service.ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -534,7 +537,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-keep-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"keepsec-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId, secretHash: "initial-hash");
         await service.ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -565,7 +568,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-rot2-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"rotsec-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId, secretHash: "parent-hash");
         await service.ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -598,7 +601,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-pub-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"pubcli-{Guid.NewGuid():N}".Substring(0, 24);
         await CreatePublicFlaggedClientAsync(systemContext, clientId);
         await service.ProvisionForChildTenantAsync(systemContext.TenantId, childTenantId);
@@ -626,7 +629,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         await EnsureSystemSetupAsync();
         var service = CreateService(systemContext);
 
-        var childTenantId = await CreateChildTenantAsync($"child-untr-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"untracked-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId);
         // Deliberately never provisioned into that tenant.
@@ -672,7 +675,7 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
         var service = CreateService(systemContext);
 
         const string parentPlaintext = "the-parents-shared-secret";
-        var childTenantId = await CreateChildTenantAsync($"child-tel-{Guid.NewGuid():N}".Substring(0, 24));
+        var childTenantId = await SharedChildTenantAsync();
         var clientId = $"telsec-{Guid.NewGuid():N}".Substring(0, 24);
         await CreateFlaggedClientAsync(systemContext, clientId,
             secretHash: ClientMirrorSecrets.Sha256(parentPlaintext));
@@ -820,12 +823,18 @@ public class ClientMirrorProvisioningIntegrationTests : IClassFixture<IdentitySe
     /// Brings the system tenant + the identity CK model online so we can persist
     /// <c>RtClient</c> / <c>RtClientMirror</c> entities. Idempotent across tests.
     /// </summary>
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        var systemTenantId = _fixture.GetSystemContext().TenantId;
-        await setup.SetupAsync(systemTenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
+
+    /// <summary>
+    ///     AB#9629: a child tenant the tests of this class share - slot "a", and slot "b" for the backfill's second
+    ///     child. Every tenant setup imports the whole seed, so a child per test was most of this class's run time. Each
+    ///     test creates a client of its own after the child exists and gives it its mirror through the production
+    ///     provisioning service; every count reads only the test's own client id. A test that changes the whole child
+    ///     (drops its tracking rows) keeps its own and says why.
+    /// </summary>
+    private Task<string> SharedChildTenantAsync(string slot = "a") =>
+        _fixture.GetOrCreateSharedAsync($"client-mirror-provisioning-child|{slot}",
+            () => CreateChildTenantAsync($"child-shared-{slot}-{Guid.NewGuid():N}".Substring(0, 24)));
 
     private async Task<string> CreateChildTenantAsync(string tenantId)
     {

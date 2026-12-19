@@ -2,16 +2,21 @@
   "classCost": 3,
   "unitTestsWeight": 30,
   "classWeights": {
-    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRestMethodFacadeTests": 460,
-    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorRestMethodFacadeTests": 267,
+    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRestMethodFacadeTests": 223,
+    "IdentityServices.IntegrationTests.Api.TenantApi.AdminProvisioningRoleGrantFacadeTests": 237,
     "IdentityServices.IntegrationTests.Persistence.ClientMirrorProvisioningIntegrationTests": 194,
     "IdentityServices.IntegrationTests.Api.Auth.CrossTenantSecondFactorTests": 193,
     "IdentityServices.IntegrationTests.Api.TenantApi.SiblingTenantGrantTests": 166,
     "IdentityServices.IntegrationTests.Persistence.TenantExchangeIntegrationTests": 149,
     "IdentityServices.IntegrationTests.Api.Methods.ClientMirrorReconciliationTests": 135,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorStaleRemovalFacadeTests": 36,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorStaleRemovalRefusalFacadeTests": 63,
     "IdentityServices.IntegrationTests.Persistence.ClientMirrorOutOfSubtreeRolesIntegrationTests": 99,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorOutOfSubtreeReconciliationFacadeTests": 42,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests": 48,
     "IdentityServices.IntegrationTests.Api.Protocol.RunScopedAgentTokenHttpTests": 84,
     "IdentityServices.IntegrationTests.Api.TenantApi.IdentityCrudWave2RestMethodFacadeTests": 84,
-    "IdentityServices.IntegrationTests.Persistence.ClientMirrorRolesIntegrationTests": 81
+    "IdentityServices.IntegrationTests.Persistence.ClientMirrorRolesIntegrationTests": 81,
+    "IdentityServices.IntegrationTests.Api.TenantApi.ClientMirrorRestMethodFacadeTests": 78
   }
 }

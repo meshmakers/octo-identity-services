@@ -10,7 +10,10 @@ applies_to: "tests/**"
 > **State of the code (checked 2026-11-16):** the collection classes this section names
 > (`IdentityPersistenceCollection`, `WebFactoryCollection`, the folder `tests/…/Collections/`) do not exist in this
 > branch line. The integration tests share one MongoDB container through `Fixtures/SharedMongoDbContainer.cs`, and the
-> test classes use `IClassFixture<…>` or `[Collection("Sequential")]`. Look at a neighbouring test class before you
+> test classes use `IClassFixture<…>`. Every test class is its own collection (AB#9629): the implicit collection
+> `Sequential` without a definition is gone, because no class in it shared process-wide state (each fixture and factory
+> has its own system database). A class that does share process-wide state gets a named collection with a
+> `[CollectionDefinition]` that names that state in a comment. Look at a neighbouring test class before you
 > follow the rule for new test classes below. The rules on process-wide state in the next section apply unchanged.
 > The container counts, test counts and run times in this section and in the last section of this file were measured
 > with the collection fixtures and do not describe the current code; the advice to re-run serially (`-m:1`) holds.
@@ -222,7 +225,32 @@ suite, run b2696 cancelled after 69 min): peak managed heap 13,373 MiB, peak GC 
    reference reaches the base method again: its derivatives stay reachable until that factory ends (fine for a derivative of a
    per-test host, which ends with the test; never do it on the class fixture).
 3. Build a host only where the test needs one; a class whose tests all use the same extra configuration builds the derivative
-   once in the constructor or a class fixture instead of per test.
+   once per class: `Factory.SharedWithWebHostBuilder(key, configure)` (AB#9629) returns the class's host of that key, built on
+   the first call and disposed with the class fixture (a test never disposes it; `Dispose`/`DisposeAsync` of the shared host
+   is a no-op). The key names **every** configuration difference (settings, which substitutes are registered); the
+   configuration delegate captures only objects that are themselves shared per class: substitutes, capture lists, loggers
+   and probes come from `Factory.GetOrCreateShared(key, factory)` and are reset by each test in its constructor (lists
+   cleared, `ClearReceivedCalls()`, `FacadeAuditCapture.Reset()`, `RequestStateProbe.Reset()`). A data permission evaluator
+   that differs per test is registered once as `SwitchableDataPermissionEvaluator`, and each test sets `Current` before its
+   first request. A test that replaces a service of the host for itself (a failing service, a broker that is down, an armed
+   tenant resolver) keeps a host of its own with a one-line comment and disposes it. A class that caches state per host
+   (`DataPermissionRestMethodFacadeTests`: the data policy tables) drops that cache in every shared host at the start of
+   each test. No test runs a system setup or migration on a system database another running host reads.
+   **A test that creates a tenant and then calls a shared host waits with `Factory.WaitUntilTenantKnownAsync(tenantId)`**
+   (AB#9629), never on `Factory.Services` alone: every host keeps its own tenant registry snapshot, and a lookup miss
+   re-reads it only when it is older than `TenantRegistry.MissRefreshInterval` (5 s). A shared host that read the
+   registry for an earlier test less than that ago does not know the new tenant, so the call is refused (no registry
+   ancestry, tenant unknown) although the factory knows it; it failed one CI run with `SOURCE_TENANT_NOT_PERMITTED` and
+   passed locally, where the tenant setup took longer. The helper drops the snapshot of the factory and of every shared
+   host that has started and waits until each knows the tenant (`SharedHostTenantRegistryTests`). A test that asserts
+   such a refusal first asserts that its host knows every tenant of the call
+   (`host.ShouldKnowTenantsInItsCachedRegistryAsync(...)`), so the refusal is the rule's and not an unknown tenant's.
+
+**MongoDB heartbeat of the test hosts.** The MongoDB driver's server monitor (default heartbeat 10 s) keeps a timer whose
+callback holds the cluster and with it the host's services until its next tick; a disposed host stayed reachable for up to
+10 s, long enough for `TestHostLeakGuardTests` (collectable after dispose) to fail on a busy machine. The test hosts
+(`CustomWebApplicationFactory`) and `DatabaseFixture` set `OctoSystemConfiguration.HeartbeatIntervalMs` to its minimum, 500 ms (`MinHeartbeatIntervalMs`; the
+setting of octo-construction-kit-engine-mongodb, null = driver default; production keeps the default).
 
 **Counted and guarded.** `Infrastructure/TestHostTracker` registers every web host (its owner and the test class that built it)
 and every fixture service provider, samples working set, managed heap, GC heap size, threads and live hosts every 10 s into
@@ -255,6 +283,22 @@ the sampler measures).
 Measured after the fix (CI build 170935, def 91, the 12 Gi agent, one test job): peak working set 7,137 MiB, peak managed
 heap 7,021 MiB, peak GC heap 7,033 MiB, peak live web hosts 13, 1,094 web hosts in 20:20 min, no class-cleanup failure; locally (Mac, run b2759, before the
 NLog and dispose-race fixes) peak managed heap 6,092 MiB.
+
+## Measuring the suite: run time, tenant setups and host creations
+
+Measure a change to the shared tenants, hosts or collections like this, so the numbers stay comparable:
+
+- **Run time**: the full identity integration run in octo-devstack (`lane_test`, `testHost` wsl, DebugL,
+  `maxParallelThreads` unchanged at 4) on a quiet machine (Docker test lock free, no other build or test job, Windows
+  power mode "Best performance" on AC power), **without** any instrumentation. Report the job time, the trx wall time,
+  the summed test time and the test count (total, passed, skipped) of two consecutive runs.
+- **Host creations**: the `webHosts` value of the `[TestHosts] summary` line that `TestHostTracker` writes at the end of
+  the run (see *Counted and guarded* above).
+- **Tenant setups and phase times**: a throw-away branch on top of the measured head adds timing log lines around host
+  start, fixture initialisation, the phases of `SetupAsync`, the tenant registry wait and tenant create/drop; one
+  instrumented run counts the `SetupAsync` calls the tests make and sums the phases. The instrumentation is never merged
+  and adds about 14 % run time, so run times come from uninstrumented runs only. Do not wrap `ISystemContext` in a proxy
+  to count calls: the system model restore of the setup refuses it (`RESTORE_SYSTEM_MODEL_REFUSED`).
 
 ## Load on the machine
 
@@ -388,6 +432,39 @@ name are defused. Script tests: `scripts/ci/test-duration-report.test.js`, run b
   one hierarchy up side by side (`Task.WhenAll`). A test that writes into the shared hierarchy uses its own users or compares
   before and after, so the tests stay independent of their order. Used by the ancestry, source-user lookup, user-store
   concurrency and service-account exchange gate tests.
+  The same for the classes on a web host: `CustomWebApplicationFactory.GetOrCreateSharedAsync(key, factory)` builds a
+  child tenant once per class (AB#9629; a failed build is not cached, in either helper). A class shares at most three
+  tenants (slots); a test that changes what applies to the whole tenant - an e-mail domain rule, an identity provider
+  or its self-registration setting, two roles of one name, the roles of TenantOwners, a migration - creates its own and
+  says why in a comment `AB#9629: own tenant - <reason>` at that line. A test on a shared tenant that asserts
+  "nothing written" counts before and after (the tests of one class run one after another) instead of expecting an
+  empty tenant, or narrows the check to its own data (its source user's mappings and shadow users). Used by the
+  admin-provisioning facade, cross-tenant second-factor, login-mapping and sibling-grant tests; the sibling-grant tests
+  that change the source tenant's allow-list keep their own pair. Order assumption of shared hosts and tenants: every
+  child-tenant setup repairs TenantOwners (the system tenant is only reported; `TenantOwnersExcludedRoles.RepairAsync`
+  removes AiBudgetAdmin and ClientProvisioning), so a test on a shared tenant must not rely on a TenantOwners state
+  that a later setup would change; tests that change TenantOwners keep their own tenant. A run in random order (an
+  explicit xUnit seed) checks this assumption and stays part of the verification of such changes.
+- *System setup per test.* `IdentityServicesFixture.EnsureSystemTenantSetUpAsync()` runs the default configuration
+  of the system tenant once per class; the persistence tests call it instead of `SetupAsync` before every test. A test
+  of what the setup itself does (`DataProtectionKeySeedIntegrationTests`) keeps calling the service.
+- *Mirror tests.* A child's setup provisions the mirrors of the flagged clients that exist at that moment. The
+  client-mirror classes share a child and give a client created after it its mirror through the production path:
+  `IClientMirrorProvisioningService.ProvisionForChildTenantAsync` (the service the setup and
+  `Client.ProvisionMirrorInTenant` call) or the REST facade, never a test-only hook. Each class keeps at least one test
+  on the original path - client first, then a child whose setup creates the mirror - and names it so ("InItsSetup",
+  "FromTheChildSetup"). A test that changes the whole child (drops its database user, deletes a tenant configuration)
+  keeps its own. The client-mirror REST facade tests (`ClientMirrorRestMethodFacadeTests`,
+  `ClientMirrorStaleRemovalFacadeTests`, `ClientMirrorStaleRemovalRefusalFacadeTests`,
+  `ClientMirrorOutOfSubtreeReconciliationFacadeTests`, `ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests`: the
+  facade and refusal checks, the stale removal and its refusals, the out-of-subtree reconciliation, and the ancestor and
+  migration cases, with their common arrangement in
+  `ClientMirrorRestMethodFacadeTestBase`) share only their plain child: their other tests arrange tenant topologies
+  and prove that nothing was written there, which the backfill of another test would break. The shared plain child is
+  not dropped after a test and collects the mirrors that other tests provision or backfill into it, so an assertion
+  there reads only the test's own client id. Each of their own tenants carries an `AB#9629: own tenant - <reason>`
+  line. The five classes were one class of 30 tests that ran serially for about 20 minutes summed; split, they run in parallel, each its own
+  collection with its own hosts.
 - *Registry wait.* `TenantRegistry` re-reads its cached tenant list for an unknown id only when the snapshot is older than five
   seconds, so a test that polls for a tenant it just created waited up to five seconds per tenant.
   `Infrastructure/TenantRegistryTestSupport.IsTenantKnownAsync` drops the snapshot before the lookup; the tests that poll the

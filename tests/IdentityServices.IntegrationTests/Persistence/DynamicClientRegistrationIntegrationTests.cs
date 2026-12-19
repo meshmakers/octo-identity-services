@@ -498,11 +498,15 @@ public class DynamicClientRegistrationIntegrationTests : IClassFixture<IdentityS
 
     private static string UniqueLoopback() => $"http://127.0.0.1:8976/callback-{Guid.NewGuid():N}";
 
+    /// <summary>AB#9629: the system tenant and the fixture's test tenant are set up once per class.</summary>
     private async Task EnsureSystemSetupAsync()
     {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-        await setup.SetupAsync(_fixture.TestTenantId);
+        await _fixture.EnsureSystemTenantSetUpAsync();
+        await _fixture.GetOrCreateSharedAsync("test-tenant-setup", async () =>
+        {
+            await _fixture.GetService<IDefaultConfigurationCreatorService>().SetupAsync(_fixture.TestTenantId);
+            return true;
+        });
     }
 
     private async Task<string> CreateChildTenantAsync(string tenantId, string? parentTenantId = null)

@@ -25,8 +25,9 @@ namespace IdentityServices.IntegrationTests.Api.Auth;
 ///     bypassed <c>AllowSelfRegistration=false</c> on every later login.
 /// </summary>
 /// <remarks>
-///     The source tenant A is the factory's system tenant; each test creates its own child tenant B with an enabled
-///     <see cref="RtOctoTenantIdentityProvider" /> pointing to A.
+///     The source tenant A is the factory's system tenant; the child tenant B has an enabled
+///     <see cref="RtOctoTenantIdentityProvider" /> pointing to A. The tests share one B per self-registration setting
+///     (AB#9629); the test that turns self-registration off has its own.
 /// </remarks>
 public class CrossTenantLoginMappingTests : IntegrationTestBase
 {
@@ -40,7 +41,8 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
     public async Task PasswordLogin_NewShadowUser_CreatesNoMapping()
     {
         var ct = TestContext.Current.CancellationToken;
-        var childTenantId = await CreateChildTenantAsync(allowSelfRegistration: true);
+        var childTenantId = await SharedChildTenantAsync(allowSelfRegistration: true);
+        var mappingsBefore = (await GetChildMappingsAsync(childTenantId)).Count;
         var userName = NewUserName("pwd");
         await CreateTestUserAsync(userName, password: DefaultPassword);
 
@@ -48,7 +50,7 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
 
         login.Success.Should().BeTrue("self-registration is allowed: {0}", login.ErrorMessage);
         (await FindChildUserAsync(childTenantId, ShadowName(userName))).Should().NotBeNull();
-        (await GetChildMappingsAsync(childTenantId)).Should().BeEmpty(
+        (await GetChildMappingsAsync(childTenantId)).Should().HaveCount(mappingsBefore,
             "a login creates the shadow user, never an ExternalTenantUserMapping");
     }
 
@@ -56,7 +58,8 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
     public async Task CrossTenantTokenLogin_NewShadowUser_CreatesNoMapping()
     {
         var ct = TestContext.Current.CancellationToken;
-        var childTenantId = await CreateChildTenantAsync(allowSelfRegistration: true);
+        var childTenantId = await SharedChildTenantAsync(allowSelfRegistration: true);
+        var mappingsBefore = (await GetChildMappingsAsync(childTenantId)).Count;
         var userName = NewUserName("tok");
         await CreateTestUserAsync(userName, password: DefaultPassword);
         var sourceSession = (await LoginAndGetAuthenticatedClientAsync(userName, DefaultPassword, ct))!;
@@ -72,7 +75,7 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
 
         login.Success.Should().BeTrue("self-registration is allowed: {0}", login.ErrorMessage);
         (await FindChildUserAsync(childTenantId, ShadowName(userName))).Should().NotBeNull();
-        (await GetChildMappingsAsync(childTenantId)).Should().BeEmpty(
+        (await GetChildMappingsAsync(childTenantId)).Should().HaveCount(mappingsBefore,
             "the cross-tenant login creates the shadow user, never an ExternalTenantUserMapping");
     }
 
@@ -80,7 +83,8 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
     public async Task TenantSwitch_CreatesNoMapping()
     {
         var ct = TestContext.Current.CancellationToken;
-        var childTenantId = await CreateChildTenantAsync(allowSelfRegistration: true);
+        var childTenantId = await SharedChildTenantAsync(allowSelfRegistration: true);
+        var mappingsBefore = (await GetChildMappingsAsync(childTenantId)).Count;
         var userName = NewUserName("switch");
         var user = await CreateTestUserAsync(userName, password: DefaultPassword);
         var browser = CreateCookieClient();
@@ -91,7 +95,7 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
         var result = (await response.Content.ReadFromJsonAsync<TenantSwitchResultDto>(ct))!;
 
         result.Success.Should().BeTrue("the caller's own source identity may switch: {0}", result.ErrorMessage);
-        (await GetChildMappingsAsync(childTenantId)).Should().BeEmpty(
+        (await GetChildMappingsAsync(childTenantId)).Should().HaveCount(mappingsBefore,
             "neither the login nor the tenant switch writes an ExternalTenantUserMapping");
     }
 
@@ -101,6 +105,7 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
         // The repro of AB#8439: the first login (self-registration allowed) left a bare mapping behind; once the
         // provider disallowed self-registration and the shadow user was removed, that mapping still let the person in.
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - it turns self-registration off for the whole tenant.
         var childTenantId = await CreateChildTenantAsync(allowSelfRegistration: true);
         var userName = NewUserName("flip");
         await CreateTestUserAsync(userName, password: DefaultPassword);
@@ -121,7 +126,8 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
     public async Task SelfRegistrationDisabled_WithoutAdminMapping_IsRefused()
     {
         var ct = TestContext.Current.CancellationToken;
-        var childTenantId = await CreateChildTenantAsync(allowSelfRegistration: false);
+        var childTenantId = await SharedChildTenantAsync(allowSelfRegistration: false);
+        var mappingsBefore = (await GetChildMappingsAsync(childTenantId)).Count;
         var userName = NewUserName("noreg");
         await CreateTestUserAsync(userName, password: DefaultPassword);
 
@@ -130,14 +136,15 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
         login.Success.Should().BeFalse();
         login.ErrorMessage.Should().Contain("Self-registration");
         (await FindChildUserAsync(childTenantId, ShadowName(userName))).Should().BeNull();
-        (await GetChildMappingsAsync(childTenantId)).Should().BeEmpty();
+        (await GetChildMappingsAsync(childTenantId)).Should().HaveCount(mappingsBefore);
     }
 
     [Fact]
     public async Task SelfRegistrationDisabled_WithAdminMapping_SignsInAndKeepsTheMappingUnchanged()
     {
         var ct = TestContext.Current.CancellationToken;
-        var childTenantId = await CreateChildTenantAsync(allowSelfRegistration: false);
+        var childTenantId = await SharedChildTenantAsync(allowSelfRegistration: false);
+        var mappingsBefore = (await GetChildMappingsAsync(childTenantId)).Count;
         var userName = NewUserName("admmap");
         var user = await CreateTestUserAsync(userName, password: DefaultPassword);
         var roleId = await CreateAdminMappingAsync(childTenantId, user);
@@ -147,7 +154,9 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
 
         login.Success.Should().BeTrue("an admin-created mapping is explicit provisioning: {0}", login.ErrorMessage);
         (await FindChildUserAsync(childTenantId, ShadowName(userName))).Should().NotBeNull();
-        var mapping = (await GetChildMappingsAsync(childTenantId)).Should().ContainSingle().Subject;
+        var mappings = await GetChildMappingsAsync(childTenantId);
+        mappings.Should().HaveCount(mappingsBefore + 1, "only the admin mapping");
+        var mapping = mappings.Where(m => m.SourceUserId == user.RtId.ToString()).Should().ContainSingle().Subject;
         mapping.SourceUserId.Should().Be(user.RtId.ToString());
         mapping.MappedRoleIds.Should().BeEquivalentTo([roleId]);
 
@@ -155,7 +164,7 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
         var response = await browser.PostAsJsonAsync(AuthApiUrl("tenant-switch", childTenantId),
             new TenantSwitchRequestDto { SourceTenantId = SourceTenantId }, ct);
         (await response.Content.ReadFromJsonAsync<TenantSwitchResultDto>(ct))!.Success.Should().BeTrue();
-        (await GetChildMappingsAsync(childTenantId)).Should().ContainSingle();
+        (await GetChildMappingsAsync(childTenantId)).Should().HaveCount(mappingsBefore + 1);
     }
 
     #region Helpers
@@ -246,6 +255,15 @@ public class CrossTenantLoginMappingTests : IntegrationTestBase
         await session.CommitTransactionAsync();
         return roleId.ToString();
     }
+
+    /// <summary>
+    ///     AB#9629: one child tenant per self-registration setting, shared by the tests of this class (every tenant setup
+    ///     imports the whole seed). Each test signs in its own source user and counts the mappings before and after; a test
+    ///     that changes the provider creates its own tenant with <see cref="CreateChildTenantAsync" />.
+    /// </summary>
+    private Task<string> SharedChildTenantAsync(bool allowSelfRegistration) =>
+        Factory.GetOrCreateSharedAsync($"login-mapping-child|{allowSelfRegistration}",
+            () => CreateChildTenantAsync(allowSelfRegistration));
 
     private async Task<string> CreateChildTenantAsync(bool allowSelfRegistration)
     {

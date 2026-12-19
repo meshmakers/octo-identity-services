@@ -27,7 +27,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     higher version id (only the model row; the types stay those of the embedded version, which is exactly what a
 ///     by-name check sees). Each test uses its own GUID-suffixed child tenant.
 /// </remarks>
-[Collection("Sequential")]
 public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
@@ -41,6 +40,8 @@ public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServic
     [Fact]
     public async Task NewerMinorIdentityModel_IdentityDataCreationWorks()
     {
+        // AB#9629: own tenant - installs a fake newer System.Identity in the tenant, which every later identity check
+        // of the tenant reads.
         var tenantId = await CreateTenantAsync();
         var newer = NewerVersion(SystemIdentityCkIds.CkModelId, majorBump: false);
         await AddFakeInstalledVersionAsync(tenantId, newer);
@@ -57,6 +58,8 @@ public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServic
     [Fact]
     public async Task NewerMajorIdentityModel_IdentityDataCreationProceeds_WithAWarning()
     {
+        // AB#9629: own tenant - installs a fake newer System.Identity in the tenant, which every later identity check
+        // of the tenant reads.
         var tenantId = await CreateTenantAsync();
         var newerMajor = NewerVersion(SystemIdentityCkIds.CkModelId, majorBump: true);
         await AddFakeInstalledVersionAsync(tenantId, newerMajor);
@@ -77,6 +80,8 @@ public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServic
     [Fact]
     public async Task TenantSetup_WithNewerMajorIdentityModel_DoesNotFailAndKeepsTheNewerModel()
     {
+        // AB#9629: own tenant - installs a fake newer System.Identity major and verifies the tenant setup itself
+        // (SetupAsync path).
         var tenantId = await CreateTenantAsync();
         var newerMajor = NewerVersion(SystemIdentityCkIds.CkModelId, majorBump: true);
         await AddFakeInstalledVersionAsync(tenantId, newerMajor);
@@ -98,6 +103,8 @@ public class CkModelCompatibilityIntegrationTests : IClassFixture<IdentityServic
     [Fact]
     public async Task TenantSetup_WithNewerMinorIdentityModel_DoesNotReimportTheEmbeddedVersion()
     {
+        // AB#9629: own tenant - installs a fake newer System.Identity minor and verifies the tenant setup itself
+        // (SetupAsync path).
         var tenantId = await CreateTenantAsync();
         var newer = NewerVersion(SystemIdentityCkIds.CkModelId, majorBump: false);
         await AddFakeInstalledVersionAsync(tenantId, newer);

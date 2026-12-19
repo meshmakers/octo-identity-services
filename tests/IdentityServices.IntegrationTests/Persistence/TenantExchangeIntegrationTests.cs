@@ -81,7 +81,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         await AssignRoleToUserAsync(systemContext, parentTenantId, parentUserId, rA2);
 
         // Child tenant B with A as parent, and a mapping granting ONLY the B subset (one role).
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedExchangeChildAsync();
         var rB1 = await CreateRoleAsync(systemContext, childTenantId, NewId("rB1"));
         // A B-only role the user is NOT mapped to — must never appear in the exchanged token.
         await CreateRoleAsync(systemContext, childTenantId, NewId("rB2unmapped"));
@@ -128,7 +128,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var (parentUserId, _) = await CreateUserAsync(systemContext, parentTenantId, "bob");
 
         // A child tenant that is NOT linked to A (no RtOctoTenantIdentityProvider pointing at A).
-        var unrelatedTenantId = await CreateChildTenantAsync(NewId("unrel"));
+        var unrelatedTenantId = await SharedUnrelatedTenantAsync();
 
         var crossTenantAuth = CreateCrossTenantAuthService(systemContext);
 
@@ -151,7 +151,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
         var systemContext = _fixture.GetSystemContext();
         var parentTenantId = systemContext.TenantId;
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedExchangeChildAsync();
 
         var crossTenantAuth = CreateCrossTenantAuthService(systemContext);
 
@@ -178,7 +178,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var (operatorId, _) = await CreateUserAsync(systemContext, parentTenantId, "op-unprov");
         var rootRole = await CreateRoleAsync(systemContext, parentTenantId, NewId("rootAdmin"));
         await AssignRoleToUserAsync(systemContext, parentTenantId, operatorId, rootRole);
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedExchangeChildAsync();
 
         var outcome = await (await CreateExchangeProcessorAsync(systemContext, childTenantId))
             .ExchangeAsync(parentTenantId, operatorId.ToString(), childTenantId, subjectHasSecondFactor: false);
@@ -203,6 +203,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var systemContext = _fixture.GetSystemContext();
         var parentTenantId = systemContext.TenantId;
         var (operatorId, _) = await CreateUserAsync(systemContext, parentTenantId, "op-repeat");
+        // AB#9629: own tenant - asserts that B has no shadow user at all before the exchange.
         var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
         var childRepo = (await systemContext.TryFindTenantRepositoryAsync(childTenantId))!;
         var processor = await CreateExchangeProcessorAsync(systemContext, childTenantId);
@@ -233,7 +234,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var systemContext = _fixture.GetSystemContext();
         var parentTenantId = systemContext.TenantId;
         var (operatorId, operatorName) = await CreateUserAsync(systemContext, parentTenantId, "op-stale");
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedExchangeChildAsync();
         await CreateMappingAsync(systemContext, childTenantId, parentTenantId, operatorId, operatorName,
             mappedRoleIds: [OctoObjectId.GenerateNewId().ToString()]);
         var childRepo = (await systemContext.TryFindTenantRepositoryAsync(childTenantId))!;
@@ -262,7 +263,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var (operatorId, operatorName) = await CreateUserAsync(systemContext, parentTenantId, "op-prov");
         var rootRole = await CreateRoleAsync(systemContext, parentTenantId, NewId("rootAdmin"));
         await AssignRoleToUserAsync(systemContext, parentTenantId, operatorId, rootRole);
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedExchangeChildAsync();
         var mapped = await CreateRoleAsync(systemContext, childTenantId, NewId("mapped"));
         await CreateRoleAsync(systemContext, childTenantId, NewId("unmapped"));
         await CreateMappingAsync(systemContext, childTenantId, parentTenantId, operatorId, operatorName,
@@ -295,7 +296,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var systemContext = _fixture.GetSystemContext();
         var parentTenantId = systemContext.TenantId;
         var (operatorId, _) = await CreateUserAsync(systemContext, parentTenantId, "op-direct");
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var childTenantId = await SharedExchangeChildAsync();
         var directRole = await CreateRoleAsync(systemContext, childTenantId, NewId("direct"));
         var processor = await CreateExchangeProcessorAsync(systemContext, childTenantId);
         var childRepo = (await systemContext.TryFindTenantRepositoryAsync(childTenantId))!;
@@ -335,6 +336,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var (userId, userName) = await CreateUserAsync(systemContext, parentTenantId, "xt-groups");
         var rootRole = await CreateRoleAsync(systemContext, parentTenantId, NewId("rootAdmin"));
         await AssignRoleToUserAsync(systemContext, parentTenantId, userId, rootRole);
+        // AB#9629: own tenant - asserts that B has no shadow user before and exactly one after the exchange.
         var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
         var childRepo = (await systemContext.TryFindTenantRepositoryAsync(childTenantId))!;
         var readerRole = await CreateRoleAsync(systemContext, childTenantId, NewId("reader"));
@@ -383,7 +385,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
         var systemContext = _fixture.GetSystemContext();
         var (userId, _) = await CreateUserAsync(systemContext, systemContext.TenantId, "op-foreign");
-        var unrelatedTenantId = await CreateChildTenantAsync(NewId("unrel2"));
+        var unrelatedTenantId = await SharedUnrelatedTenantAsync();
 
         var outcome = await (await CreateExchangeProcessorAsync(systemContext, unrelatedTenantId))
             .ExchangeAsync(systemContext.TenantId, userId.ToString(), unrelatedTenantId, subjectHasSecondFactor: false);
@@ -404,18 +406,21 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
+        // AB#9629: own tenant - the underscore home tenant and its child are the topology under test; only the sibling
+        // is shared.
         var homeTenantId = await CreateChildTenantAsync($"{NewId("home")}_tenant");
         var (homeUserId, homeUserName) = await CreateUserAsync(systemContext, homeTenantId, "gina");
         var targetTenantId = await CreateChildWithParentProviderAsync(homeTenantId);
         await CreateMappingAsync(systemContext, targetTenantId, homeTenantId, homeUserId, homeUserName, mappedRoleIds: []);
 
         // The source is a sibling (no ancestor of the target) holding the home user's shadow.
-        var siblingTenantId = await CreateChildTenantAsync(NewId("sibling"));
+        var siblingTenantId = await SharedUnrelatedTenantAsync();
         var (shadowUserId, _) = await CreateUserAsync(systemContext, siblingTenantId,
             CrossTenantShadowUserName.Build(homeTenantId, homeUserName), exactUserName: true);
 
         var result = await (await CreateExchangeProcessorAsync(systemContext, targetTenantId))
-            .ResolveExchangeSourceAsync(targetTenantId, siblingTenantId, shadowUserId.ToString());
+            .ResolveExchangeSourceAsync(targetTenantId, siblingTenantId, shadowUserId.ToString(),
+                subjectIsFromVerifiedHome: true);
 
         result.Should().NotBeNull("the home identity is an ancestor of the target and mapped there");
         result!.SourceTenantId.Should().Be(homeTenantId);
@@ -436,6 +441,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         await EnsureSystemSetupAsync();
 
         var systemContext = _fixture.GetSystemContext();
+        // AB#9629: own tenant - the victim, its child and the attacker tenant named after the victim form the topology
+        // under test; only the unrelated source tenant is shared.
         var victimTenantId = await CreateChildTenantAsync(NewId("victim"));
         var (victimUserId, victimUserName) = await CreateUserAsync(systemContext, victimTenantId, "corp_v");
         var targetTenantId = await CreateChildWithParentProviderAsync(victimTenantId);
@@ -447,7 +454,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
         var attackerTenantId = await CreateChildTenantAsync($"{victimTenantId}_corp");
         var attackerUserName = victimUserName["corp_".Length..];
-        var sourceTenantId = await CreateChildTenantAsync(NewId("src"));
+        var sourceTenantId = await SharedUnrelatedTenantAsync();
         var spoofedShadowName = CrossTenantShadowUserName.Build(attackerTenantId, attackerUserName);
         spoofedShadowName.Should().Be(CrossTenantShadowUserName.Build(victimTenantId, victimUserName),
             "the attacker's shadow name reads exactly like the victim's");
@@ -494,7 +501,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_WhenTenantOwnersCarriesRoles_MappingIsOnlyAGroupMember()
     {
-        var ctx = await ArrangeProvisioningAsync();
+        // AB#9629: own tenant - gives TenantOwners the roles of B, which applies to every mapping of B.
+        var ctx = await ArrangeProvisioningAsync(ownTenant: true);
         var groupStore = new GroupStore(new FixedTenantResolver(ctx.ChildRepo));
         await groupStore.SetRoleIdsAsync(ctx.OwnersGroupId, ctx.ChildRoleIds.Select(r => r.ToString()).ToList());
 
@@ -515,7 +523,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_TenantOwnersCarriesAllButAiBudgetAdmin_MappingIsOnlyAGroupMember()
     {
-        var ctx = await ArrangeProvisioningAsync();
+        // AB#9629: own tenant - adds AiBudgetAdmin to B and gives TenantOwners the roles of B.
+        var ctx = await ArrangeProvisioningAsync(ownTenant: true);
         await CreateRoleAsync(ctx.SystemContext, ctx.ChildTenantId, "AiBudgetAdmin");
         var groupStore = new GroupStore(new FixedTenantResolver(ctx.ChildRepo));
         await groupStore.SetRoleIdsAsync(ctx.OwnersGroupId, ctx.ChildRoleIds.Select(r => r.ToString()).ToList());
@@ -536,7 +545,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [InlineData(true)]
     public async Task ProvisionCurrentUser_RoleListFallback_NeverContainsAiBudgetAdmin(bool roleLessMappingExists)
     {
-        var ctx = await ArrangeProvisioningAsync();
+        // AB#9629: own tenant - adds AiBudgetAdmin to the role set of B, which every fallback role list reads.
+        var ctx = await ArrangeProvisioningAsync(ownTenant: true);
         var aiBudgetAdmin = await CreateRoleAsync(ctx.SystemContext, ctx.ChildTenantId, "AiBudgetAdmin");
         if (roleLessMappingExists)
         {
@@ -652,7 +662,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_MappingGrantedThroughGroupRole_ReportsAlreadyProvisioned()
     {
-        var ctx = await ArrangeProvisioningAsync();
+        // AB#9629: own tenant - gives TenantOwners a role, which applies to every mapping of B.
+        var ctx = await ArrangeProvisioningAsync(ownTenant: true);
         var groupStore = new GroupStore(new FixedTenantResolver(ctx.ChildRepo));
         await groupStore.SetRoleIdsAsync(ctx.OwnersGroupId, [ctx.ChildRoleIds[0].ToString()]);
         await CreateMappingAsync(ctx.SystemContext, ctx.ChildTenantId, ctx.ParentTenantId, ctx.UserId, ctx.UserName,
@@ -676,7 +687,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task Exchange_ForNotProvisionedTenant_LeavesNoMapping_AndLaterProvisioningIsACreate()
     {
-        var ctx = await ArrangeProvisioningAsync();
+        // AB#9629: own tenant - asserts that B has no shadow user at all before the exchange.
+        var ctx = await ArrangeProvisioningAsync(ownTenant: true);
         var before = await SnapshotIdentityStateAsync(ctx.ChildRepo);
 
         var denied = await ctx.Processor.ExchangeAsync(ctx.ParentTenantId, ctx.UserId.ToString(), ctx.ChildTenantId, subjectHasSecondFactor: false);
@@ -708,6 +720,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     public async Task ProvisionCurrentUser_AsShadowUserOfIntermediateTenant_WritesTheHomeMapping_AndBothExchangePathsSucceed(
         bool tokenCarriesUserName)
     {
+        // AB#9629: own tenant - the grandchild B gets mappings written; the refusal tests of this class assert a B
+        // without any mapping (A is shared).
         var nested = await ArrangeNestedAsync();
 
         var (result, outcome) = await CallProvisionCurrentUserAsync(
@@ -727,7 +741,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var fromHome = await processor.ExchangeAsync(
             nested.RootTenantId, nested.UserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false);
         var fromShadow = await processor.ExchangeAsync(
-            nested.IntermediateTenantId, nested.ShadowUserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false);
+            nested.IntermediateTenantId, nested.ShadowUserId.ToString(), nested.GrandchildTenantId, subjectHasSecondFactor: false,
+            subjectIsFromVerifiedHome: true);
 
         fromHome.Error.Should().BeNull("the home token of the same person reaches B");
         fromShadow.Error.Should().BeNull("the A-scoped token reaches B through the home mapping");
@@ -751,6 +766,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_FromHomeTenant_RepairsTheStateOfAShadowKeyedMapping()
     {
+        // AB#9629: own tenant - the grandchild B gets mappings written; the refusal tests of this class assert a B
+        // without any mapping (A is shared).
         var nested = await ArrangeNestedAsync();
         await CreateMappingAsync(nested.SystemContext, nested.GrandchildTenantId, nested.IntermediateTenantId,
             nested.ShadowUserId, nested.ShadowUserName, nested.GrandchildRoleIds.Select(r => r.ToString()).ToList());
@@ -780,6 +797,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_ShadowUserWithoutResolvableHome_IsRefusedAndWritesNothing()
     {
+        // AB#9629: own tenant - asserts that the grandchild B holds no mapping at all (AssertNoMappingsAsync); A is
+        // shared.
         var nested = await ArrangeNestedAsync();
         var orphanName = CrossTenantShadowUserName.Build(nested.RootTenantId, NewId("ghost"));
         var (orphanId, _) = await CreateUserAsync(
@@ -802,6 +821,8 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     [Fact]
     public async Task ProvisionCurrentUser_ShadowUserOfAnUnregisteredTenant_IsRefused()
     {
+        // AB#9629: own tenant - asserts that the grandchild B holds no mapping at all (AssertNoMappingsAsync); A is
+        // shared.
         var nested = await ArrangeNestedAsync();
         var foreignName = CrossTenantShadowUserName.Build(NewId("gone"), "someone");
         var (foreignId, _) = await CreateUserAsync(
@@ -822,6 +843,10 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
     /// <summary>
     ///     R (system tenant) → A → B. U of R is provisioned into A through the real controller and exchanges into A
     ///     once, which creates the shadow <c>xt_R_U</c> in A — the subject of an A-scoped session.
+    ///     AB#9629: A is the class's shared exchange child (each test provisions its own user U into it). B is a tenant
+    ///     of its own per test - the refusal tests assert that B holds no mapping at all, which the provisioning tests
+    ///     write, and the class's three shared tenants are the exchange child, the provisioning child and the unrelated
+    ///     tenant.
     /// </summary>
     private async Task<NestedArrangement> ArrangeNestedAsync()
     {
@@ -832,7 +857,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var rootTenantId = systemContext.TenantId;
         var (userId, userName) = await CreateUserAsync(systemContext, rootTenantId, "op-nested");
 
-        var intermediateTenantId = await CreateChildWithParentProviderAsync(rootTenantId);
+        var intermediateTenantId = await SharedExchangeChildAsync();
         await CreateRoleAsync(systemContext, intermediateTenantId, NewId("aAdmin"));
         var (_, toA) = await CallProvisionCurrentUserAsync(
             systemContext, intermediateTenantId, rootTenantId, userId.ToString(), userName);
@@ -869,7 +894,15 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         OctoObjectId UserId, string UserName, IReadOnlyList<OctoObjectId> ChildRoleIds,
         TenantExchangeProcessor Processor, OctoObjectId OwnersGroupId);
 
-    private async Task<ProvisioningArrangement> ArrangeProvisioningAsync()
+    /// <summary>
+    ///     The provisioning arrangement: a child B of the system tenant with two roles and a role-less TenantOwners group,
+    ///     and a new source user per test. By default B is the class's shared provisioning child (AB#9629): the tests on
+    ///     it add only mappings and group members of their own source user and never a role or a TenantOwners role, so
+    ///     "every role of B" stays the two roles. <paramref name="ownTenant" /> = <c>true</c> builds a B of its own for a
+    ///     test that changes what applies to the whole of B (the roles of TenantOwners, the role set) or asserts on all of
+    ///     B; the caller says why in a comment.
+    /// </summary>
+    private async Task<ProvisioningArrangement> ArrangeProvisioningAsync(bool ownTenant = false)
     {
         await _fixture.InitializeAsync();
         await EnsureSystemSetupAsync();
@@ -877,7 +910,23 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
         var systemContext = _fixture.GetSystemContext();
         var parentTenantId = systemContext.TenantId;
         var (userId, userName) = await CreateUserAsync(systemContext, parentTenantId, "op-prov7088");
-        var childTenantId = await CreateChildWithParentProviderAsync(parentTenantId);
+        var child = ownTenant
+            ? await CreateProvisioningChildAsync()
+            : await _fixture.GetOrCreateSharedAsync("tenant-exchange-provisioning-child", CreateProvisioningChildAsync);
+        var childRepo = (await systemContext.TryFindTenantRepositoryAsync(child.ChildTenantId))!;
+        var processor = await CreateExchangeProcessorAsync(systemContext, child.ChildTenantId);
+        return new ProvisioningArrangement(
+            systemContext, parentTenantId, child.ChildTenantId, childRepo, userId, userName, child.ChildRoleIds, processor,
+            child.OwnersGroupId);
+    }
+
+    private sealed record ProvisioningChild(
+        string ChildTenantId, IReadOnlyList<OctoObjectId> ChildRoleIds, OctoObjectId OwnersGroupId);
+
+    private async Task<ProvisioningChild> CreateProvisioningChildAsync()
+    {
+        var systemContext = _fixture.GetSystemContext();
+        var childTenantId = await CreateChildWithParentProviderAsync(systemContext.TenantId);
         var childRoles = new[]
         {
             await CreateRoleAsync(systemContext, childTenantId, NewId("roleA")),
@@ -892,10 +941,7 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
             NormalizedGroupName = CommonConstants.TenantOwnersGroup.ToUpperInvariant()
         };
         await new GroupStore(new FixedTenantResolver(childRepo)).StoreAsync(ownersGroup);
-        var processor = await CreateExchangeProcessorAsync(systemContext, childTenantId);
-        return new ProvisioningArrangement(
-            systemContext, parentTenantId, childTenantId, childRepo, userId, userName, childRoles, processor,
-            ownersGroup.RtId);
+        return new ProvisioningChild(childTenantId, childRoles, ownersGroup.RtId);
     }
 
     /// <summary>Calls the real controller action as the given source user and returns the reported outcome.</summary>
@@ -1020,11 +1066,23 @@ public class TenantExchangeIntegrationTests : IClassFixture<IdentityServicesFixt
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..20];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
+
+    /// <summary>
+    ///     AB#9629: the class's shared child B of the system tenant (with the parent provider), built once per class. The
+    ///     tests on it use their own source users, roles and mappings, and a test that asserts "nothing written" compares
+    ///     before and after; a test that asserts on all shadow users of B creates its own.
+    /// </summary>
+    private Task<string> SharedExchangeChildAsync() =>
+        _fixture.GetOrCreateSharedAsync("tenant-exchange-child",
+            () => CreateChildWithParentProviderAsync(_fixture.GetSystemContext().TenantId));
+
+    /// <summary>
+    ///     AB#9629: the class's shared tenant without a parent provider, built once per class: an ancestor of no target
+    ///     and no exchange target of the system tenant's users; the tests only add users with names of their own to it.
+    /// </summary>
+    private Task<string> SharedUnrelatedTenantAsync() =>
+        _fixture.GetOrCreateSharedAsync("tenant-exchange-unrelated", () => CreateChildTenantAsync(NewId("unrel")));
 
     private CrossTenantAuthenticationService CreateCrossTenantAuthService(ISystemContext systemContext)
     {

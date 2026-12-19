@@ -1,4 +1,5 @@
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Services.Infrastructure.Services;
 
 namespace IdentityServices.IntegrationTests.Fixtures;
 
@@ -44,6 +45,13 @@ public class IdentityServicesFixture : DatabaseFixture
         TestTenantId = $"{prefix}-{Guid.NewGuid():N}"[..TenantIdMaxLength];
     }
 
+    /// <summary>
+    ///     Whether the system tenant gets System.Identity and System.Notification right after it is created
+    ///     (<see cref="InstalledSystemTenantModels" />). Only a test of the state before that import turns it off
+    ///     (<see cref="BareSystemTenantFixture" />).
+    /// </summary>
+    protected virtual bool ImportsInstalledSystemModels => true;
+
     protected override async Task InitializeServicesAsync()
     {
         await base.InitializeServicesAsync();
@@ -78,6 +86,14 @@ public class IdentityServicesFixture : DatabaseFixture
         // Create system tenant
         await systemContext.CreateSystemTenantAsync();
 
+        // AB#10878: as an installed system, the system tenant holds System.Identity before any child tenant's setup
+        // provisions its client mirrors (a CkCacheException "Client mirror provisioning failed" per child setup without
+        // it) or anything reads the key ring.
+        if (ImportsInstalledSystemModels)
+        {
+            await InstalledSystemTenantModels.ImportAsync(systemContext);
+        }
+
         // Create test tenant
         using var session = await systemContext.GetAdminSessionAsync();
         session.StartTransaction();
@@ -93,6 +109,19 @@ public class IdentityServicesFixture : DatabaseFixture
             throw;
         }
     }
+
+    /// <summary>
+    ///     AB#9629: runs the default configuration of the system tenant
+    ///     (<see cref="IDefaultConfigurationCreatorService.SetupAsync" />) once per fixture, that is once per test class.
+    ///     The setup is idempotent, and the tests of a class that call it work with users, clients and child tenants of
+    ///     their own, so a setup before every test only repeated the seed import. A test of the setup itself calls the
+    ///     service.
+    /// </summary>
+    public Task EnsureSystemTenantSetUpAsync() => GetOrCreateSharedAsync("system-tenant-setup", async () =>
+    {
+        await GetService<IDefaultConfigurationCreatorService>().SetupAsync(GetSystemContext().TenantId);
+        return true;
+    });
 
     /// <summary>
     /// Gets a tenant context for the test tenant.

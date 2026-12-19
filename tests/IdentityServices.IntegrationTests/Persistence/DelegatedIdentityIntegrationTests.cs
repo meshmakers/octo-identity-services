@@ -31,7 +31,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///         what the blueprint seed provisions in the fixture.
 ///     </para>
 /// </remarks>
-[Collection("Sequential")]
 public class DelegatedIdentityIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private readonly IdentityServicesFixture _fixture;
@@ -172,11 +171,7 @@ public class DelegatedIdentityIntegrationTests : IClassFixture<IdentityServicesF
 
     private static string NewId(string prefix) => $"{prefix}-{Guid.NewGuid():N}"[..24];
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        await setup.SetupAsync(_fixture.GetSystemContext().TenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     /// <summary>
     ///     Wires the real resolver to the system tenant repository, exactly as the DI graph does per

@@ -37,6 +37,8 @@ namespace IdentityServices.IntegrationTests.Api.Methods;
 ///     self-grant), the dry run, one audit event per call, and the effect on the wire: the mirror's client-credentials token
 ///     in a child carries the mirrored role and passes the method authorization there, the same client gains nothing in a
 ///     tenant that declined it, and the original's system-tenant token gains nothing in a child.
+///     AB#9629: the tests share child tenants (<see cref="SharedChildWithMirrorsAsync" />); the test whose name says
+///     "FromTheChildSetup" keeps the original path.
 /// </summary>
 public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
 {
@@ -48,11 +50,14 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
         [Deploy, "DashboardViewer", "TenantManagement", "UserManagement", WorkloadDeployment];
 
     private readonly WebApplicationFactory<Program> _host;
-    private readonly RecordingAudit _audit = new();
+    private readonly RecordingAudit _audit;
 
     public ClientSetMirrorRolesMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _host = factory.WithWebHostBuilder(b =>
+        // AB#9629 (L3): one host for the class; the audit recorder it is built with is shared (each test reads only the
+        // records of its own client).
+        _audit = factory.GetOrCreateShared("audit", () => new RecordingAudit());
+        _host = factory.SharedWithWebHostBuilder("host", b =>
         {
             b.UseSetting("Methods:Identity:EnablePasswordMethods", "true");
             b.ConfigureTestServices(services =>
@@ -70,17 +75,19 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
         });
     }
 
+    /// <summary>The host is shared by the class (AB#9629) and ends with its factory.</summary>
     public void Dispose()
     {
-        _host.Dispose();
         GC.SuppressFinalize(this);
     }
 
     [Fact]
-    public async Task TenantAdministrator_SetsTheList_TheMirrorGetsTheRole_AndTheCallIsAuditedOnce()
+    public async Task TenantAdministrator_SetsTheList_TheMirrorFromTheChildSetupGetsTheRole_AndTheCallIsAuditedOnce()
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
+        // AB#9629: own tenant - the original path: the client exists before the child, the child's setup creates
+        // the mirror (the other tests share children and provision through the same service).
         var child = await CreateChildTenantAsync();
 
         var outcome = await SetAsync(client, [Deploy], Admin(Deploy), ct);
@@ -150,7 +157,7 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
 
         var outcome = await SetAsync(client, [WorkloadDeployment], Admin(WorkloadDeployment), ct);
 
@@ -210,7 +217,7 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         var childOnly = $"MirrorChildApp{Guid.NewGuid():N}"[..24];
         await InsertRoleAsync(child, childOnly, wellKnownName: childOnly);
 
@@ -233,7 +240,7 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         var shared = $"MirrorShared{Guid.NewGuid():N}"[..24];
         await InsertRoleAsync(NormalizedSystemTenantId, shared, wellKnownName: null);
         await InsertRoleAsync(child, shared, wellKnownName: shared);
@@ -267,7 +274,7 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         var childAdmin = new CkMethodPrincipal(AdminSubject, ["TenantManagement", Deploy], [ApiScope])
         {
             IsFromAccessToken = true,
@@ -287,7 +294,7 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
         var mirror = (await ChildClientAsync(child, client.ClientId))!;
 
         var outcome = await SetAsync(mirror, [Deploy], Admin(Deploy), ct, tenantId: child);
@@ -302,7 +309,7 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
-        var child = await CreateChildTenantAsync();
+        var child = await SharedChildWithMirrorsAsync();
 
         var outcome = await SetAsync(client, [Deploy], Admin(Deploy), ct, dryRun: true);
 
@@ -326,8 +333,8 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateClientAsync();
         var secret = await AddSecretAsync(client, ct);
-        var granted = await CreateChildTenantAsync();
-        var declined = await CreateChildTenantAsync();
+        var granted = await SharedChildWithMirrorsAsync("a");
+        var declined = await SharedChildWithMirrorsAsync("b");
         (await SetAsync(client, [Deploy], Admin(Deploy), ct)).IsSuccess.Should().BeTrue();
         await RemoveRoleEdgeAsync(declined, client.ClientId, Deploy); // the tenant takes it away
         (await SetAsync(client, [Deploy], Admin(Deploy), ct)).Value!.Value!.Tenants
@@ -407,6 +414,21 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
         return client;
     }
 
+    /// <summary>
+    ///     AB#9629: a child tenant the tests of this class share - slot "a", and slot "b" where a test needs a second one -
+    ///     with the mirrors of every flagged system client that exists now. A test creates its client before this call; the
+    ///     mirror comes from <see cref="IClientMirrorProvisioningService.ProvisionForChildTenantAsync" />, the production
+    ///     service the child's setup and <c>Client.ProvisionMirrorInTenant</c> call.
+    /// </summary>
+    private async Task<string> SharedChildWithMirrorsAsync(string slot = "a")
+    {
+        var child = await Factory.GetOrCreateSharedAsync($"set-mirror-roles-child|{slot}", CreateChildTenantAsync);
+        using var scope = _host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IClientMirrorProvisioningService>()
+            .ProvisionForChildTenantAsync(Factory.Services.GetRequiredService<ISystemContext>().TenantId, child);
+        return child;
+    }
+
     /// <summary>A child of the system tenant with the seeded roles; its setup provisions every flagged mirror.</summary>
     private async Task<string> CreateChildTenantAsync()
     {
@@ -484,19 +506,8 @@ public class ClientSetMirrorRolesMethodTests : IntegrationTestBase, IDisposable
 
     private async Task WaitUntilRegistryKnowsAsync(string tenantId)
     {
-        var deadline = DateTimeOffset.UtcNow + TenantRegistry.MissRefreshInterval + TimeSpan.FromSeconds(10);
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            using var scope = CreateScope();
-            if (await scope.ServiceProvider.IsTenantKnownAsync(tenantId))
-            {
-                return;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        }
-
-        throw new InvalidOperationException($"Tenant '{tenantId}' did not appear in the tenant registry");
+        // The shared hosts of this class keep their own registry snapshot: wait until they know the tenant too.
+        await Factory.WaitUntilTenantKnownAsync(tenantId, TestContext.Current.CancellationToken);
     }
 
     private async Task<ITenantRepository> RepositoryAsync(string tenantId) =>

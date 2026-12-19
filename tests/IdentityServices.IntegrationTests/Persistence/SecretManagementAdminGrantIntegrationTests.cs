@@ -24,7 +24,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     does not register the System.Identity.Bootstrap blueprint catalog (Program.cs-only), so the roles and
 ///     the TenantOwners group are materialised in-test at their blueprint rtIds.
 /// </summary>
-[Collection("Sequential")]
 public class SecretManagementAdminGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId TenantManagementRtId = new("660000000000000000000001");
@@ -42,6 +41,8 @@ public class SecretManagementAdminGrantIntegrationTests : IClassFixture<Identity
     [Fact]
     public async Task ExistingHumanAdministrators_AreGrantedOnce_AdditiveOnly()
     {
+        // AB#9629: own tenant - materialises the roles and TenantOwners at their fixed blueprint rtIds and runs the
+        // once-per-tenant grant, whose marker a shared tenant would already hold.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, AdminPanelManagementRtId, CommonConstants.AdminPanelManagementRole);
@@ -109,6 +110,8 @@ public class SecretManagementAdminGrantIntegrationTests : IClassFixture<Identity
     [Fact]
     public async Task ConcurrentRuns_WriteExactlyOneEdgePerAdministrator()
     {
+        // AB#9629: own tenant - six concurrent runs of the once-per-tenant grant: exactly one may find the marker
+        // unset.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, AdminPanelManagementRtId, CommonConstants.AdminPanelManagementRole);
@@ -129,6 +132,7 @@ public class SecretManagementAdminGrantIntegrationTests : IClassFixture<Identity
     [Fact]
     public async Task RoleMissing_WritesNothingAndNoMarker_ThenRunsOnceTheRoleExists()
     {
+        // AB#9629: own tenant - asserts that SecretManagement is missing in the tenant and no grant marker is recorded.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, AdminPanelManagementRtId, CommonConstants.AdminPanelManagementRole);
@@ -151,6 +155,8 @@ public class SecretManagementAdminGrantIntegrationTests : IClassFixture<Identity
     [Fact]
     public async Task TenantSetup_RunsTheGrant_AfterTheRoleExists()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path) on a tenant whose grant marker is
+        // not set yet.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
         await InsertRoleAsync(repo, AdminPanelManagementRtId, CommonConstants.AdminPanelManagementRole);

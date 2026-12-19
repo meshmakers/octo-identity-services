@@ -55,16 +55,28 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
     private const string ClientKind = "client";
     private const string ApiResourceKind = "apiResource";
 
-    private readonly FacadeAuditCapture _audit = new();
-    private readonly RequestStateProbe _probe = new();
-    private readonly IDistributionEventHubService _eventHub = Substitute.For<IDistributionEventHubService>();
-    private readonly ConcurrentQueue<(LogLevel Level, string Text)> _logs = new();
+    private readonly FacadeAuditCapture _audit;
+    private readonly RequestStateProbe _probe;
+    private readonly IDistributionEventHubService _eventHub;
+    private readonly ConcurrentQueue<(LogLevel Level, string Text)> _logs;
+    private readonly SwitchableDataPermissionEvaluator _evaluator;
     private readonly ConcurrentQueue<string> _activityTags = new();
     private readonly ActivityListener _activities;
     private readonly List<WebApplicationFactory<Program>> _hosts = [];
 
     public SecretRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); the captures, substitutes and the
+        // data permission evaluator it is built with are shared and reset per test.
+        _audit = factory.GetOrCreateShared("audit", () => new FacadeAuditCapture());
+        _probe = factory.GetOrCreateShared("probe", () => new RequestStateProbe());
+        _eventHub = factory.GetOrCreateShared("eventHub", () => Substitute.For<IDistributionEventHubService>());
+        _logs = factory.GetOrCreateShared("logs", () => new ConcurrentQueue<(LogLevel Level, string Text)>());
+        _evaluator = factory.GetOrCreateShared("evaluator", () => new SwitchableDataPermissionEvaluator());
+        _audit.Reset();
+        _probe.Reset();
+        _eventHub.ClearReceivedCalls();
+        _logs.Clear();
         _activities = new ActivityListener
         {
             ShouldListenTo = _ => true,
@@ -89,6 +101,10 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
 
     public static TheoryData<string> Owners => new() { ClientKind, ApiResourceKind };
 
+    /// <summary>
+    ///     The hosts of a configuration are shared by the class (AB#9629) and end with its factory; a host a test builds
+    ///     with its own tenant resolver is disposed here.
+    /// </summary>
     public void Dispose()
     {
         _activities.Dispose();
@@ -524,7 +540,17 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
         bool enforceTenantGate = false, IRtDataPermissionEvaluator? evaluator = null,
         VersionConflictSwitch? versionConflicts = null)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        var audit = _audit;
+        var probe = _probe;
+        var eventHub = _eventHub;
+        var logs = _logs;
+        var sharedEvaluator = _evaluator;
+        if (evaluator != null)
+        {
+            _evaluator.Current = evaluator;
+        }
+
+        void Configure(IWebHostBuilder b)
         {
             b.UseSetting("Methods:Identity:EnablePasswordMethods", enablePasswordMethods ? "true" : "false");
             if (enforceSecretManagement)
@@ -547,15 +573,15 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
                     services.Remove(descriptor);
                 }
 
-                services.AddSingleton(_audit.Events);
+                services.AddSingleton(audit.Events);
                 services.RemoveAll<IDistributionEventHubService>();
-                services.AddSingleton(_eventHub);
-                services.AddSingleton<ICkInProcessAmbientStateProbe>(_probe);
+                services.AddSingleton(eventHub);
+                services.AddSingleton<ICkInProcessAmbientStateProbe>(probe);
                 services.AddSingleton<IStartupFilter, MarkRequestsStartupFilter>();
-                services.AddLogging(l => l.AddProvider(new LevelCapture(_logs)));
+                services.AddLogging(l => l.AddProvider(new LevelCapture(logs)));
                 if (evaluator != null)
                 {
-                    services.AddSingleton(evaluator);
+                    services.AddSingleton<IRtDataPermissionEvaluator>(sharedEvaluator);
                 }
 
                 if (versionConflicts != null)
@@ -569,7 +595,17 @@ public class SecretRestMethodFacadeTests : IntegrationTestBase, IDisposable
                             versionConflicts));
                 }
             });
-        });
+        }
+
+        if (versionConflicts == null)
+        {
+            return Factory.SharedWithWebHostBuilder(
+                $"password={enablePasswordMethods};secretRole={enforceSecretManagement};gate={enforceTenantGate};" +
+                $"evaluator={evaluator != null}", Configure);
+        }
+
+        // A host of its own: its tenant resolver is armed by the test's own switch.
+        var host = Factory.WithWebHostBuilder(Configure);
         _hosts.Add(host);
         return host;
     }

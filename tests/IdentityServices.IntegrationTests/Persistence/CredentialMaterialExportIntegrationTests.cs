@@ -33,7 +33,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     converter is the one the export jobs of octo-bot-services use for both the by-query and the deep-graph
 ///     export. All values are synthetic.
 /// </summary>
-[Collection("Sequential")]
 public class CredentialMaterialExportIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private const string FakeHash = "test-not-a-real-password-hash";

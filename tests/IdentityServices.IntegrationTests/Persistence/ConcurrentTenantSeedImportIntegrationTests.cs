@@ -21,7 +21,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     tenants and checks that every tenant holds exactly its seed, every seed association exactly once, and that no
 ///     duplicate warning was logged.
 /// </summary>
-[Collection("Sequential")]
 public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<IdentityServicesWithBootstrapFixture>
 {
     private const int ChildTenants = 6;
@@ -54,6 +53,8 @@ public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<Identity
             session.StartTransaction();
             foreach (var tenantId in tenantIds)
             {
+                // AB#9629: own tenant - six fresh tenants whose parallel first setup is the subject; each must hold
+                // exactly its seed.
                 await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             }
 
@@ -73,8 +74,8 @@ public class ConcurrentTenantSeedImportIntegrationTests : IClassFixture<Identity
         await initialization.InitializeAsync();
 
         var (entities, associations) = ReadSeed();
-        entities.Should().HaveCount(47, "System.Identity.Bootstrap 1.14.0 seeds 47 entities");
-        associations.Should().HaveCount(26, "and 26 associations (TenantOwners -> WorkloadDeployment since 1.14.0) (a parse that finds none would check nothing)");
+        entities.Should().HaveCount(49, "System.Identity.Bootstrap 1.17.0 seeds 49 entities (TenantReader since 1.16.0, octo_agent_host since 1.17.0)");
+        associations.Should().HaveCount(27, "and 27 associations (TenantOwners -> WorkloadDeployment since 1.14.0, -> TenantReader since 1.16.0) (a parse that finds none would check nothing)");
 
         foreach (var tenantId in tenantIds)
         {

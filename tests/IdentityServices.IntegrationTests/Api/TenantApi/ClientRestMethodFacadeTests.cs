@@ -40,22 +40,23 @@ public class ClientRestMethodFacadeTests : IntegrationTestBase, IDisposable
     private const string TenantManagement = "TenantManagement";
     private const string UserManagement = "UserManagement";
 
-    private readonly FacadeAuditCapture _audit = new();
-    private readonly RequestStateProbe _probe = new();
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
+    private readonly FacadeAuditCapture _audit;
+    private readonly RequestStateProbe _probe;
 
     public ClientRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); its captures are reset per test.
+        _audit = factory.GetOrCreateShared("audit", () => new FacadeAuditCapture());
+        _probe = factory.GetOrCreateShared("probe", () => new RequestStateProbe());
+        _audit.Reset();
+        _probe.Reset();
     }
 
     public static TheoryData<string> Endpoints => new() { "setRoles", "addRole", "removeRole", "applyOverlay", "clean" };
 
     public void Dispose()
     {
-        foreach (var host in _hosts)
-        {
-            host.Dispose();
-        }
+        GC.SuppressFinalize(this);
     }
 
     #region REST runs the method
@@ -416,9 +417,12 @@ public class ClientRestMethodFacadeTests : IntegrationTestBase, IDisposable
     private static CkMethodPrincipal Admin() =>
         new(Guid.NewGuid().ToString("N"), [TenantManagement, UserManagement], ["octo_api"]);
 
+    /// <summary>The host of a configuration, shared by the tests of this class (AB#9629, L3).</summary>
     private WebApplicationFactory<Program> Host(bool enforceTenantGate = false, bool denyReads = false)
     {
-        var host = Factory.WithWebHostBuilder(b =>
+        var audit = _audit;
+        var probe = _probe;
+        return Factory.SharedWithWebHostBuilder($"gate={enforceTenantGate};denyReads={denyReads}", b =>
         {
             if (enforceTenantGate)
             {
@@ -427,8 +431,8 @@ public class ClientRestMethodFacadeTests : IntegrationTestBase, IDisposable
 
             b.ConfigureTestServices(services =>
             {
-                services.AddSingleton(_audit.Events);
-                services.AddSingleton<ICkInProcessAmbientStateProbe>(_probe);
+                services.AddSingleton(audit.Events);
+                services.AddSingleton<ICkInProcessAmbientStateProbe>(probe);
                 services.AddSingleton<IStartupFilter, MarkRequestsStartupFilter>();
                 if (denyReads)
                 {
@@ -436,8 +440,6 @@ public class ClientRestMethodFacadeTests : IntegrationTestBase, IDisposable
                 }
             });
         });
-        _hosts.Add(host);
-        return host;
     }
 
     /// <summary>The method as the GraphQL gateway reaches it: the dispatcher of the identity host, caller in scope.</summary>

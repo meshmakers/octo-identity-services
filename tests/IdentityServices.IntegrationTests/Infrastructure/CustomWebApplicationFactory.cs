@@ -78,6 +78,124 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
     public string MongoConnectionString => SharedMongoDbContainer.ConnectionString;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<object>>> _shared = new();
+
+    /// <summary>
+    ///     AB#9629: builds a value once per factory (that is once per test class) and hands the same value to every later
+    ///     call with the same <paramref name="key" />, as <see cref="Fixtures.ServiceCollectionFixture.GetOrCreateSharedAsync{T}" />
+    ///     does for the fixture classes. For the child tenants a class's tests share: every tenant setup imports the whole
+    ///     seed and creates ~300 WiredTiger tables on the global schema lock of the shared test MongoDB, so a tenant per test
+    ///     was the largest part of the run time. A test that writes into a shared tenant uses its own users, roles and
+    ///     clients, so the tests stay independent of their order. A failed build is not cached: the next call tries again.
+    /// </summary>
+    public async Task<T> GetOrCreateSharedAsync<T>(string key, Func<Task<T>> factory) where T : notnull
+    {
+        var lazy = _shared.GetOrAdd(key, _ => new Lazy<Task<object>>(async () => await factory()));
+        try
+        {
+            return (T)await lazy.Value;
+        }
+        catch
+        {
+            _shared.TryRemove(new KeyValuePair<string, Lazy<Task<object>>>(key, lazy));
+            throw;
+        }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<object>> _sharedValues = new();
+
+    /// <summary>
+    ///     AB#9629 (L3): the synchronous form of <see cref="GetOrCreateSharedAsync{T}" /> for values a test class's
+    ///     constructor needs, e.g. the substitutes and capture objects a shared host (<see cref="SharedWithWebHostBuilder" />)
+    ///     is configured with. One value per <paramref name="key" /> and factory, that is per test class; the tests of a
+    ///     class run one after another, so each test resets the value's per-test state (received calls, captured events)
+    ///     in its constructor.
+    /// </summary>
+    public T GetOrCreateShared<T>(string key, Func<T> factory) where T : class =>
+        (T)_sharedValues.GetOrAdd(key, _ => new Lazy<object>(() => factory())).Value;
+
+    private readonly Dictionary<string, DerivedWebApplicationFactory> _sharedHosts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     AB#9629 (L3): a derived host like <see cref="WithWebHostBuilder" />, built once per <paramref name="key" /> and
+    ///     factory (that is once per test class and configuration) and handed to every later call with the same key. Every
+    ///     host start costs a key ring read, a CK cache load and the whole service graph, and a derived host per test was
+    ///     about 1000 host starts per run. The configuration must not capture per-test state: register objects shared
+    ///     through <see cref="GetOrCreateShared{T}" /> instead and reset them per test. A test does not dispose the result
+    ///     (a dispose is ignored); this factory disposes it when the test class ends. A test that needs a pristine host
+    ///     (one whose state another test may have changed, e.g. a rate limiter or a cache it asserts on) keeps
+    ///     <see cref="WithWebHostBuilder" />.
+    /// </summary>
+    public WebApplicationFactory<Program> SharedWithWebHostBuilder(string key, Action<IWebHostBuilder> configuration)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(configuration);
+        lock (_sharedHosts)
+        {
+            if (!_sharedHosts.TryGetValue(key, out var shared))
+            {
+                shared = new DerivedWebApplicationFactory(this, configuration, isShared: true);
+                lock (_derivedFactories)
+                {
+                    _derivedFactories.Add(shared);
+                }
+
+                _sharedHosts.Add(key, shared);
+            }
+
+            return shared;
+        }
+    }
+
+    /// <summary>
+    ///     AB#9629: waits until <paramref name="tenantId" />, created a moment ago, is known to the tenant registry of this
+    ///     factory and of every shared host (<see cref="SharedWithWebHostBuilder" />) that has already started. Each host
+    ///     has its own registry snapshot, and a lookup miss re-reads it only when it is older than
+    ///     <see cref="IdentityServerPersistence.Services.TenantRegistry.MissRefreshInterval" />: a shared host that read
+    ///     the registry for an earlier test less than that ago does not see the new tenant, so a call into it is refused
+    ///     (no registry ancestry, tenant unknown) although the factory itself already knows the tenant. A shared host that
+    ///     has not started yet reads the registry when it starts and needs no wait. Every class that creates a tenant and
+    ///     then calls a shared host waits here, not on <see cref="WebApplicationFactory{TEntryPoint}.Services" /> alone.
+    /// </summary>
+    public async Task WaitUntilTenantKnownAsync(string tenantId, CancellationToken cancellationToken = default)
+    {
+        List<IServiceProvider> providers = [Services];
+        lock (_sharedHosts)
+        {
+            providers.AddRange(_sharedHosts.Values.Where(h => h.HasStarted).Select(h => h.Services));
+        }
+
+        var deadline = DateTimeOffset.UtcNow + IdentityServerPersistence.Services.TenantRegistry.MissRefreshInterval +
+                       TimeSpan.FromSeconds(10);
+        var pending = providers;
+        while (true)
+        {
+            var stillPending = new List<IServiceProvider>();
+            foreach (var provider in pending)
+            {
+                using var scope = provider.CreateScope();
+                if (!await scope.ServiceProvider.IsTenantKnownAsync(tenantId))
+                {
+                    stillPending.Add(provider);
+                }
+            }
+
+            if (stillPending.Count == 0)
+            {
+                return;
+            }
+
+            if (DateTimeOffset.UtcNow >= deadline)
+            {
+                throw new TimeoutException(
+                    $"Tenant '{tenantId}' did not appear in the tenant registry of {stillPending.Count} of {providers.Count} hosts.");
+            }
+
+            pending = stillPending;
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+        }
+    }
+
     /// <summary>
     ///     The system database of this host (unique per factory). Every MongoDB application name of the host's repository
     ///     clients for it contains this name (AB#8424, <see cref="TestHostMongoClientReleaseTests" />).
@@ -146,6 +264,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             t.SystemTenantId = _systemTenantId;
             t.SystemDatabaseName = _systemDatabaseName;
             t.DatabaseHost = databaseHost;
+            // AB#9629: a disposed host stays reachable from the driver's heartbeat timer until it fires; the minimum bounds that.
+            t.HeartbeatIntervalMs = OctoSystemConfiguration.MinHeartbeatIntervalMs;
             t.AdminUser = _options.AdminUser;
             t.AdminUserPassword = _options.AdminUserPassword;
             t.DatabaseUserPassword = _options.DatabaseUserPassword;
@@ -207,6 +327,13 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         Console.Error.Flush();
         await systemContext.CreateSystemTenantAsync();
         Console.Error.WriteLine("[WebFactory] System tenant created");
+        Console.Error.Flush();
+
+        // AB#10878: a production system tenant always holds System.Identity before a host reads its Data Protection
+        // key ring; every host of the suite read it at start before its own setup imported the model (~100
+        // KeyRingProvider errors per run).
+        await InstalledSystemTenantModels.ImportAsync(systemContext);
+        Console.Error.WriteLine("[WebFactory] System.Identity and System.Notification imported");
         Console.Error.Flush();
     }
 
@@ -306,7 +433,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
         foreach (var derived in remaining)
         {
-            await derived.DisposeAsync();
+            await derived.ReleaseAsync();
         }
     }
 
@@ -320,13 +447,16 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     {
         private readonly CustomWebApplicationFactory _parent;
         private readonly Action<IWebHostBuilder> _configuration;
+        private readonly bool _isShared;
         private int _released;
         private TestHostTracker.Registration? _registration;
 
-        internal DerivedWebApplicationFactory(CustomWebApplicationFactory parent, Action<IWebHostBuilder> configuration)
+        internal DerivedWebApplicationFactory(CustomWebApplicationFactory parent, Action<IWebHostBuilder> configuration,
+            bool isShared = false)
         {
             _parent = parent;
             _configuration = configuration;
+            _isShared = isShared;
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -338,13 +468,38 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         protected override IHost CreateHost(IHostBuilder builder)
         {
             var (host, registration) = _parent.CreateTrackedHost(builder);
-            _registration = registration;
+            // The first host is this factory's own; a derivative of it (the base WithWebHostBuilder) builds its host
+            // through here too and must not replace the registration this factory waits for.
+            _registration ??= registration;
             return host;
         }
 
         protected override void ConfigureClient(HttpClient client) => _parent.ConfigureClient(client);
 
-        public override async ValueTask DisposeAsync()
+        /// <summary>Whether this factory has built its host (its <c>Services</c> can be read without starting one).</summary>
+        internal bool HasStarted => Volatile.Read(ref _registration) != null;
+
+        /// <summary>
+        ///     A shared host (<see cref="CustomWebApplicationFactory.SharedWithWebHostBuilder" />) belongs to its parent: a
+        ///     test that disposes it changes nothing, the parent releases it when the test class ends.
+        /// </summary>
+        public override ValueTask DisposeAsync() => _isShared ? ValueTask.CompletedTask : ReleaseAsync();
+
+        /// <summary>
+        ///     The synchronous <c>Dispose</c> of a shared host is ignored too: the base class would mark the factory disposed
+        ///     and its later release would then leave the host running.
+        /// </summary>
+        protected override void Dispose(bool disposing)
+        {
+            if (_isShared && disposing)
+            {
+                return;
+            }
+
+            base.Dispose(disposing);
+        }
+
+        internal async ValueTask ReleaseAsync()
         {
             await base.DisposeAsync();
 
@@ -492,6 +647,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
                     t.SystemTenantId = _systemTenantId;
                     t.SystemDatabaseName = _systemDatabaseName;
                     t.DatabaseHost = databaseHost;
+                    // AB#9629: a disposed host stays reachable from the driver's heartbeat timer until it fires; the minimum bounds that.
+                    t.HeartbeatIntervalMs = OctoSystemConfiguration.MinHeartbeatIntervalMs;
                     t.AdminUser = _options.AdminUser;
                     t.AdminUserPassword = _options.AdminUserPassword;
                     t.DatabaseUserPassword = _options.DatabaseUserPassword;

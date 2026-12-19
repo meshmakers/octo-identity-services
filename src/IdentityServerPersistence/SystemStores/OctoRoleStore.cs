@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using IdentityServerPersistence.Services;
 using Meshmakers.Common.Shared;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -182,7 +183,15 @@ public sealed class OctoRoleStore(
         // It is expected that the role object is already loaded with the claims.
         // Especially the userinfo endpoint is called very often and should not trigger too much database queries.
 
-        return Task.FromResult<IList<Claim>>(role.Claims?.Select(e => new Claim(e.ClaimType, e.ClaimValue)).ToList() ?? new List<Claim>());
+        // Role claims reach every session of the role's users. amr describes a sign-in and is set only by the sign-in
+        // itself, as in OctoUserStore.GetClaimsAsync: a stored role must not mint mfa or cross-tenant provenance.
+        var roleClaims = role.Claims?
+            .Where(storedClaim => !string.Equals(storedClaim.ClaimType,
+                SecondFactorEvidence.AuthenticationMethodClaimType, StringComparison.OrdinalIgnoreCase))
+            .Select(storedClaim => new Claim(storedClaim.ClaimType, storedClaim.ClaimValue))
+            .ToList();
+
+        return Task.FromResult<IList<Claim>>(roleClaims ?? new List<Claim>());
     }
 
     public async Task AddClaimAsync(RtRole role, Claim claim, CancellationToken cancellationToken = default)

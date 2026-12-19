@@ -34,7 +34,6 @@ namespace IdentityServices.IntegrationTests.Consumers;
 ///     sender uses the classic <c>AddCommandClient</c>, exactly as the asset repository, bot, communication controller,
 ///     AI, MCP and report service do. A consume observer per replica records which replica processed which command.
 /// </remarks>
-[Collection("Sequential")]
 public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityServicesFixture>, IAsyncLifetime
 {
     private const int Commands = 16;

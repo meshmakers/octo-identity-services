@@ -37,12 +37,19 @@ public class GroupRestMethodFacadeTests : IntegrationTestBase, IDisposable
 {
     private const string UserManagement = "UserManagement";
 
-    private readonly FacadeAuditCapture _audit = new();
-    private readonly RequestStateProbe _probe = new();
-    private readonly List<WebApplicationFactory<Program>> _hosts = [];
+    private readonly FacadeAuditCapture _audit;
+    private readonly RequestStateProbe _probe;
 
     public GroupRestMethodFacadeTests(CustomWebApplicationFactory factory) : base(factory)
     {
+        // AB#9629 (L3): one host per configuration for the whole class (see Host); its captures and the readable targets
+        // of its data policy are reset per test.
+        _audit = factory.GetOrCreateShared("audit", () => new FacadeAuditCapture());
+        _probe = factory.GetOrCreateShared("probe", () => new RequestStateProbe());
+        _readableTargets = factory.GetOrCreateShared("readableTargets", () => new HashSet<OctoObjectId>());
+        _audit.Reset();
+        _probe.Reset();
+        _readableTargets.Clear();
     }
 
     public static TheoryData<string> Endpoints => new()
@@ -52,10 +59,7 @@ public class GroupRestMethodFacadeTests : IntegrationTestBase, IDisposable
 
     public void Dispose()
     {
-        foreach (var host in _hosts)
-        {
-            host.Dispose();
-        }
+        GC.SuppressFinalize(this);
     }
 
     [Theory]
@@ -292,20 +296,21 @@ public class GroupRestMethodFacadeTests : IntegrationTestBase, IDisposable
 
     #region Helpers
 
+    /// <summary>The host of a configuration, shared by the tests of this class (AB#9629, L3).</summary>
     private WebApplicationFactory<Program> Host(bool denyReads = false)
     {
-        var host = Factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        var audit = _audit;
+        var probe = _probe;
+        return Factory.SharedWithWebHostBuilder($"denyReads={denyReads}", b => b.ConfigureTestServices(services =>
         {
-            services.AddSingleton(_audit.Events);
-            services.AddSingleton<ICkInProcessAmbientStateProbe>(_probe);
+            services.AddSingleton(audit.Events);
+            services.AddSingleton<ICkInProcessAmbientStateProbe>(probe);
             services.AddSingleton<IStartupFilter, MarkRequestsStartupFilter>();
             if (denyReads)
             {
                 services.AddSingleton(DenyAllReadsButTheTargets());
             }
         }));
-        _hosts.Add(host);
-        return host;
     }
 
     /// <summary>Calls one of the seven endpoints with a valid change; returns the response and the method it serves.</summary>
@@ -412,7 +417,7 @@ public class GroupRestMethodFacadeTests : IntegrationTestBase, IDisposable
     }
 
     /// <summary>The target groups of the enforcing-policy tests: readable and writable (the handler checks the target too).</summary>
-    private readonly HashSet<OctoObjectId> _readableTargets = [];
+    private readonly HashSet<OctoObjectId> _readableTargets;
 
     /// <summary>
     ///     An enforcing policy that hides every entity except the groups in <see cref="_readableTargets" />: members, child

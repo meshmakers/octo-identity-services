@@ -51,22 +51,24 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
     private static readonly string[] TenantAdminRoles = ["TenantManagement"];
 
     private readonly WebApplicationFactory<Program> _enabled;
-    private readonly ConcurrentQueue<CapturedEvent> _events = new();
-    private readonly CapturingLoggerProvider _logs = new();
+    private readonly ConcurrentQueue<CapturedEvent> _events;
+    private readonly CapturingLoggerProvider _logs;
 
     public ClientSecretMethodTests(CustomWebApplicationFactory factory) : base(factory)
     {
-        _enabled = factory.WithWebHostBuilder(Configure);
+        // AB#9629 (L3): one host for the class; the event queue and log it is built with are shared and reset per test.
+        _events = factory.GetOrCreateShared("events", () => new ConcurrentQueue<CapturedEvent>());
+        _logs = factory.GetOrCreateShared("logs", () => new CapturingLoggerProvider());
+        _events.Clear();
+        _logs.Messages.Clear();
+        _enabled = factory.SharedWithWebHostBuilder("enabled", Configure);
     }
 
-    /// <summary>
-    ///     Each test builds its own host (<see cref="_enabled" />, and its derivatives such as the broker-down
-    ///     host); dispose it with the test, otherwise every test's host stays alive until the class ends.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>The host is shared by the class (AB#9629) and ends with its factory.</summary>
+    public ValueTask DisposeAsync()
     {
-        await _enabled.DisposeAsync();
         GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
     }
 
     private void Configure(Microsoft.AspNetCore.Hosting.IWebHostBuilder b)
@@ -431,7 +433,8 @@ public class ClientSecretMethodTests : IntegrationTestBase, IAsyncDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var client = await CreateConfidentialClientAsync();
-        var brokerDown = _enabled.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        // A host of its own (it replaces the event hub), disposed with the test.
+        await using var brokerDown = _enabled.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
             var hub = Substitute.For<IDistributionEventHubService>();
             hub.PublishAsync(Arg.Any<CorsClientsUpdate>(), Arg.Any<CancellationToken?>())

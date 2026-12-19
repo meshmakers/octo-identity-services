@@ -40,6 +40,8 @@ public class FixtureDatabaseCleanupTests
             using (var session = await fixture.GetSystemContext().GetAdminSessionAsync())
             {
                 session.StartTransaction();
+                // AB#9629: own tenant - a grandchild below the test's own fixture; disposing that fixture must drop its
+                // database.
                 await testTenant.CreateChildTenantAsync(session, childOfChildDatabase, childOfChildDatabase);
                 await session.CommitTransactionAsync();
             }

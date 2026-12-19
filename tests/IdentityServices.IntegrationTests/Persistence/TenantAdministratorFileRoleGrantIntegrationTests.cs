@@ -23,7 +23,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     already carries the Reporting-based FileRoleGrant marker (the bad test-2 tenants), exclusion of shadow users,
 ///     groups, clients and mappings, idempotency and the separate run-once marker. Each test uses its own child tenant.
 /// </summary>
-[Collection("Sequential")]
 public class TenantAdministratorFileRoleGrantIntegrationTests : IClassFixture<IdentityServicesFixture>
 {
     private static readonly OctoObjectId ReportingManagementRtId = new("660000000000000000000009");
@@ -45,6 +44,8 @@ public class TenantAdministratorFileRoleGrantIntegrationTests : IClassFixture<Id
     [Fact]
     public async Task HumanAdmins_GetFileManagementOnce_EvenWhenTheReportingMarkerAlreadyExists()
     {
+        // AB#9629: own tenant - writes the Reporting grant marker into the tenant and runs the once-per-tenant
+        // administrator grant.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertAllRolesAsync(repo);
 
@@ -114,6 +115,7 @@ public class TenantAdministratorFileRoleGrantIntegrationTests : IClassFixture<Id
     [Fact]
     public async Task FileManagementMissing_WritesNothingAndNoMarker_ThenRunsOnceTheRoleExists()
     {
+        // AB#9629: own tenant - asserts that FileManagement is missing in the tenant and no grant marker is recorded.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertRoleAsync(repo, AdminPanelRtId, CommonConstants.AdminPanelManagementRole);
         await InsertRoleAsync(repo, TenantManagementRtId, CommonConstants.TenantManagementRole);
@@ -135,6 +137,8 @@ public class TenantAdministratorFileRoleGrantIntegrationTests : IClassFixture<Id
     [Fact]
     public async Task TenantSetup_RunsTheAdministratorGrant_AfterTheRolesExist()
     {
+        // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path) on a tenant whose grant marker is
+        // not set yet.
         var (tenantContext, repo) = await CreateTenantAsync();
         await InsertAllRolesAsync(repo);
         var admin = await InsertUserAsync(repo, "admin");

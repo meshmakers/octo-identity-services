@@ -31,7 +31,8 @@ public class UserChangePasswordMethodTests : IntegrationTestBase, IAsyncDisposab
     {
         // UseSetting reaches the host configuration before Program reads Methods:Identity (the handler selection happens
         // while the service collection is built, so a config source added later would be too late).
-        _enabled = factory.WithWebHostBuilder(b =>
+        // AB#9629 (L3): the configuration holds no per-test state, so the host is built once for the class.
+        _enabled = factory.SharedWithWebHostBuilder("enabled", b =>
         {
             b.UseSetting("Methods:Identity:EnablePasswordMethods", "true");
             // The test host has no broker (its event hub cannot open shared command endpoints): drop the bus side of the
@@ -48,14 +49,11 @@ public class UserChangePasswordMethodTests : IntegrationTestBase, IAsyncDisposab
         });
     }
 
-    /// <summary>
-    ///     Disposes the derived host of this test (AB#8337): otherwise every test of the class leaves a running host behind
-    ///     until the class fixture ends.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>The host is shared by the class (AB#9629) and ends with its factory.</summary>
+    public ValueTask DisposeAsync()
     {
-        await _enabled.DisposeAsync();
         GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

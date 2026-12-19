@@ -99,7 +99,19 @@ public abstract class ServiceCollectionFixture : ITestOutputHelperAccessor, IAsy
     ///     writes into it uses its own users or compares before and after, so the tests stay independent of their order.
     /// </summary>
     public async Task<T> GetOrCreateSharedAsync<T>(string key, Func<Task<T>> factory) where T : notnull
-        => (T)await _shared.GetOrAdd(key, _ => new Lazy<Task<object>>(async () => await factory())).Value;
+    {
+        var lazy = _shared.GetOrAdd(key, _ => new Lazy<Task<object>>(async () => await factory()));
+        try
+        {
+            return (T)await lazy.Value;
+        }
+        catch
+        {
+            // AB#9629: a failed build is not cached; the next call tries again.
+            _shared.TryRemove(new KeyValuePair<string, Lazy<Task<object>>>(key, lazy));
+            throw;
+        }
+    }
 
     public void EnsureInitialized()
     {

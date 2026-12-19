@@ -19,7 +19,6 @@ namespace IdentityServices.IntegrationTests.Persistence;
 ///     setup in a tenant that has System.Files grants FileManagement and StreamDataReader to the existing
 ///     <c>octo-pipeline-sa-*</c> accounts and leaves other clients alone; a repeated setup writes nothing new.
 /// </summary>
-[Collection("Sequential")]
 public class PipelineServiceAccountRoleGrantSetupIntegrationTests : IClassFixture<IdentityServicesWithFilesModelFixture>
 {
     private static readonly OctoObjectId FileManagementRtId = new("660000000000000000000061");
@@ -46,6 +45,8 @@ public class PipelineServiceAccountRoleGrantSetupIntegrationTests : IClassFixtur
         using (var session = await systemContext.GetAdminSessionAsync())
         {
             session.StartTransaction();
+            // AB#9629: own tenant - verifies the tenant setup itself (SetupAsync path); seeds the baseline roles at
+            // their fixed blueprint rtIds.
             await systemContext.CreateChildTenantAsync(session, tenantId, tenantId);
             await session.CommitTransactionAsync();
         }

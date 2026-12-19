@@ -18,8 +18,8 @@ const INVENTORY = readFileSync(join(here, "..", "identity-bootstrap-seed-check.i
 const manifestCode = INVENTORY.slice(INVENTORY.indexOf("const SEED_ENTITIES"), INVENTORY.indexOf("const clean"));
 const { SEED_ENTITIES, SEED_ASSOCIATIONS } = vm.runInNewContext(
     manifestCode + "\n({ SEED_ENTITIES: SEED_ENTITIES, SEED_ASSOCIATIONS: SEED_ASSOCIATIONS })");
-assert.equal(SEED_ENTITIES.length, 47);
-assert.equal(SEED_ASSOCIATIONS.length, 26);
+assert.equal(SEED_ENTITIES.length, 49);
+assert.equal(SEED_ASSOCIATIONS.length, 27);
 
 const ROOT_COLLECTION = {
     "System.Identity/ApiResource": "RtEntity_SystemIdentityResource",
@@ -135,13 +135,13 @@ const test = (name, fn) => { fn(); passed++; console.log(`ok - ${name}`); };
 
 test("a tenant holding the complete seed has no finding, also a grandchild with clients mirrored from above", () => {
     const { lines } = run({ systemDb: "octosystem", tenants: ["octosystem", "clean", "grandchild"] });
-    assert.equal(lines[0], "SEED\tSystem.Identity.Bootstrap-1.15.0\t47\t26");
+    assert.equal(lines[0], "SEED\tSystem.Identity.Bootstrap-1.17.0\t49\t27");
     assert.equal(lines[lines.length - 1], "END");
     assert.deepEqual(rows(lines), []);
     assert.deepEqual(sums(lines), [
-        "octosystem\t47\t47\t-\t-\t26\t26\t0\t0",
-        "clean\t47\t47\t-\t-\t26\t26\t0\t0",
-        "grandchild\t47\t47\t-\t-\t26\t26\t0\t0"
+        "octosystem\t49\t49\t-\t-\t27\t27\t0\t0",
+        "clean\t49\t49\t-\t-\t27\t27\t0\t0",
+        "grandchild\t49\t49\t-\t-\t27\t27\t0\t0"
     ]);
 });
 
@@ -158,9 +158,9 @@ test("missing, duplicate, wrong-type and foreign entities and missing or duplica
         `${SCOPE} TYPE-MISMATCH`
     ].sort());
     const sum = sums(lines)[0].split("\t");
-    assert.deepEqual(sum.slice(0, 4), ["broken", "46", "47", ROLE]);
+    assert.deepEqual(sum.slice(0, 4), ["broken", "48", "49", ROLE]);
     assert.deepEqual(sum[4].split(",").sort(), [CLIENT, SCOPE].sort());
-    assert.deepEqual(sum.slice(5), ["24", "26", "2", "1"]);
+    assert.deepEqual(sum.slice(5), ["25", "27", "2", "1"]);
 });
 
 test("every tenant of the system database is checked by default, a tenant without database is NO-DATABASE", () => {

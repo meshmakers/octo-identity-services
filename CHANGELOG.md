@@ -9,6 +9,63 @@ switch and stays as it was.
 
 ## Before r3.5.114
 
+- Test (AB#9629, M1): the identity integration tests share their child tenants per test class instead of setting a new
+  tenant up per test (at most three per class; a test that changes what applies to the whole tenant keeps its own,
+  named in an `AB#9629: own tenant - <reason>` comment), set the system tenant up once per class, and the implicit
+  "Sequential" collection is split: every class is its own collection unless it shares process-wide state, named at its
+  `CollectionDefinition`. The client-mirror tests give a client created after the shared child its mirror through the
+  production provisioning service or the REST facade and keep one test per class on the original setup path (four
+  tests renamed for it: three `...FromTheChildSetup...` in `ClientMirrorReconciliationTests`,
+  `ClientSetMirrorRolesMethodTests` and `ClientMirrorRestMethodFacadeTests`, one `...InItsSetup...` in
+  `ClientMirrorRolesIntegrationTests`). A shared tenant's "nothing written" checks count before and after or look at
+  the test's own data only; no assertion is relaxed. Test code and `docs/testing.md` only; no product behaviour change.
+- Test (AB#9629, M2): test classes that built a derived web host per test share one host per configuration and class
+  (`CustomWebApplicationFactory.SharedWithWebHostBuilder`, key = every configuration difference); the substitutes and
+  captures the host is built with are shared per class and reset by each test, a per-test data permission evaluator goes
+  through `SwitchableDataPermissionEvaluator`. Tests that replace a service for themselves keep a host of their own. The
+  test hosts set the MongoDB heartbeat to its minimum (500 ms, `OctoSystemConfiguration.HeartbeatIntervalMs` of
+  octo-construction-kit-engine-mongodb), so a disposed host is no longer kept reachable by the driver's 10 s heartbeat
+  timer. Test code and `docs/testing.md` only; no product behaviour change.
+- Test (AB#9629, M3): `ClientMirrorRestMethodFacadeTests` (30 tests, the longest serial class of the suite) is split
+  into five classes by topic - `ClientMirrorRestMethodFacadeTests`, `ClientMirrorStaleRemovalFacadeTests`,
+  `ClientMirrorStaleRemovalRefusalFacadeTests`, `ClientMirrorOutOfSubtreeReconciliationFacadeTests` and
+  `ClientMirrorOutOfSubtreeAncestorAndMigrationFacadeTests` - over a common `ClientMirrorRestMethodFacadeTestBase`, each
+  its own collection with its own hosts, so they run in parallel; no test removed, assertions unchanged.
+  `AdminProvisioningRestMethodFacadeTests` is split the same way: its role-grant tests moved to
+  `AdminProvisioningRoleGrantFacadeTests`, both over `AdminProvisioningRestMethodFacadeTestBase`. `TenantExchangeIntegrationTests`
+  and `ClientMirrorOutOfSubtreeRolesIntegrationTests` share their tenants per class; a test that needs a tenant of its
+  own says why in an `AB#9629: own tenant - <reason>` comment. Test code and docs only; no product behaviour change.
+- Test (AB#9629): a test that creates a tenant and then calls a shared test host waits until that host's tenant registry
+  knows the tenant (`CustomWebApplicationFactory.WaitUntilTenantKnownAsync`). Each host keeps its own registry snapshot
+  and re-reads it on a miss only after 5 s, so a shared host that had read the registry for the previous test refused a
+  mapping create in CI with `SOURCE_TENANT_NOT_PERMITTED`. Applies to `AdminProvisioningRestMethodFacadeTestBase`,
+  `ClientMirrorReconciliationTests`, `ClientSetMirrorRolesMethodTests`, `CrossTenantGrantAuditTests` and
+  `GroupRoleChangeGuardTests`; regression test `SharedHostTenantRegistryTests`. The two source tenant refusal tests
+  (`CreateMapping_KeepsTheCrossTenantChecks_OfTheRestCreate`, `GrantNamingANonPermittedSourceTenant_IsRefused_...`)
+  first assert that their host knows both tenants, so the refusal is the rule's and not an unknown tenant's.
+  `BootstrapTenantReaderUpgradeIntegrationTests` and `BootstrapAgentHostScopeUpgradeIntegrationTests` (new on main)
+  leave the implicit "Sequential" collection as well and mark their own tenants; `docs/testing.md` describes how run time, host creations and tenant setups are measured.
+  No assertion relaxed; test code and docs only.
+- Fix (AB#10878): a Data Protection key-ring read in a system tenant without an Available `System.Identity` CK model
+  (not imported yet, or its import is running) fails with an `InvalidOperationException` that names the cause instead
+  of the raw `CkCacheException` for `System.Identity/DataProtectionKey`. Still fail-closed: never an empty key ring
+  (ASP.NET would create a new key), never a write; the model check runs only after the type miss. Diagnostics only - a
+  production system tenant has the model before the first read. The integration test host imports `System.Identity` and
+  `System.Notification` into its system tenant before the host starts, as an installed system has them, so a host no
+  longer logs a `KeyRingProvider` error at start (about 100 per suite run).
+- New (security, AB#11225, Feature AB#11219): System.Identity.Bootstrap **1.17.0** seeds the API scope
+  `octo_agent_host` (660…19, not in the discovery document) in every tenant on the service-managed update and attaches it
+  to the `octoAPI` resource only (never to `mcpApi`). The Communication Controller gives it to the agent host workload
+  clients instead of `octo_api`; the AI service accepts it only on the agent host channel, every other platform API
+  refuses it. No client of the blueprint allows it. **Rollout:** identity before the Communication Controller that
+  grants the scope. Docs: `docs/client-credentials.md`.
+- New (security, AB#11224, Feature AB#11219): System.Identity.Bootstrap **1.16.0** seeds the read-only role
+  `TenantReader` (660…66, well-known) in every tenant on the service-managed update. It is a member of the reader set of
+  the runtime read rule and of the communication controller's read endpoints; it carries no data permission, so it grants
+  no write or delete and no read of a type an enforced data policy reserves (System.Identity stays with UserManagement).
+  `TenantOwners` holds it (seed edge), so tenant administrators grant it; nobody else gets it on upgrade. No CK change.
+  **Operators:** an administrator token issued before the re-import gets 403 `role-not-held [TenantReader]` when adding a
+  member to `TenantOwners` or provisioning an admin until it is refreshed. Docs: `docs/role-guards.md`.
 - New (AB#8537): the identity sign-in pages use the Deep Sea theme of Refinery Studio in dark (default) and light mode.
   The ClientApp compiles its theme from `@meshmakers/octo-theme` 3.5.1080 (public npm release, AB#8539); the LCARS style and the Kendo Default theme
   are gone, the account pages keep their classes in a temporary shim until AB#8538 (AB#8540). Login and tenant discovery

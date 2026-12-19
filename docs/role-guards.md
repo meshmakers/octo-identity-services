@@ -65,7 +65,7 @@ Tenant owners could not hand out the roles their own blueprints seed (e.g. `Ener
 `role-not-held` judged every built-in role alike. Decision by Gerald (2026-11-08): holders of `UserManagement` may grant **app roles**;
 **platform roles** keep the role change guard protection.
 
-- **Platform role** = a built-in role (stored `RtWellKnownName`) that `System.Identity.Bootstrap` seeds (today the 20 roles of
+- **Platform role** = a built-in role (stored `RtWellKnownName`) that `System.Identity.Bootstrap` seeds (today the 21 roles of
   `seed-data/roles.yaml`: `TenantManagement`, `UserManagement`, `StreamDataAdmin`, `SecretManagement`, `DataModelManagement`, …).
   **App role** = every other built-in role, i.e. one a blueprint installed in the tenant seeds. Custom roles (no `RtWellKnownName`) stay free for everybody.
 - **How the service knows.** `IPlatformRoleCatalog` / `BootstrapPlatformRoleCatalog` (`Authorization/RoleChange/PlatformRoleCatalog.cs`, singleton) reads the
@@ -213,7 +213,7 @@ through every other rule (grant rule, ambiguity, last-administrator), otherwise 
   target (all rule targets, fail closed); their effective roles are resolved in the target and added to the granted roles on all three methods and every
   target. When the target is the call's own tenant, the handlers also run the mapping check of `CreateMapping` (`CheckMappingFirstLoginGroupsAsync`: write
   data permission and the guard per group); for another target only the grant rule applies, because the call's data policy cannot judge that tenant's
-  groups. Tests: `AdminProvisioningRestMethodFacadeTests.B1_…` to `B7b_…` (real MongoDB, real child tenants; B1, B2, B4 and B6 over the method and REST,
+  groups. Tests: `AdminProvisioningRoleGrantFacadeTests.B1_…` to `B7b_…` (real MongoDB, real child tenants; B1, B2, B4 and B6 over the method and REST,
   B3, B5, B7 and B7b over the method, whose REST facade is the same handler), `FirstLogin_…` (first-login groups, own tenant and child target) and
   `Ambiguous_…` (a role name two roles of the target carry, on all three methods, own tenant and child; ProvisionAdmin also over REST; a unique custom
   role stays free).
@@ -278,7 +278,7 @@ hold (e.g. `UserManagement`) and then act as that client. `ClientsController` th
   tenants read-only.
 - **Who loses what:** members of a repaired group lose an inherited `ClientProvisioning`/`AiBudgetAdmin` in that child tenant, which no seed ever
   granted through a group; whoever needs one gets it by an explicit role assignment of a holder.
-- **Tests:** `TenantOwnersExcludedRolesIntegrationTests`, `AdminProvisioningRestMethodFacadeTests.ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_...`,
+- **Tests:** `TenantOwnersExcludedRolesIntegrationTests`, `AdminProvisioningRoleGrantFacadeTests.ProvisionCurrentUser_AfterSeedingAndALateMigrationOfAnotherReplica_...`,
   `ProvisionCurrentUser_IntoAnUnrepairedTenantOwners_RepairsTheGroupFirst_AndProvisions`,
   `Provisioning_WithAiBudgetAdminReachedThroughTenantOwners_IsRefused_EvenForAHolder`, `ThreeConsecutiveTenants_...`,
   `scripts/tests/identity-tenantowners-excluded-roles-check.test.mjs`.
@@ -330,6 +330,29 @@ out first (roll out identity first). **Remedy:** rename or delete the custom rol
 Tests: `WorkloadDeploymentRoleSeedTests`, `BootstrapWorkloadDeploymentUpgradeIntegrationTests` (fresh tenant, upgrade from
 1.13.0 keeps every assignment and the roles' runtime state), `PlatformRoleCatalogTests`, `ClientSetMirrorRolesMethodTests`
 (`WorkloadDeployment_*`).
+
+## TenantReader: the read-only role
+
+`TenantReader` (660…66, System.Identity.Bootstrap 1.16.0) is the role of principals that only read: machine clients
+(adapters, reporting or export clients, agent hosts that need data) and people with a read-only task. **What it reads:**
+it is a member of the default reader set of runtime data (the engine's read rule: every type that no enforced data
+policy governs) and of the communication controller's read endpoints (`CommunicationReadAuthorization`, e.g. the
+deployment site list). It carries **no data permission** (no `GrantsPermission` edge), so it grants no write or delete of
+any type and no read of a type an enforced data policy reserves for other roles: `System.Identity` stays with
+`UserManagement` (and `TenantManagement` in the read rule), secrets with `SecretManagement`, files with the file roles.
+Nothing accepts it for a write: no CK method, no write endpoint. **Holders:** the group `TenantOwners` (a seed edge, so
+every tenant has it after the 1.16.0 re-import); nobody else gets it on upgrade. **Who grants it:** a platform role (the
+catalog reads the seed), so under the guard only a holder grants it - a tenant administrator through `TenantOwners` -
+with `AddUserToRole`, `AddClientToRole` or a group. It is **not** on the mirror deny-list: an administrator who holds it may
+put it on a client's mirror list with `Client.SetMirrorRoles-1`. No one-time grant step. **Side effect on `TenantOwners`
+grants:** as for `WorkloadDeployment`, after the 1.16.0 re-import adding a member to `TenantOwners` and the admin
+provisioning need a caller whose token carries `TenantReader`; a token issued before the re-import gets 403
+`role-not-held [TenantReader]` until a new token (fresh login or token refresh). **Known limitation:** a custom role named
+`TenantReader` created before 1.16.0 makes the name ambiguous after the re-import (the guard refuses every grant of the
+name, which also blocks adding members to `TenantOwners`); remedy: rename or delete the custom role. Tests:
+`TenantReaderRoleSeedTests` (no data permission, the only seed edge is the TenantOwners assignment),
+`BootstrapTenantReaderUpgradeIntegrationTests` (fresh tenant, upgrade from 1.15.0 adds exactly the role and its
+TenantOwners edge and keeps every assignment and the roles' runtime state).
 
 ## AiBudgetAdmin: one-time grant in the system tenant
 

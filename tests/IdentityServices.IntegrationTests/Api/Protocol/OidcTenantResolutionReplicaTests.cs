@@ -63,7 +63,7 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     public async Task AuthorizationCode_IssuedOnReplicaA_RedeemedOnReplicaB_IssuesTokenForTheSubTenant()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var replicaA = NewReplica();
         var replicaB = NewReplica();
@@ -84,7 +84,7 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     public async Task PushedAuthorizationRequest_CreatedOnReplicaA_UsedOnReplicaB_ResolvesTheSubTenant()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var replicaA = NewReplica();
         var replicaB = NewReplica();
@@ -115,7 +115,7 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
         // The browser has no session yet: authorize sends it to the tenant's login page. The ReturnUrl must keep the
         // tenant-marked request_uri, so the authorize call after the login resolves the tenant on any replica.
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var replicaA = NewReplica();
         var replicaB = NewReplica();
@@ -149,7 +149,7 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     public async Task RefreshToken_WithoutAcrValues_AfterRestart_RefreshesInTheSubTenant()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new CookieContainer();
 
@@ -184,7 +184,7 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     {
         // The Studio/SPA path: acr_values=tenant:{T} on every refresh — unchanged.
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new CookieContainer();
         await SignInAsync(Factory, cookies, tenantId, userName, ct);
@@ -206,8 +206,8 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
         // tenant (a changed marker) does not exist there. The client exists in both tenants, so the request
         // reaches the code validation.
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
-        var otherTenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
+        var otherTenantId = await SharedTenantWithClientAsync("b");
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new CookieContainer();
         await SignInAsync(Factory, cookies, tenantId, userName, ct);
@@ -229,8 +229,8 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     public async Task RefreshToken_PointedAtAnotherTenant_IsRejected()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
-        var otherTenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
+        var otherTenantId = await SharedTenantWithClientAsync("b");
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new CookieContainer();
         await SignInAsync(Factory, cookies, tenantId, userName, ct);
@@ -255,8 +255,8 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     public async Task AuthorizationCode_PointedAtATenantWithoutTheClient_IsRejectedAsInvalidClient()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
-        var tenantWithoutClientId = await CreateTenantAsync();
+        var tenantId = await SharedTenantWithClientAsync();
+        var tenantWithoutClientId = await SharedTenantWithoutClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new CookieContainer();
         await SignInAsync(Factory, cookies, tenantId, userName, ct);
@@ -276,8 +276,8 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     public async Task RefreshToken_PointedAtATenantWithoutTheClient_IsRejectedAsInvalidClient()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
-        var tenantWithoutClientId = await CreateTenantAsync();
+        var tenantId = await SharedTenantWithClientAsync();
+        var tenantWithoutClientId = await SharedTenantWithoutClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new CookieContainer();
         await SignInAsync(Factory, cookies, tenantId, userName, ct);
@@ -301,7 +301,7 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
     public async Task Revocation_OfAMarkedRefreshToken_RevokesItInItsTenant()
     {
         var ct = TestContext.Current.CancellationToken;
-        var tenantId = await CreateTenantWithClientAsync();
+        var tenantId = await SharedTenantWithClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new CookieContainer();
         await SignInAsync(Factory, cookies, tenantId, userName, ct);
@@ -459,6 +459,18 @@ public class OidcTenantResolutionReplicaTests : IntegrationTestBase
 
     private static string Base64Url(byte[] bytes)
         => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>
+    ///     AB#9629: the tenants the tests of this class share - slot "a" with the OIDC client, slot "b", a second one with
+    ///     the client for the tests that point a value at another tenant, and one without the client. Every tenant setup
+    ///     imports the whole seed, so a tenant per test was a large part of this class's run time. Each test signs in a
+    ///     user of its own and asserts only on the codes and tokens it issued; the client is the same in every test.
+    /// </summary>
+    private Task<string> SharedTenantWithClientAsync(string slot = "a") =>
+        Factory.GetOrCreateSharedAsync($"oidc-replica-tenant-with-client|{slot}", CreateTenantWithClientAsync);
+
+    private Task<string> SharedTenantWithoutClientAsync() =>
+        Factory.GetOrCreateSharedAsync("oidc-replica-tenant-without-client", CreateTenantAsync);
 
     /// <summary>A child tenant whose OIDC client exists only there (not in the system tenant).</summary>
     private async Task<string> CreateTenantWithClientAsync()

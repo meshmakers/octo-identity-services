@@ -55,6 +55,8 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     public async Task DeviceFlow_AuthorizeOnReplicaA_ApproveOnReplicaB_PollOnReplicaA_IssuesTokenForTheTenant()
     {
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - a tenant no earlier test or host has resolved, so no process memory can know it and
+        // only the request can name it (the class pins that no static map exists).
         var tenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         using var replicaA = Factory.WithWebHostBuilder(_ => { });
@@ -81,6 +83,8 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     public async Task DeviceFlow_IdentityRestartsBeforeApproval_VerificationAndPollStillResolveTheTenant()
     {
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenant - a tenant no earlier test or host has resolved, so no process memory can know it and
+        // only the request can name it (the class pins that no static map exists).
         var tenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);
         var cookies = new System.Net.CookieContainer();
@@ -108,6 +112,7 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     public async Task Verification_UserCodeOfAnotherTenant_IsAnInvalidCode_AndRevealsNothingAboutThatTenant()
     {
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenants - not converted in this story; candidate for sharing (follow-up).
         var foreignTenantId = await CreateTenantWithDeviceClientAsync();
         var homeTenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(homeTenantId);
@@ -134,6 +139,7 @@ public class DeviceFlowReplicaTests : IntegrationTestBase
     {
         // The marker only selects the token store; a changed prefix points to a store without the code.
         var ct = TestContext.Current.CancellationToken;
+        // AB#9629: own tenants - not converted in this story; candidate for sharing (follow-up).
         var tenantId = await CreateTenantWithDeviceClientAsync();
         var otherTenantId = await CreateTenantWithDeviceClientAsync();
         var userName = await CreateLocalUserAsync(tenantId);

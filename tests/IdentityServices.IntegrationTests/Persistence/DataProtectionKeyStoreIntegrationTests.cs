@@ -27,12 +27,7 @@ public class DataProtectionKeyStoreIntegrationTests : IClassFixture<IdentityServ
         _fixture.OutputHelper = outputHelper;
     }
 
-    private async Task EnsureSystemSetupAsync()
-    {
-        var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
-        var systemTenantId = _fixture.GetSystemContext().TenantId;
-        await setup.SetupAsync(systemTenantId);
-    }
+    private Task EnsureSystemSetupAsync() => _fixture.EnsureSystemTenantSetUpAsync();
 
     private DataProtectionKeyStore CreateStore(string? keysPath = null)
     {

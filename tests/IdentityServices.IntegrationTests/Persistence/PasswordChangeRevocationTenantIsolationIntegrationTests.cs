@@ -38,6 +38,7 @@ public class PasswordChangeRevocationTenantIsolationIntegrationTests : IClassFix
         var setup = _fixture.GetService<IDefaultConfigurationCreatorService>();
         await setup.SetupAsync(systemContext.TenantId);
 
+        // AB#9629: own tenant - not converted in this story; candidate for sharing (follow-up).
         var childTenantId = $"revk-{Guid.NewGuid():N}"[..20];
         using (var session = await systemContext.GetAdminSessionAsync())
         {
