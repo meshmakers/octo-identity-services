@@ -44,8 +44,8 @@ public class ClientMirrorProvisioningService(
 
         try
         {
-            // The publish goes through the message broker, and a MassTransit send endpoint waits for the broker to be
-            // reachable without a bound of its own. A provisioning (a tenant setup, a test host without a broker) must
+            // The publish goes through the message broker, and a send of the event hub waits for the broker to be
+            // reachable without a bound of its own (as the MassTransit send endpoint did before AB#11755). A provisioning (a tenant setup, a test host without a broker) must
             // never wait for that: the wait is bounded, and a late answer is only observed, never awaited.
             var publish = distributionEventHubService.PublishAsync(
                 new CorsClientsUpdate(tenantId, Guid.NewGuid(), DateTime.Now));

@@ -1,0 +1,2 @@
+### Changed
+- **Messaging without MassTransit**: the identity services run on the hub package `Meshmakers.Octo.Common.DistributionEventHub` (Wolverine for events, RabbitMQ.Client for commands such as `create-identity-data`; same wire format, exchange and queue names, so replicas of this release and of the release before it exchange events and commands on one broker). The rolling-update tests and the client mirror provisioning use the hub's own abstractions instead of MassTransit observers and send endpoints.
