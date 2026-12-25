@@ -2,19 +2,24 @@ using IdentityServices.IntegrationTests.Infrastructure;
 using System.Collections.Concurrent;
 using FluentAssertions;
 using IdentityServices.IntegrationTests.Fixtures;
-using MassTransit;
+using IdentityServerPersistence.Configuration.Options;
+using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.Consumers;
+using Meshmakers.Octo.Common.DistributionEventHub.Consumers;
 using Meshmakers.Octo.Common.DistributionEventHub;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration.Options;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands.Payloads;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
 using Persistence.IdentityCkModel.Generated.System.Identity.v3;
 using Testcontainers.RabbitMq;
@@ -314,7 +319,6 @@ public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityService
         services.AddLogging(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Information));
         services.AddSingleton(_fixture.GetSystemContext());
         services.AddSingleton(TestDeclaredRolePolicy.Real);
-        services.AddConsumeObserver(_ => new LedgerObserver(name, _ledger, _inFlight, _probesInFlight, _probesPickedUp));
         services.Configure<DistributionEventHubOptions>(o =>
         {
             o.InstancePrefix = _instancePrefix;
@@ -329,6 +333,11 @@ public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityService
             config.AutomaticallyStartBusDuringStartup = false;
             register(config);
         });
+        // The ledger observes the production consumer of the replica: the hub resolves it per message from the
+        // container, so a derived instance that reports before and after the production code runs sees every consume.
+        var observer = new LedgerObserver(name, _ledger, _inFlight, _probesInFlight, _probesPickedUp);
+        services.Replace(ServiceDescriptor.Scoped<CreateIdentityDataCommandRequestConsumer>(sp =>
+            ActivatorUtilities.CreateInstance<ObservedConsumer>(sp, observer)));
 
         var provider = services.BuildServiceProvider();
         var replica = new Replica(name, provider);
@@ -366,11 +375,10 @@ public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityService
         ConcurrentQueue<(string ClientId, string Replica)> ledger,
         InFlightCounter inFlight,
         InFlightCounter probesInFlight,
-        ConcurrentDictionary<string, bool> probesPickedUp) : IConsumeObserver
+        ConcurrentDictionary<string, bool> probesPickedUp)
     {
-        public Task PreConsume<T>(ConsumeContext<T> context) where T : class
+        public Task PreConsume(CreateIdentityDataCommandRequest request)
         {
-            if (context.Message is CreateIdentityDataCommandRequest request)
             {
                 if (ProbeId(request) is { } probeId)
                 {
@@ -386,9 +394,8 @@ public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityService
             return Task.CompletedTask;
         }
 
-        public Task PostConsume<T>(ConsumeContext<T> context) where T : class
+        public Task PostConsume(CreateIdentityDataCommandRequest request)
         {
-            if (context.Message is CreateIdentityDataCommandRequest request)
             {
                 if (ProbeId(request) is not null)
                 {
@@ -408,9 +415,8 @@ public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityService
             return Task.CompletedTask;
         }
 
-        public Task ConsumeFault<T>(ConsumeContext<T> context, Exception exception) where T : class
+        public Task ConsumeFault(CreateIdentityDataCommandRequest request)
         {
-            if (context.Message is CreateIdentityDataCommandRequest request)
             {
                 if (ProbeId(request) is not null)
                 {
@@ -430,6 +436,37 @@ public class IdentityCommandConsumerReplicaTests : IClassFixture<IdentityService
             clientId.StartsWith(ProbePrefix, StringComparison.Ordinal)
                 ? clientId
                 : null;
+    }
+
+    /// <summary>
+    ///     The production consumer with the ledger observer around it. The hub calls <c>ConsumeAsync</c> through the
+    ///     interface, so the re-implementation here runs, and the production code runs as it is (<c>base</c>).
+    /// </summary>
+    private sealed class ObservedConsumer(
+        ILogger<CreateIdentityDataCommandRequestConsumer> logger,
+        ISystemContext systemContext,
+        IOptions<OctoIdentityServicesOptions> identityOptions,
+        DeclaredRolePolicy declaredRolePolicy,
+        LedgerObserver observer)
+        : CreateIdentityDataCommandRequestConsumer(logger, systemContext, identityOptions, declaredRolePolicy),
+            IDistributedConsumer<CreateIdentityDataCommandRequest>
+    {
+        async Task IDistributedConsumer<CreateIdentityDataCommandRequest>.ConsumeAsync(
+            IDistributedContext<CreateIdentityDataCommandRequest> context)
+        {
+            await observer.PreConsume(context.Message);
+            try
+            {
+                await ConsumeAsync(context);
+            }
+            catch
+            {
+                await observer.ConsumeFault(context.Message);
+                throw;
+            }
+
+            await observer.PostConsume(context.Message);
+        }
     }
 
     /// <summary>CreateIdentityData messages of one kind between PreConsume and PostConsume/ConsumeFault, over all replicas.</summary>

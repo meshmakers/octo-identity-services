@@ -1,7 +1,6 @@
 using IdentityServerPersistence.Configuration.Options;
 using IdentityServices.IntegrationTests.Configuration;
 using IdentityServices.IntegrationTests.Fixtures;
-using MassTransit;
 using Meshmakers.Octo.Backend.IdentityServices.Authorization.RoleChange;
 using Meshmakers.Octo.Backend.IdentityServices.Configuration;
 using Meshmakers.Octo.Common.DistributionEventHub;
