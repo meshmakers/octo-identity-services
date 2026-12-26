@@ -14,7 +14,7 @@
 set -u
 
 CONFIGURATION="${CI_TEST_CONFIGURATION:-Release}"
-INTEGRATION_DLL="tests/IdentityServices.IntegrationTests/bin/${CONFIGURATION}/net10.0/IdentityServices.IntegrationTests.dll"
+INTEGRATION_DLL="tests/IdentityServices.IntegrationTests/bin/${CONFIGURATION}/net11.0/IdentityServices.IntegrationTests.dll"
 SHARD_CONFIG="tests/IdentityServices.IntegrationTests/test-shards.json"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -77,7 +77,7 @@ case "${1:-}" in
 
     # A pipeline artifact does not keep the Unix execute bit. xunit v3 starts the test assembly's own executable (the apphost
     # next to the dll, a file without extension) as a process: restore the bit, or discovery fails with "Permission denied".
-    for dll in tests/*/bin/"${CONFIGURATION}"/net10.0/*.dll; do
+    for dll in tests/*/bin/"${CONFIGURATION}"/net11.0/*.dll; do
       [ -f "${dll%.dll}" ] && chmod +x "${dll%.dll}"
     done
 
@@ -100,7 +100,7 @@ case "${1:-}" in
       --logger "trx;LogFileName=integration-shard-$INDEX.trx" --results-directory "$RESULTS" || RC=1
 
     if [ "$(cat "$PLAN_DIR/shard-$INDEX.units")" = "true" ]; then
-      for dll in tests/*UnitTests/bin/"${CONFIGURATION}"/net10.0/*UnitTests.dll; do
+      for dll in tests/*UnitTests/bin/"${CONFIGURATION}"/net11.0/*UnitTests.dll; do
         [ -f "$dll" ] || continue
         echo "=== Shard $INDEX: unit tests $(basename "$dll")"
         dotnet test "$dll" "${BLAME[@]}" \

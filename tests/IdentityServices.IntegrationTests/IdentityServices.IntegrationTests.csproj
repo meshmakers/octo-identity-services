@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <IsPackable>false</IsPackable>
         <OutputType>Exe</OutputType>
         <Nullable>enable</Nullable>
@@ -14,7 +14,7 @@
         <!-- Test Framework -->
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
         <!-- GHSA-jhxf-6qff-p2jg (AB#10767): Microsoft.IdentityModel.Tokens brings Microsoft.Bcl.Cryptography 10.0.2 transitively -->
-        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
         <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
         <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
             <PrivateAssets>all</PrivateAssets>
@@ -29,7 +29,7 @@
         <PackageReference Include="Otp.NET" Version="1.4.1" />
 
         <!-- Integration Testing -->
-        <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+        <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
 
         <!-- TestContainers for MongoDB -->
         <PackageReference Include="Testcontainers.MongoDb" Version="4.17.0" />
@@ -40,12 +40,12 @@
         <PackageReference Include="MartinCostello.Logging.XUnit.v3" Version="0.7.1" />
 
         <!-- Configuration -->
-        <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1" />
 
         <!-- Security pins: OpenIddict.*.DataProtection pulls System.Security.Cryptography.Xml/Pkcs 10.0.10 transitively (NU1902/NU1903) -->
-        <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.15" />
-        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+        <PackageReference Include="System.Security.Cryptography.Xml" Version="11.0.1" />
+        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
     </ItemGroup>
 
     <ItemGroup>

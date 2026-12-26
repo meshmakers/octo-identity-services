@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <IsPackable>false</IsPackable>
         <OutputType>Exe</OutputType>
         <Nullable>enable</Nullable>
@@ -14,7 +14,7 @@
         <!-- Test Framework -->
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
         <!-- GHSA-jhxf-6qff-p2jg (AB#10767): Microsoft.IdentityModel.Tokens brings Microsoft.Bcl.Cryptography 10.0.2 transitively -->
-        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
         <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
         <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
             <PrivateAssets>all</PrivateAssets>
@@ -26,7 +26,7 @@
         </PackageReference>
 
         <!-- In-memory ASP.NET Core pipeline (AB#4824 provisioning pipeline tests) -->
-        <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
+        <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="11.0.1" />
 
         <!-- Mocking -->
         <PackageReference Include="NSubstitute.Analyzers.CSharp" Version="1.0.17">
@@ -35,8 +35,8 @@
         </PackageReference>
 
         <!-- Security pins: OpenIddict.*.DataProtection pulls System.Security.Cryptography.Xml/Pkcs 10.0.10 transitively (NU1902/NU1903) -->
-        <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.15" />
-        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+        <PackageReference Include="System.Security.Cryptography.Xml" Version="11.0.1" />
+        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
     </ItemGroup>
 
     <ItemGroup>

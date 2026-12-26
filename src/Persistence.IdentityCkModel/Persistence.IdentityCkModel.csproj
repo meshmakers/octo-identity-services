@@ -4,8 +4,8 @@
         <Configurations>Debug;Release;DebugL</Configurations>
         <Platforms>AnyCPU</Platforms>
         <OctoGenerateCkModelServiceClass>true</OctoGenerateCkModelServiceClass>
-        <OctoPublishCkModel Condition="'$(TargetFramework)' == 'net10.0'">true</OctoPublishCkModel>
-        <OctoGenerateCkDocumentation Condition="'$(TargetFramework)' == 'net10.0'">true</OctoGenerateCkDocumentation>
+        <OctoPublishCkModel Condition="'$(TargetFramework)' == 'net11.0'">true</OctoPublishCkModel>
+        <OctoGenerateCkDocumentation Condition="'$(TargetFramework)' == 'net11.0'">true</OctoGenerateCkDocumentation>
         <!-- AB#6326: every attribute in ConstructionKit/attributes/*.yaml declares its ownership
              (SeedOwned / TenantOwned / RuntimeState / Secret, or the older isRuntimeState), reviewed
              against the seed ownership audit AB#6317. The CkLintRuntimeStateMarkers task is armed: a new

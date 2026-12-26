@@ -212,7 +212,7 @@ Run: `dotnet build C:\dev\meshmakers\octo-identity-services\Octo.Identity.sln -c
 Expected: Build succeeded. Then verify the compiled model contains the new types:
 
 ```powershell
-Select-String -Path 'C:\dev\meshmakers\octo-identity-services\src\Persistence.IdentityCkModel\bin\DebugL\net10.0\octo-ck-libraries\Persistence.IdentityCkModel\out\ck-system.identity-2.yaml' -Pattern 'typeId: (ServerSideSession|DataProtectionKey)|modelId'
+Select-String -Path 'C:\dev\meshmakers\octo-identity-services\src\Persistence.IdentityCkModel\bin\DebugL\net11.0\octo-ck-libraries\Persistence.IdentityCkModel\out\ck-system.identity-2.yaml' -Pattern 'typeId: (ServerSideSession|DataProtectionKey)|modelId'
 ```
 Expected: `modelId: System.Identity-2.7.0` + both typeIds present.
 
