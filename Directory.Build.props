@@ -19,7 +19,7 @@
         <PackageLicenseFile>LICENSE</PackageLicenseFile>
         <PackageProjectUrl>https://www.meshmakers.io</PackageProjectUrl>
         <PackageTags>Octo data mesh iot</PackageTags>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <!-- OctoVersion is the version range of the upstream Octo packages. It comes ONLY from
              the pipeline (AB#6291, AB#6297): update-build-number.yml sets 0.1.* on main, X.Y.* on
              test/X.Y-* and the exact X.Y.Z on r-tags; the release trains and hotfix-service.yml

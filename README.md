@@ -13,7 +13,7 @@ OAuth 2.0 / OpenID Connect identity provider for the Octo platform, built on [Op
 
 ## Requirements
 
-- .NET 10 SDK
+- .NET 11 SDK
 - MongoDB 5.0+
 - Octo framework packages
 
