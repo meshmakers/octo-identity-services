@@ -7,6 +7,14 @@ New entries are fragments in `changelog.d/` (see `AGENTS.md`, "Rules"); a releas
 `## r<version> — <date>` above this one. Everything below `## Before r3.5.115` is the history written before the
 switch and stays as it was.
 
+## r3.6.1 — 2026-12-27
+
+### Changed
+
+- **Changelog fragments**: new entries of this file are written as one file per change in `changelog.d/` instead of lines under `## Unreleased`, so parallel pull requests no longer conflict on `CHANGELOG.md`. The former `## Unreleased` section is now `## Before r3.5.115` with its text unchanged. CI validates the fragments; the release train opens one release pull request per release tag that collects them into `## r<version> — <date>` and deletes them. The rule is in `AGENTS.md`.
+
+- **Messaging without MassTransit**: the identity services run on the hub package `Meshmakers.Octo.Common.DistributionEventHub` (Wolverine for events, RabbitMQ.Client for commands such as `create-identity-data`; same wire format, exchange and queue names, so replicas of this release and of the release before it exchange events and commands on one broker). The rolling-update tests and the client mirror provisioning use the hub's own abstractions instead of MassTransit observers and send endpoints.
+
 ## Before r3.5.115
 
 - Test (AB#9629, M1): the identity integration tests share their child tenants per test class instead of setting a new
