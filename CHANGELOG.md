@@ -7,6 +7,12 @@ New entries are fragments in `changelog.d/` (see `AGENTS.md`, "Rules"); a releas
 `## r<version> — <date>` above this one. Everything below `## Before r3.5.115` is the history written before the
 switch and stays as it was.
 
+## r3.6.1 — 2026-12-27
+
+### Changed
+
+- **Messaging without MassTransit**: the identity services run on the hub package `Meshmakers.Octo.Common.DistributionEventHub` (Wolverine for events, RabbitMQ.Client for commands such as `create-identity-data`; same wire format, exchange and queue names, so replicas of this release and of the release before it exchange events and commands on one broker). The rolling-update tests and the client mirror provisioning use the hub's own abstractions instead of MassTransit observers and send endpoints.
+
 ## r3.5.117 — 2026-12-21
 
 ### Changed
