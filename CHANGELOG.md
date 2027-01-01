@@ -7,6 +7,14 @@ New entries are fragments in `changelog.d/` (see `AGENTS.md`, "Rules"); a releas
 `## r<version> — <date>` above this one. Everything below `## Before r3.5.115` is the history written before the
 switch and stays as it was.
 
+## r3.6.3 — 2026-12-30
+
+### Changed
+
+- **Base image**: the Dockerfile builds and runs on `meshmakers/dotnet_sdk-node` and `meshmakers/dotnet_aspnetcore-runtime-node` `1.6.1.0-net11` (previously `1.6.0.0-net11`).
+
+- AB#11827: the CI pipeline pins the template alias of the release pull request step to `tpl-v1.24.0` (was `tpl-v1.22.0`), so a release tag opens a release pull request only with fragments that are on main and not yet deleted by an open release pull request (octo-pipeline-templates #101).
+
 ## r3.6.1 — 2026-12-27
 
 ### Changed
